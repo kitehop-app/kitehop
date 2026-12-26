@@ -170,6 +170,18 @@ func TestCancelDuringMatch(t *testing.T) {
 	select {
 	case <-old.Done():
 	case <-time.After(time.Second):
+		t.Fatal("service did not observe parent cancellation")
+	}
+	// Done signals the start of shutdown. Close joins the node and its
+	// callbacks while the HTTP client is still withholding the receipt.
+	closed := make(chan error, 1)
+	go func() { closed <- old.Close() }()
+	select {
+	case err := <-closed:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(time.Second):
 		t.Fatal("service still waiting for a display acknowledgment")
 	}
 	if e := nextEvent(t, join, "error"); e.Error != "join" {
