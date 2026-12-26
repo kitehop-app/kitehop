@@ -1,0 +1,168 @@
+syntax = "proto3";
+
+package kitehop.v1;
+
+option go_package = "github.com/kitehop-app/kitehop/proto/kitehop/v1;kitehopv1";
+
+// Presence is significant, including for zero and false.
+// Values above KIND_ITEM_DELETE are reserved for ignorable message kinds in v1.
+enum Kind {
+  KIND_NONE = 0;
+  KIND_DEVICE_ADD = 1;
+  KIND_DEVICE_REMOVE = 2;
+  KIND_ITEM = 3;
+  KIND_ITEM_DELETE = 4;
+}
+
+message Header {
+  optional bytes group_id = 1;
+  optional bytes device_id = 2;
+  optional Kind kind = 3;
+  optional bytes log_id = 4;
+  optional int64 seq = 5;
+  optional int64 time_ms = 6;
+  optional bytes payload_hash = 7;
+}
+
+message Payload {
+  optional bytes nonce = 1;
+  oneof body {
+    DeviceAdd device_add = 2;
+    DeviceRemove device_remove = 3;
+    Item item = 4;
+    Delete delete = 5;
+  }
+}
+
+message DeviceAdd {
+  optional bytes spki = 1;
+  optional string device_name = 2;
+}
+
+message DeviceRemove {
+  optional bytes target_id = 1;
+  repeated bytes keep_ids = 2;
+}
+
+message Item {
+  optional string text = 1;
+  optional string file_name = 2;
+  optional string media_type = 3;
+  optional bytes thumbnail = 4;
+  optional bytes manifest_hash = 5;
+}
+
+message Delete {
+  optional bytes record_id = 1;
+}
+
+// Preserve the raw Header and Payload bytes; discard unknown Record fields.
+message Record {
+  optional bytes header = 1;
+  optional bytes signature = 2;
+  optional bytes payload = 3;
+}
+
+// One complete Packet per logical message. The oneof tag is the message type.
+message Packet {
+  oneof body {
+    ErrorCode error = 1;
+    Signal signal = 2;
+    bytes group_proof = 3;
+    DevicePage devices = 4;
+    bytes pair_ctx = 5;
+    bytes pair_commit = 6;
+    bytes pair_nonce = 7;
+    string pair_confirm = 8;
+    bytes pair_query = 9;
+    PairResult pair_result = 10;
+    bytes inventory_hash = 11;
+    LogPage logs = 12;
+    IdPage ids = 13;
+    Record record = 14;
+    FileRequest file_request = 15;
+    bytes file_manifest = 16;
+    bytes file_block = 17;
+    PairMatched pair_matched = 18;
+  }
+}
+
+// The existing device signals a code match before the new device may confirm.
+message PairMatched {}
+
+enum ErrorCode {
+  ERROR_NONE = 0;
+  ERROR_PROTOCOL = 1;
+  ERROR_LIMIT = 2;
+  ERROR_TIMEOUT = 3;
+  ERROR_SAME_DEVICE = 4;
+  ERROR_GROUP = 5;
+  ERROR_MEMBERSHIP = 6;
+  ERROR_RECORD = 7;
+  ERROR_PAIR = 8;
+  ERROR_BUSY = 9;
+  ERROR_FILE = 10;
+}
+
+enum Signal {
+  SIGNAL_NONE = 0;
+  SIGNAL_NEED_ADDS = 1;
+  SIGNAL_MEMBER_OK = 2;
+  SIGNAL_CHECK_DEVICES = 3;
+  SIGNAL_DEVICES_OK = 4;
+  SIGNAL_CHECK_LOGS = 5;
+  SIGNAL_END = 6;
+  SIGNAL_UNAVAILABLE = 7;
+}
+
+// A page is not an independent authorization decision.
+message DevicePage {
+  repeated Record records = 1;
+  optional bool more = 2;
+}
+
+enum PairStatus {
+  PAIR_NONE = 0;
+  PAIR_COMMITTED = 1;
+  // Negative outcomes are only sent on result connections.
+  PAIR_NOT_COMMITTED = 2;
+  PAIR_INVALID = 3;
+}
+
+message PairResult {
+  optional PairStatus status = 1;
+  optional bytes group_id = 2;
+}
+
+message LogEntry {
+  optional bytes log_id = 1;
+  optional int64 contiguous = 2;
+  optional bytes digest = 3;
+}
+
+message LogPage {
+  repeated LogEntry entries = 1;
+  optional bool more = 2;
+}
+
+// All ID pages travel on sync connections, including file availability.
+enum IdPurpose {
+  IDS_NONE = 0;
+  IDS_REMOVALS_APPLIED = 1; // Accumulate confirmations per peer.
+  IDS_LOG = 2;
+  IDS_NEED_PAYLOAD = 3;
+  IDS_FILES = 4; // Replace the previous snapshot.
+}
+
+message IdPage {
+  optional IdPurpose purpose = 1;
+  optional bytes log_id = 2;
+  repeated bytes record_ids = 3;
+  optional bool more = 4;
+}
+
+// Absence requests the manifest. Present zero requests the first block.
+message FileRequest {
+  optional bytes record_id = 1;
+  optional uint32 block_index = 2;
+}
