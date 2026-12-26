@@ -35,7 +35,7 @@ func (r *Record) Proto() *pb.Record { return proto.CloneOf(r.wire) }
 
 func (r *Record) MarshalBinary() ([]byte, error) { return proto.Marshal(r.wire) }
 
-// Parse checks the structure, group, limits and any supplied payload hash.
+// Parse checks the structure, signature encoding, group, limits and any supplied payload hash.
 func Parse(data []byte, groupID [16]byte) (*Record, error) {
 	const maxPacketSize = 16 << 20
 	if len(data) > maxPacketSize {
@@ -70,7 +70,7 @@ func parse(wire *pb.Record, groupID [16]byte) (*Record, error) {
 	if len(wire.Header) > MaxHeaderSize || len(wire.Payload) > MaxPayloadSize {
 		return nil, ErrLimit
 	}
-	if len(wire.Header) == 0 || len(wire.Signature) < 8 || len(wire.Signature) > 72 {
+	if len(wire.Header) == 0 || !validSignatureEncoding(wire.Signature) {
 		return nil, ErrInvalid
 	}
 	h := new(pb.Header)

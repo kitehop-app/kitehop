@@ -72,8 +72,8 @@ func TestVectors(t *testing.T) {
 			}
 		}
 		for i, raw := range keys.InvalidPrivate {
-			if _, err := ParsePrivateKey(raw); err == nil {
-				t.Errorf("accepted invalid private key %d", i)
+			if _, err := ParsePrivateKey(raw); !errors.Is(err, ErrInvalid) {
+				t.Errorf("invalid private key %d: got %v, want %v", i, err, ErrInvalid)
 			}
 		}
 		for name, spki := range keys.InvalidSPKI {

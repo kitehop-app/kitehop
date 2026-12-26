@@ -2,9 +2,12 @@ package record
 
 import (
 	"bytes"
+	"crypto/elliptic"
 	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/asn1"
 	"math"
+	"math/big"
 	"strings"
 	"unicode/utf8"
 
@@ -25,6 +28,25 @@ const (
 func CanAdvanceClock(nowMS, timeMS int64) bool {
 	const skew = 600_000
 	return nowMS > math.MaxInt64-skew || timeMS <= nowMS+skew
+}
+
+func validSignatureEncoding(sig []byte) bool {
+	if len(sig) < 8 || len(sig) > 72 {
+		return false
+	}
+	// Decode a sequence of integers: a struct would silently ignore extra fields.
+	var scalars []*big.Int
+	rest, err := asn1.Unmarshal(sig, &scalars)
+	if err != nil || len(rest) != 0 || len(scalars) != 2 {
+		return false
+	}
+	order := elliptic.P256().Params().N
+	for _, v := range scalars {
+		if v.Sign() <= 0 || v.Cmp(order) >= 0 {
+			return false
+		}
+	}
+	return true
 }
 
 func checkHeader(h *pb.Header, groupID [16]byte) error {

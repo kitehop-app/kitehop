@@ -8,6 +8,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/x509"
+	"io"
 )
 
 // The fixed DER portion before the uncompressed SEC 1 point.
@@ -27,7 +28,11 @@ func GenerateKey() (*Key, error) {
 }
 
 func ParsePrivateKey(raw []byte) (*Key, error) {
-	return newKey(ecdsa.ParseRawPrivateKey(elliptic.P256(), raw))
+	k, err := newKey(ecdsa.ParseRawPrivateKey(elliptic.P256(), raw))
+	if err != nil {
+		return nil, ErrInvalid
+	}
+	return k, nil
 }
 
 func newKey(private *ecdsa.PrivateKey, err error) (*Key, error) {
@@ -43,9 +48,23 @@ func newKey(private *ecdsa.PrivateKey, err error) (*Key, error) {
 
 // Bytes returns the secret 32-byte big-endian scalar for credential storage.
 func (k *Key) Bytes() ([]byte, error) { return k.private.Bytes() }
-func (k *Key) Signer() crypto.Signer  { return k.private }
 func (k *Key) SPKI() []byte           { return bytes.Clone(k.spki) }
 func (k *Key) ID() [32]byte           { return k.id }
+
+// Signer allows signing without exposing the underlying private key.
+func (k *Key) Signer() crypto.Signer { return keySigner{key: k} }
+
+type keySigner struct{ key *Key }
+
+func (s keySigner) Public() crypto.PublicKey {
+	// Reparse the SPKI built by newKey so each caller owns both coordinates.
+	public, _ := parsePublicKey(s.key.spki)
+	return public
+}
+
+func (s keySigner) Sign(random io.Reader, digest []byte, opts crypto.SignerOpts) ([]byte, error) {
+	return s.key.private.Sign(random, digest, opts)
+}
 
 func parsePublicKey(spki []byte) (*ecdsa.PublicKey, error) {
 	if len(spki) != SPKISize || !bytes.HasPrefix(spki, []byte(spkiPrefix)) {

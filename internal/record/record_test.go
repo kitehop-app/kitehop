@@ -2,6 +2,9 @@ package record
 
 import (
 	"bytes"
+	"crypto"
+	"crypto/ecdsa"
+	"crypto/rand"
 	"crypto/x509"
 	"encoding/binary"
 	"slices"
@@ -36,6 +39,52 @@ func TestKeyRoundTrip(t *testing.T) {
 	spki, err := x509.MarshalPKIXPublicKey(got.Signer().Public())
 	if err != nil || got.ID() != k.ID() || !bytes.Equal(spki, k.SPKI()) {
 		t.Fatalf("restored a different signing identity: %v", err)
+	}
+}
+
+func TestSignerIsolation(t *testing.T) {
+	k := testKey(t)
+	signer := k.Signer()
+	if _, ok := signer.(*ecdsa.PrivateKey); ok {
+		t.Error("signer exposes the private key")
+	}
+	pub := signer.Public().(*ecdsa.PublicKey)
+	pub.X.SetInt64(0)
+	pub.Y.SetInt64(0)
+	fresh := signer.Public().(*ecdsa.PublicKey)
+	spki, err := x509.MarshalPKIXPublicKey(fresh)
+	if err != nil || !bytes.Equal(spki, k.SPKI()) {
+		t.Fatalf("mutating the returned public key changed the signing identity: %v", err)
+	}
+	digest := k.ID()
+	sig, err := signer.Sign(rand.Reader, digest[:], crypto.SHA256)
+	if err != nil || !ecdsa.VerifyASN1(fresh, digest[:], sig) {
+		t.Fatalf("signer did not produce a valid signature: %v", err)
+	}
+}
+
+const minimalSignature = "\x30\x06\x02\x01\x01\x02\x01\x01" // r = s = 1
+
+func TestFromProtoSignatureEncoding(t *testing.T) {
+	group := [16]byte{}
+	r, err := testKey(t).NewDelete(group, 0, Position{Seq: 1}, [32]byte{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wire := r.Proto()
+	wire.Signature = []byte(minimalSignature)
+	if _, err := FromProto(wire, group); err != nil {
+		t.Fatalf("minimal DER signature: %v", err)
+	}
+	for _, sig := range [][]byte{
+		{0x30, 6, 2, 1, 1, 2, 1, 0},          // zero s
+		{0x30, 6, 2, 1, 1, 2, 1, 0xff},       // negative s
+		{0x30, 9, 2, 1, 1, 2, 1, 1, 2, 1, 1}, // third integer inside the sequence
+	} {
+		wire.Signature = sig
+		if _, err := FromProto(wire, group); err != ErrInvalid {
+			t.Errorf("signature %x: got %v, want %v", sig, err, ErrInvalid)
+		}
 	}
 }
 

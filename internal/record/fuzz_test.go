@@ -32,7 +32,7 @@ func FuzzParse(f *testing.F) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			data, err = proto.Marshal(&pb.Record{Header: header, Signature: make([]byte, 8), Payload: data})
+			data, err = proto.Marshal(&pb.Record{Header: header, Signature: []byte(minimalSignature), Payload: data})
 			if err != nil {
 				t.Fatal(err)
 			}

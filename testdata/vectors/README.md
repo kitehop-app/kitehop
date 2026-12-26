@@ -13,7 +13,7 @@ Record results:
 |---|---|
 | `ok` | Accept; compare the decoded fields, presence, `record_id`, `payload_hash` and `sign_digest`. |
 | `limit` | Reject for exceeding a byte budget. |
-| `invalid` | Reject malformed or inconsistent input. |
-| `signature` | Reject on author binding or signature verification, including invalid DER. |
+| `invalid` | Reject during parsing, including malformed DER or signature integers outside `1 ≤ r,s < n` (P-256 order). |
+| `signature` | Parsing succeeds; reject on author binding or signature verification. |
 
 For `ok`, round-trip the original header, signature and optional payload byte-for-byte, dropping any unknown **outer** fields. The entire envelope need not be byte-identical. A missing payload still has a signed `payload_hash`. `create` gives the input body for a fresh record with the indicated header fields and the first test key. Compare decoded values after allowing for the fresh nonce, dependent hashes, and randomized signature. Always verify the provided signatures over the supplied bytes, not a re-encoding. The fixed signatures were generated with OpenSSL, independently of the Go encoder.
