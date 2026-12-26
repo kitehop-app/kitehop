@@ -24,21 +24,25 @@ func TestVectors(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	type summaryVector struct {
+		LogID      string `json:"log_id"`
+		Contiguous int64  `json:"contiguous,string"`
+		Digest     string
+	}
 	var vectors struct {
 		Logs map[string]struct {
-			LogID string `json:"log_id"`
-			Rows  []struct {
-				Seq      int64
+			summaryVector
+			Rows []struct {
+				Seq      int64  `json:"seq,string"`
 				RecordID string `json:"record_id"`
 			}
-			Contiguous int64
-			Digest     string
-			IDs        []string
+			IDs []string
 		}
 		Inventories []struct {
-			Name string
-			Logs []string
-			Hash string
+			Name      string
+			Logs      []string
+			Summaries []summaryVector
+			Hash      string
 		}
 	}
 	if err := json.Unmarshal(data, &vectors); err != nil {
@@ -72,9 +76,13 @@ func TestVectors(t *testing.T) {
 	}
 	for _, tc := range vectors.Inventories {
 		t.Run(tc.Name, func(t *testing.T) {
-			logs := make(map[[16]byte]Summary)
+			// Inline summaries can represent a long prefix without listing every row.
+			summaries := tc.Summaries
 			for _, name := range tc.Logs {
-				log := vectors.Logs[name]
+				summaries = append(summaries, vectors.Logs[name].summaryVector)
+			}
+			logs := make(map[[16]byte]Summary)
+			for _, log := range summaries {
 				var id [16]byte
 				decode(t, id[:], log.LogID)
 				s := Summary{Contiguous: log.Contiguous}
