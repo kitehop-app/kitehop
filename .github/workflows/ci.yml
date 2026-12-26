@@ -1,0 +1,58 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      CGO_ENABLED: '0'
+      KITEHOP_REQUIRE_KEYRING: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - run: go vet ./...
+      - run: go build ./...
+      - name: Test with the system credential store
+        if: runner.os != 'Linux'
+        run: go test -count=1 -v ./...
+      - name: Install Secret Service
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends dbus gnome-keyring
+      - name: Test file fallback without Secret Service
+        if: runner.os == 'Linux'
+        env:
+          KITEHOP_REQUIRE_KEYRING: '0'
+        run: |
+          dbus-run-session --config-file=internal/keystore/testdata/no-services.conf -- \
+            go test -count=1 -v -run '^TestOpenWithoutSecretService$' ./internal/keystore
+      - name: Test with a private Secret Service session
+        if: runner.os == 'Linux'
+        shell: dbus-run-session -- bash -eo pipefail {0}
+        run: |
+          export XDG_RUNTIME_DIR="$RUNNER_TEMP/runtime"
+          export XDG_DATA_HOME="$RUNNER_TEMP/data"
+          mkdir -m 700 -p "$XDG_RUNTIME_DIR" "$XDG_DATA_HOME/keyrings"
+          openssl rand -hex 32 | gnome-keyring-daemon --unlock --components=secrets
+          go test -count=1 -v ./...
+          CGO_ENABLED=1 go test -count=1 -race ./...
