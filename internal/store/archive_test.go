@@ -61,6 +61,10 @@ func TestOpenArchiveReadsFinishedHistory(t *testing.T) {
 	before := readFile(t, path)
 	archiveKeys := &recordedArchiveKeys{testKeys: keys}
 	a := openArchiveTest(t, dir, archiveKeys)
+	var tempStore int
+	if err := a.store.db.QueryRowContext(t.Context(), "PRAGMA temp_store").Scan(&tempStore); err != nil || tempStore != 2 {
+		t.Fatalf("expected in-memory temporary storage, got %d: %v", tempStore, err)
+	}
 	if len(archiveKeys.gets) != 1 || !strings.HasPrefix(archiveKeys.gets[0], "store/") {
 		t.Fatalf("unexpected credential lookup: %v", archiveKeys.gets)
 	}
@@ -102,16 +106,33 @@ func TestOpenArchiveRejectsMutableOrInvalidSources(t *testing.T) {
 		dir, keys := filepath.Join(t.TempDir(), "history"), &testKeys{dir: t.TempDir()}
 		return dir, keys, openTest(t, dir, keys)
 	}
+	t.Run("missing database", func(t *testing.T) {
+		dir := filepath.Join(t.TempDir(), "history")
+		if err := makePrivateDir(dir); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := OpenArchive(t.Context(), dir, &testKeys{dir: t.TempDir()}); !errors.Is(err, os.ErrNotExist) {
+			t.Fatal(err)
+		}
+		if _, err := os.Lstat(filepath.Join(dir, databaseName)); !errors.Is(err, os.ErrNotExist) {
+			t.Fatal("created missing database", err)
+		}
+	})
 	t.Run("sidecar", func(t *testing.T) {
 		dir, keys, s := newSource(t)
 		save(t, s, item(1, "saved"))
 		closeArchiveSource(t, s)
 		path := filepath.Join(dir, databaseName)
-		if err := os.WriteFile(path+"-wal", nil, 0o600); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := OpenArchive(t.Context(), dir, keys); !errors.Is(err, ErrArchive) {
-			t.Fatal(err)
+		for _, suffix := range []string{"-shm", "-wal", "-journal"} {
+			if err := os.WriteFile(path+suffix, nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := OpenArchive(t.Context(), dir, keys); !errors.Is(err, ErrArchive) {
+				t.Fatalf("%s: %v", suffix, err)
+			}
+			if err := os.Remove(path + suffix); err != nil {
+				t.Fatal(err)
+			}
 		}
 	})
 	t.Run("pending cleanup", func(t *testing.T) {
@@ -196,6 +217,28 @@ func TestOpenArchiveRejectsMutableOrInvalidSources(t *testing.T) {
 		}
 		if _, err := OpenArchive(t.Context(), dir, keys); err == nil {
 			t.Fatal("opened non-private archive directory")
+		}
+		if err := os.Chmod(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(dir, databaseName)
+		if err := os.Chmod(path, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := OpenArchive(t.Context(), dir, keys); err == nil {
+			t.Fatal("opened non-private database")
+		}
+		if err := os.Chmod(path, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(path, path+".saved"); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(path+".saved", path); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := OpenArchive(t.Context(), dir, keys); err == nil {
+			t.Fatal("followed database symlink")
 		}
 	})
 }
