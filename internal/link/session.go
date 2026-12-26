@@ -20,8 +20,9 @@ const (
 )
 
 type Event struct {
-	Kind   EventKind
-	Packet *pb.Packet
+	Kind        EventKind
+	Packet      *pb.Packet
+	pausedBytes int
 }
 
 // A handler must consume Events while sending and exit on ctx.Done().
@@ -58,6 +59,11 @@ func reserved(p *pb.Packet) bool {
 func (s *Session) Send(p *pb.Packet) error {
 	if p == nil || p.GetError() != 0 || s.c.purpose.Grouped() && reserved(p) {
 		return wire.Protocol
+	}
+	// The inbound handler must first be able to reject a closed or busy
+	// pairing window, even for a removed peer.
+	if s.Purpose == wire.Pair && !s.Client && !s.c.allowed(s.c.manager.snapshot()) {
+		return wire.Membership
 	}
 	return s.submit(request{packet: p})
 }
@@ -146,10 +152,11 @@ func (c *connection) initial() error {
 	return nil
 }
 
+// An empty input marks the start of a multi-frame packet.
 type input struct {
 	packet *pb.Packet
+	size   int
 	err    error
-	key    int // fragment progress when both packet and err are nil
 }
 
 func (c *connection) readLoop(in chan<- input) {
@@ -160,36 +167,25 @@ func (c *connection) readLoop(in chan<- input) {
 		}
 	}
 	for c.ctx.Err() == nil {
-		var key int
 		var beforeMatch bool
-		p, err := c.stream.ReadWithProgress(true, func(prefix []byte, last bool) {
+		p, size, err := c.stream.ReadSized(true, func(multi bool) {
 			// A queued confirmation cannot become valid while the user types.
-			if len(prefix) <= wire.MaxFragment && c.purpose == wire.Pair && !c.client {
-				beforeMatch = !c.matched.Load()
+			beforeMatch = c.purpose == wire.Pair && !c.client && !c.matched.Load()
+			if multi {
+				push(input{})
 			}
-			if last && len(prefix) <= wire.MaxFragment {
-				return // receive handles single-frame packets
-			}
-			if key == 0 {
-				key = fragmentKey(prefix)
-			}
-			push(input{key: key})
 		})
 		if beforeMatch && p.GetPairConfirm() != "" {
 			err = wire.Protocol
 		}
-		push(input{packet: p, err: err})
+		push(input{packet: p, size: size, err: err})
 		if err != nil {
 			return
 		}
 	}
 }
 
-// During a check allow one extra queue of in-flight packets and the two
-// alignment markers. Overflow must fail rather than block the peer's OK.
-const maxPausedEvents = 2*wire.MaxQueuedEvents + 2
-
-func (c *connection) serve(admitted func()) error {
+func (c *connection) serve() error {
 	h := c.manager.cfg.Handlers
 	var handler Handler
 	switch c.purpose {
@@ -215,10 +211,6 @@ func (c *connection) serve(admitted func()) error {
 			c.manager.changed()
 			c.manager.mu.Unlock()
 		}
-		// Pairing and result queries never become member sessions.
-		if admitted != nil {
-			admitted()
-		}
 	}
 	events := make(chan Event)
 	s := &Session{c: c, Peer: c.peer, PeerSPKI: append([]byte(nil), c.conn.ConnectionState().PeerCertificates[0].RawSubjectPublicKeyInfo...),
@@ -242,9 +234,6 @@ func (c *connection) serve(admitted func()) error {
 	for {
 		if err := c.ctx.Err(); err != nil {
 			return err
-		}
-		if len(x.events) > maxPausedEvents {
-			return wire.Limit
 		}
 		if x.writing == nil && len(x.control) > 0 {
 			x.writeControl()
@@ -283,6 +272,10 @@ func (c *connection) serve(admitted func()) error {
 		case err := <-finished:
 			return err
 		case out <- next:
+			if next.pausedBytes != 0 {
+				x.pausedPackets--
+				x.pausedBytes -= next.pausedBytes
+			}
 			x.events[0] = Event{}
 			x.events = x.events[1:]
 		case r := <-send:
@@ -321,6 +314,7 @@ func (c *connection) serve(admitted func()) error {
 				}
 				// There can be no more responses, only local verification and saving.
 				delete(x.wait, response)
+				delete(x.wait, human)
 				in = nil
 				continue
 			}
@@ -328,10 +322,10 @@ func (c *connection) serve(admitted func()) error {
 				return v.err
 			}
 			if v.packet == nil {
-				x.fragment(v.key)
+				x.assembling = time.Now()
 				continue
 			}
-			if err := x.receive(v.packet); err != nil {
+			if err := x.receive(v.packet, v.size); err != nil {
 				return err
 			}
 		}

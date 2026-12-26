@@ -5,7 +5,6 @@ import (
 
 	"github.com/kitehop-app/kitehop/internal/wire"
 	pb "github.com/kitehop-app/kitehop/proto/kitehop/v1"
-	"google.golang.org/protobuf/encoding/protowire"
 )
 
 const (
@@ -13,6 +12,7 @@ const (
 	logPage      = -2
 	devicePage   = -3
 	fileResponse = -4
+	human        = -5
 )
 
 // The phase names the next input. Pending output is already in control.
@@ -42,7 +42,9 @@ type exchange struct {
 	pairGroup                      [16]byte
 	startedPause, period, checkDue time.Time
 	wait                           map[int]time.Time
-	inFlight, expectDevices        bool
+	expectDevices                  bool
+	assembling                     time.Time
+	pausedPackets, pausedBytes     int
 }
 
 func (x *exchange) schedule() {
@@ -53,14 +55,24 @@ func (x *exchange) schedule() {
 	x.period = time.Now().Add(interval)
 }
 
-func (x *exchange) businessNow() time.Time {
-	if x.stage != running {
-		return x.startedPause
+func (x *exchange) now() time.Time {
+	if !x.assembling.IsZero() {
+		return x.assembling
 	}
 	return time.Now()
 }
 
+func (x *exchange) businessNow() time.Time {
+	if x.stage != running {
+		return x.startedPause
+	}
+	return x.now()
+}
+
 func (x *exchange) deadline() time.Time {
+	if !x.assembling.IsZero() {
+		return x.wait[human]
+	}
 	if x.stage != running {
 		return x.checkDue
 	}
@@ -90,66 +102,26 @@ func (x *exchange) expire() error {
 	return nil
 }
 
-// A prefix is only a progress hint. Do not decode or apply an incomplete
-// page. ID lists share a packet type but have independent deadlines.
-func fragmentKey(b []byte) int {
-	ids := false
-	for len(b) > 0 {
-		num, typ, n := protowire.ConsumeTag(b)
-		if n < 0 {
-			return 0
-		}
-		b = b[n:]
-		if ids && num == 1 && typ == protowire.VarintType {
-			v, n := protowire.ConsumeVarint(b)
-			if n > 0 && v >= 1 && v <= uint64(pb.IdPurpose_IDS_FILES) {
-				return int(v)
-			}
-			return 0
-		}
-		if !ids && typ == protowire.BytesType {
-			switch num {
-			case 4:
-				return devicePage
-			case 12:
-				return logPage
-			case 13:
-				size, n := protowire.ConsumeVarint(b)
-				if n < 0 || size > wire.MaxPacket {
-					return 0
-				}
-				b, ids = b[n:min(len(b), n+int(size))], true
-				continue
-			case 16, 17:
-				return fileResponse
-			}
-		}
-		n = protowire.ConsumeFieldValue(num, typ, b)
-		if n < 0 {
-			return 0
-		}
-		b = b[n:]
-	}
-	return 0
-}
-
-func (x *exchange) fragment(key int) {
-	if !x.client && x.purpose.Grouped() {
-		x.schedule()
-	}
-	until := time.Now().Add(x.limits.Progress)
-	if x.stage != running {
-		// One packet may already have been in flight when we paused.
-		if x.stage == pages && !x.checkDue.IsZero() && (x.inFlight || key == devicePage) {
-			x.checkDue = until
-		}
+// The frame reader enforces progress until the whole packet arrives. An
+// alignment already pauses business waits, so never charge both pauses.
+func (x *exchange) resume() {
+	if x.assembling.IsZero() {
 		return
 	}
-	if _, ok := x.wait[key]; ok {
-		x.wait[key] = until
+	d := time.Since(x.assembling)
+	x.assembling = time.Time{}
+	if x.stage == running {
+		x.shiftWaits(d)
+	} else if !x.checkDue.IsZero() {
+		x.checkDue = x.checkDue.Add(d)
 	}
-	if key == devicePage && x.expectDevices {
-		x.wait[response] = until
+}
+
+func (x *exchange) shiftWaits(d time.Duration) {
+	for k, t := range x.wait {
+		if k != human {
+			x.wait[k] = t.Add(d)
+		}
 	}
 }
 
@@ -157,23 +129,27 @@ func (x *exchange) fragment(key int) {
 // the remaining lifetime of the local admission window.
 func (x *exchange) sent(p *pb.Packet) {
 	if p.GetFileRequest() != nil {
-		x.wait[fileResponse] = time.Now().Add(x.limits.Progress)
+		x.wait[fileResponse] = x.now().Add(x.limits.Progress)
 	}
-	if x.purpose.Grouped() {
-		return
+	if !x.purpose.Grouped() {
+		x.pairWait(x.client && p.GetPairNonce() != nil || !x.client && p.GetPairMatched() != nil)
 	}
-	if x.client && p.GetPairNonce() != nil || !x.client && p.GetPairMatched() != nil {
-		x.wait[response] = x.started.Add(x.limits.Human)
+}
+
+func (x *exchange) pairWait(absolute bool) {
+	if absolute {
+		delete(x.wait, response)
+		x.wait[human] = x.started.Add(x.limits.Human)
 	} else {
-		x.wait[response] = time.Now().Add(x.limits.Progress)
+		delete(x.wait, human)
+		x.wait[response] = x.now().Add(x.limits.Progress)
 	}
 }
 
 func (x *exchange) begin(request bool) {
 	x.stage = pages
-	x.startedPause = time.Now()
+	x.startedPause = x.now()
 	x.events = append(x.events, Event{Kind: AlignStart})
-	x.inFlight = true
 	if x.client {
 		x.control = devicePages(x.manager.snapshot().rows)
 	} else if request {
@@ -184,10 +160,7 @@ func (x *exchange) begin(request bool) {
 func (x *exchange) finish() {
 	x.checkDue = time.Time{}
 	x.stage = running
-	d := time.Since(x.startedPause)
-	for k, t := range x.wait {
-		x.wait[k] = t.Add(d)
-	}
+	x.shiftWaits(time.Since(x.startedPause))
 	x.schedule()
 	x.events = append(x.events, Event{Kind: AlignEnd})
 	x.queueReports()
@@ -207,7 +180,7 @@ func (x *exchange) writeControl() {
 			stage, start := x.stage, x.startedPause
 			x.after = func() {
 				if x.startedPause == start && x.stage == stage && x.checkDue.IsZero() {
-					x.checkDue = time.Now().Add(x.limits.Progress)
+					x.checkDue = x.now().Add(x.limits.Progress)
 				}
 			}
 		}
@@ -230,9 +203,8 @@ func (x *exchange) devices(page *pb.DevicePage) error {
 	if err := x.batch.add(x.manager, full, page.Records); err != nil {
 		return err
 	}
-	x.inFlight = false
 	if page.GetMore() {
-		x.checkDue = time.Now().Add(x.limits.Progress)
+		x.checkDue = x.now().Add(x.limits.Progress)
 		return nil
 	}
 	x.checkDue = time.Time{}
@@ -252,7 +224,8 @@ func (x *exchange) devices(page *pb.DevicePage) error {
 	return nil
 }
 
-func (x *exchange) receive(p *pb.Packet) error {
+func (x *exchange) receive(p *pb.Packet, size int) error {
+	x.resume()
 	if x.purpose.Grouped() {
 		if !x.client {
 			x.schedule()
@@ -281,7 +254,6 @@ func (x *exchange) receive(p *pb.Packet) error {
 		if x.stage != running && (x.stage != pages || len(x.batch.items) != 0) {
 			return wire.Protocol
 		}
-		x.inFlight = false
 		if p.GetSignal() == pb.Signal_SIGNAL_CHECK_DEVICES {
 			if !x.client {
 				return wire.Protocol
@@ -310,20 +282,7 @@ func (x *exchange) receive(p *pb.Packet) error {
 		}
 	}
 	if key == int(pb.IdPurpose_IDS_REMOVALS_APPLIED) {
-		ids := p.GetIds().RecordIds
-		left := wire.MaxDeviceRecords - len(x.confirming)
-		if len(ids) > left || more && len(ids) == left {
-			return wire.Limit
-		}
-		for _, id := range ids {
-			x.confirming = append(x.confirming, ID(id))
-		}
-		if more {
-			return nil
-		}
-		err := x.confirm(x.confirming)
-		x.confirming = nil
-		return err
+		return x.confirm(p.GetIds())
 	}
 	if x.purpose.Grouped() && reserved(p) {
 		return wire.Protocol
@@ -353,17 +312,23 @@ func (x *exchange) receive(p *pb.Packet) error {
 		} else {
 			x.expectDevices = false
 		}
-		switch {
-		case x.client && !x.expectDevices && p.GetDevices() != nil:
+		if x.client && !x.expectDevices && p.GetDevices() != nil {
 			// The last page can be saved immediately. Negative results still
 			// need a clean EOF to rule out trailing pages.
 			delete(x.wait, response)
-		case x.purpose == wire.Pair && (x.client && p.GetPairMatched() != nil || !x.client && p.GetPairNonce() != nil):
-			x.wait[response] = x.started.Add(x.limits.Human)
-		default:
-			x.wait[response] = time.Now().Add(x.limits.Progress)
+		} else {
+			x.pairWait(x.purpose == wire.Pair && (x.client && p.GetPairMatched() != nil || !x.client && p.GetPairNonce() != nil))
 		}
 	}
-	x.events = append(x.events, Event{Kind: Packet, Packet: p})
+	e := Event{Kind: Packet, Packet: p}
+	if x.stage != running {
+		if x.pausedPackets >= wire.MaxPausedPackets || size > wire.MaxPausedBytes-x.pausedBytes {
+			return wire.Limit
+		}
+		x.pausedPackets++
+		x.pausedBytes += size
+		e.pausedBytes = size
+	}
+	x.events = append(x.events, e)
 	return nil
 }

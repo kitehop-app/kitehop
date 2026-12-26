@@ -46,7 +46,7 @@ func ioError(err error) error {
 	return err
 }
 
-func readFrames(r io.Reader, fragment func(prefix []byte, last bool)) ([]byte, error) {
+func readFrames(r io.Reader, onStart func(multi bool), next func()) ([]byte, error) {
 	var data []byte
 	var head [4]byte
 	for {
@@ -64,6 +64,9 @@ func readFrames(r io.Reader, fragment func(prefix []byte, last bool)) ([]byte, e
 		if n == 0 || (!last && n != MaxFragment) {
 			return nil, Protocol
 		}
+		if len(data) == 0 && onStart != nil {
+			onStart(!last)
+		}
 		start := len(data)
 		if cap(data)-start < n {
 			buf := make([]byte, start, min(MaxPacket, max(start+n, cap(data)*2)))
@@ -77,11 +80,11 @@ func readFrames(r io.Reader, fragment func(prefix []byte, last bool)) ([]byte, e
 			}
 			return nil, err
 		}
-		if fragment != nil {
-			fragment(data, last)
-		}
 		if last {
 			return data, nil
+		}
+		if next != nil {
+			next()
 		}
 	}
 }
@@ -122,8 +125,6 @@ type Stream struct {
 	in, out  lists
 	mu       sync.Mutex
 	writeErr error
-	// OnFragment runs on the reader, once per complete fragment.
-	OnFragment func(first, last bool)
 }
 
 func New(conn net.Conn, purpose Purpose, timeout time.Duration) *Stream {
@@ -160,39 +161,32 @@ func (r *timedReader) Read(b []byte) (int, error) {
 
 // Read allows indefinite idle time before the first byte only when idle is true.
 func (s *Stream) Read(idle bool) (*pb.Packet, error) {
-	return s.ReadWithProgress(idle, nil)
+	p, _, err := s.ReadSized(idle, nil)
+	return p, err
 }
 
-// ReadWithProgress is like Read but also exposes the unvalidated packet prefix
-// after each fragment. The callback must not retain or modify the bytes.
-func (s *Stream) ReadWithProgress(idle bool, progress func(prefix []byte, last bool)) (*pb.Packet, error) {
+// ReadSized reports the packet's wire size, including discarded fields.
+// start runs once after the first valid frame header, before reading its body.
+func (s *Stream) ReadSized(idle bool, start func(multi bool)) (*pb.Packet, int, error) {
 	r := &timedReader{Stream: s, idle: idle}
-	data, err := readFrames(r, func(prefix []byte, last bool) {
-		r.started = false
-		if s.OnFragment != nil {
-			s.OnFragment(len(prefix) <= MaxFragment, last)
-		}
-		if progress != nil {
-			progress(prefix, last)
-		}
-	})
+	data, err := readFrames(r, start, func() { r.started = false })
 	if err != nil {
 		if err == io.EOF && len(s.in) != 0 {
 			err = io.ErrUnexpectedEOF
 		}
-		return nil, ioError(err)
+		return nil, 0, ioError(err)
 	}
 	p, err := Parse(s.purpose, data)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	if p.GetError() != 0 {
-		return nil, RemoteError{Code(p.GetError())}
+		return nil, 0, RemoteError{Code(p.GetError())}
 	}
 	if err = s.in.acceptSize(p, len(data)); err != nil {
-		return nil, err
+		return nil, 0, err
 	}
-	return p, nil
+	return p, len(data), nil
 }
 
 type timedWriter struct{ *Stream }

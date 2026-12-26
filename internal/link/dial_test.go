@@ -10,6 +10,7 @@ import (
 
 	"github.com/kitehop-app/kitehop/internal/discovery"
 	"github.com/kitehop-app/kitehop/internal/wire"
+	pb "github.com/kitehop-app/kitehop/proto/kitehop/v1"
 )
 
 func TestAddress(t *testing.T) {
@@ -62,9 +63,10 @@ func TestDiscoveryReconnect(t *testing.T) {
 
 func TestUnknownAddressesDialSerially(t *testing.T) {
 	a := newNode(t, key(t), nil)
-	d := Dialer{Manager: a.Manager, MinBackoff: time.Second}
-	accepted := make(chan net.Conn, 2)
-	for range 2 {
+	updates := make(chan []string)
+	d := Dialer{Manager: a.Manager, ManualUpdates: updates, MinBackoff: time.Second}
+	accepted := make(chan net.Conn, 3)
+	for range 3 {
 		l, err := net.Listen("tcp", "127.0.0.1:0")
 		if err != nil {
 			t.Fatal(err)
@@ -77,6 +79,8 @@ func TestUnknownAddressesDialSerially(t *testing.T) {
 			}
 		}()
 	}
+	replacement := d.Manual[2]
+	d.Manual = d.Manual[:2]
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	done := make(chan error, 1)
@@ -89,9 +93,13 @@ func TestUnknownAddressesDialSerially(t *testing.T) {
 		t.Fatal("parallel unknown dials")
 	case <-time.After(70 * time.Millisecond):
 	}
+	updates <- []string{replacement}
 	first.Close()
 	second := await(t, accepted)
 	second.Close()
+	if second.LocalAddr().String() != replacement {
+		t.Fatal("dialed withdrawn address", second.LocalAddr())
+	}
 	cancel()
 	await(t, done)
 }
@@ -126,8 +134,10 @@ func TestDialIsolation(t *testing.T) {
 	other := key(t).ID()
 	stall(wire.Sync, &other)
 	stall(wire.File, &b.id)
-	stall(wire.Result, &b.id)
 	stall(wire.Sync, nil)
+	stall(wire.File, nil)
+	stall(wire.Pair, nil)
+	stall(wire.Result, &b.id)
 	select {
 	case <-b.entered:
 		t.Fatal("concurrent dial to the same peer and purpose")
@@ -201,14 +211,29 @@ func TestDiscoverySuppressesSelfUntilAddressChanges(t *testing.T) {
 	await(t, done)
 }
 
-func TestResultPinsPeer(t *testing.T) {
+func TestPinnedPeerMismatchPreservesSession(t *testing.T) {
 	a, b := peers(t)
 	b.listen(t)
+	a.dial(t, b, wire.Sync)
+	local, remote := await(t, a.entered), await(t, b.entered)
 	wrong := key(t).ID()
-	if err := a.Dial(t.Context(), wire.Result, b.address, &wrong); !errors.Is(err, ErrPeer) {
-		t.Fatal(err)
+	for _, purpose := range []wire.Purpose{wire.Result, wire.Sync} {
+		if err := a.Dial(t.Context(), purpose, b.address, &wrong); !errors.Is(err, ErrPeer) {
+			t.Fatal(err)
+		}
+		await(t, b.errs) // the new handshake has terminated on both ends
+		if len(a.entered)+len(b.entered) != 0 {
+			t.Fatal("wrong identity reached a handler")
+		}
+		if err := local.Send(signal(pb.Signal_SIGNAL_END)); err != nil {
+			t.Fatal(err)
+		}
+		await(t, remote.events)
 	}
-	if len(a.entered) > 0 {
-		t.Fatal("query dispatched to wrong identity")
-	}
+}
+
+func (m *Manager) connected(peer ID) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.active[slot{peer, wire.Sync}] != nil
 }

@@ -147,6 +147,20 @@ func wait(t testing.TB, ok func() bool, ns ...*node) {
 	}
 }
 
+func TestLocalLogRotation(t *testing.T) {
+	n := nodes(t, 1)[0]
+	first := n.send(t, "first")
+	log := n.logID
+	check(t, n.db.Save(t.Context(), item(t, n.key, log, 99_999, "penultimate")))
+	last, err := n.db.Get(t.Context(), n.delete(t, first))
+	check(t, err)
+	next, err := n.db.Get(t.Context(), n.send(t, "next"))
+	check(t, err)
+	if last.LogID != log || last.Seq != 100_000 || next.LogID == log || next.Seq != 1 {
+		t.Fatalf("log boundary: %x:%d -> %x:%d", last.LogID, last.Seq, next.LogID, next.Seq)
+	}
+}
+
 func (n *node) send(t testing.TB, text string) ID {
 	t.Helper()
 	id, err := n.SendText(t.Context(), text)

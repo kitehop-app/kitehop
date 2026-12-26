@@ -107,7 +107,8 @@ func TestClosedPairWindowAlwaysBusy(t *testing.T) {
 	}
 	b.cfg.Handlers.Pair = nil
 	b.listen(t)
-	for _, client := range []*node{a, b, newNode(t, key(t), nil)} {
+	rawClient(t, b, b, wire.Pair).wantError(wire.SameDevice)
+	for _, client := range []*node{a, newNode(t, key(t), nil)} {
 		rawClient(t, client, b, wire.Pair).wantError(wire.Busy)
 	}
 	ungrouped := newNode(t, key(t), nil)
@@ -234,7 +235,7 @@ func TestShutdownCancelsBeforeUnregister(t *testing.T) {
 	defer right.Close()
 	w := &observedWrite{Conn: right}
 	done := make(chan error, 1)
-	go func() { done <- b.run(t.Context(), w, "", nil, nil, nil) }()
+	go func() { done <- b.run(t.Context(), w, "", nil, nil) }()
 	client := tls.Client(left, a.tlsConfig(wire.Result))
 	if err := client.HandshakeContext(t.Context()); err != nil {
 		t.Fatal(err)
@@ -450,27 +451,17 @@ func TestMutualRemovalUnequalProofs(t *testing.T) {
 		if err == nil {
 			// Keep most of the large notice outside the TCP send buffer.
 			raw.(*net.TCPConn).SetWriteBuffer(4096)
-			err = b.run(t.Context(), raw, "", nil, nil, nil)
+			err = b.run(t.Context(), raw, "", nil, nil)
 		}
 		done <- err
 	}()
-	e := rawClient(t, a, b, wire.Sync)
-	for _, p := range devicePages(a.snapshot().proof(a.cfg.RootID, b.id, true)) {
-		e.write(p)
-	}
-	if err := e.conn.CloseWrite(); err != nil {
-		t.Fatal(err)
-	}
-	tcp := e.conn.NetConn().(*net.TCPConn)
-	if err := tcp.CloseWrite(); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := io.CopyN(io.Discard, e.conn, wire.MaxDrainBytes); err != nil {
-		t.Fatal(err)
-	}
-	tcp.Close()
-	if err := await(t, done); err != nil || b.Members().Removed[b.id] {
-		t.Fatal("mutual removal", err)
+	await(t, a.dial(t, b, wire.Sync))
+	await(t, done)
+	for _, n := range []*node{a, b} {
+		rows, err := n.cfg.Store.Devices(t.Context())
+		if err != nil || len(rows) != 3 || n.Members().Removed[n.id] || len(n.open) != 0 || len(n.entered) != 0 {
+			t.Fatal("mutual removal", len(rows), err)
+		}
 	}
 }
 

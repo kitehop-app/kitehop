@@ -1,8 +1,8 @@
 package link
 
 import (
-	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"testing"
 	"time"
@@ -69,9 +69,15 @@ func TestFileWaitPausesForDeviceCheck(t *testing.T) {
 
 func TestDirectConfirmations(t *testing.T) {
 	a, b := peers(t)
+	r := remove(t, b.cfg.Key, key(t))
+	if err := b.ApplyDevices(t.Context(), r); err != nil {
+		t.Fatal(err)
+	}
+	id := sha256.Sum256(r.Header)
 	b.listen(t)
 	e := rawClient(t, a, b, wire.Sync)
 	e.authorize()
+	e.read() // local report
 	s := await(t, b.entered)
 	page := func(more bool, ids ...[]byte) {
 		e.write(&pb.Packet{Body: &pb.Packet_Ids{Ids: &pb.IdPage{Purpose: pb.IdPurpose_IDS_REMOVALS_APPLIED.Enum(), More: proto.Bool(more), RecordIds: ids}}})
@@ -80,13 +86,19 @@ func TestDirectConfirmations(t *testing.T) {
 			t.Fatal("internal report escaped")
 		}
 	}
-	page(true, make([]byte, 32))
+	page(true, id[:])
 	if len(b.Confirmations(a.id)) != 0 {
 		t.Fatal("partial page applied")
 	}
-	page(false, bytes.Repeat([]byte{1}, 32))
+	var unknown ID
+	for i := range unknown {
+		unknown[i] = 0xff
+	}
+	page(false, unknown[:])
+	addition := sortedIDs(a.snapshot().rows)[0]
+	page(false, addition[:])
 	page(false)
-	if len(b.Confirmations(a.id)) != 2 || len(b.Members().Removed) != 0 || len(a.Confirmations(b.id)) != 0 {
+	if ids := b.Confirmations(a.id); len(ids) != 1 || ids[0] != id || len(b.Members().Removed) != 1 || len(a.Confirmations(b.id)) != 0 {
 		t.Fatal("invalid confirmation scope")
 	}
 }

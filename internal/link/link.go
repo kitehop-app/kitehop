@@ -152,17 +152,11 @@ func (m *Manager) Accept(ctx context.Context, raw net.Conn, wg *sync.WaitGroup) 
 	wg.Go(func() {
 		release := sync.OnceFunc(func() { <-m.pending })
 		defer release()
-		err := m.run(ctx, raw, "", nil, nil, release)
+		err := m.run(ctx, raw, "", nil, release)
 		if err != nil && ctx.Err() == nil && m.cfg.OnError != nil {
 			m.cfg.OnError(raw.RemoteAddr(), err)
 		}
 	})
-}
-
-// Dial runs one connection through handler exit. A nil expected ID allows
-// identity discovery; result queries must pin the original responder.
-func (m *Manager) Dial(ctx context.Context, p wire.Purpose, address string, expected *ID) error {
-	return m.dialOnce(ctx, p, address, expected, nil)
 }
 
 type connection struct {
@@ -177,6 +171,7 @@ type connection struct {
 	exporter [32]byte
 	check    chan struct{}
 	matched  atomic.Bool // writer to reader on inbound pairing connections
+	admitted func()      // releases the inbound slot once membership is established
 	member   bool        // guarded by manager.mu
 	online   bool        // authorized sync, guarded by manager.mu
 	wg       sync.WaitGroup
@@ -190,7 +185,7 @@ func (c *connection) closeTimer() *time.Timer {
 	})
 }
 
-func (m *Manager) run(parent context.Context, raw net.Conn, p wire.Purpose, expected *ID, cfg *tls.Config, release func()) (err error) {
+func (m *Manager) run(parent context.Context, raw net.Conn, p wire.Purpose, cfg *tls.Config, release func()) (err error) {
 	client := p != ""
 	defer raw.Close()
 	var conn *tls.Conn
@@ -230,21 +225,19 @@ func (m *Manager) run(parent context.Context, raw net.Conn, p wire.Purpose, expe
 		c.unregister()
 		c.wg.Wait()
 	}()
-	if !client && p == wire.Pair && m.cfg.Handlers.Pair == nil {
-		return wire.Busy
-	}
 	if peer == m.id {
 		return wire.SameDevice
 	}
-	if expected != nil && peer != *expected {
-		return ErrPeer
+	if !client && p == wire.Pair && m.cfg.Handlers.Pair == nil {
+		return wire.Busy
 	}
 	if err = c.register(); err != nil {
 		return err
 	}
 	if client {
 		release()
-		release = nil
+	} else if p.Grouped() {
+		c.admitted = release
 	}
 	if p != wire.Result {
 		label := record.GroupExporterLabel
@@ -263,7 +256,7 @@ func (m *Manager) run(parent context.Context, raw net.Conn, p wire.Purpose, expe
 			return err
 		}
 	}
-	return c.serve(release)
+	return c.serve()
 }
 
 func (c *connection) register() error {
@@ -283,8 +276,6 @@ func (c *connection) register() error {
 			old.stop(ErrDuplicate)
 		}
 		m.active[c.slot] = c
-	} else if !c.allowed(m.state) {
-		return wire.Membership
 	}
 	m.open[c] = true
 	return nil
@@ -329,6 +320,10 @@ func (c *connection) requireMembers() error {
 	c.member = true
 	if !c.allowed(m.state) {
 		return wire.Membership
+	}
+	if c.admitted != nil {
+		c.admitted()
+		c.admitted = nil
 	}
 	return c.ctx.Err()
 }

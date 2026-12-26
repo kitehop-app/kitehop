@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net"
 	"net/netip"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -35,8 +36,8 @@ func Address(address string) (string, error) {
 	return net.JoinHostPort(host, p), nil
 }
 
-// The zero slot serializes unknown addresses. A known slot is held only
-// through registration, not for the lifetime of the connection.
+// A zero peer serializes unknown addresses for one purpose. The channel
+// closes on registration or failure, not when the resulting session ends.
 func (m *Manager) claimDial(key slot, automatic bool) (release func(), wait <-chan struct{}) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -53,10 +54,12 @@ func (m *Manager) claimDial(key slot, automatic bool) (release func(), wait <-ch
 		delete(m.dialing, key)
 		close(done)
 		m.mu.Unlock()
-	}, nil
+	}, done
 }
 
-func (m *Manager) dialOnce(ctx context.Context, p wire.Purpose, address string, expected *ID, identified func(ID)) error {
+// Dial runs one connection through handler exit. A nil expected ID allows
+// identity discovery; result queries must pin the original responder.
+func (m *Manager) Dial(ctx context.Context, p wire.Purpose, address string, expected *ID) error {
 	if !p.Valid() {
 		return errALPN
 	}
@@ -67,31 +70,39 @@ func (m *Manager) dialOnce(ctx context.Context, p wire.Purpose, address string, 
 	if err != nil {
 		return err
 	}
-	var key slot
-	if expected != nil {
-		key = slot{*expected, p}
-	}
-	var release, releasePeer func()
-	for {
-		var wait <-chan struct{}
-		release, wait = m.claimDial(key, identified != nil)
-		if wait == nil {
-			break
+	var release func()
+	if p.Grouped() {
+		key := slot{purpose: p}
+		if expected != nil {
+			key.peer = *expected
 		}
-		select {
-		case <-wait:
-		case <-ctx.Done():
-			return ctx.Err()
+		for release == nil {
+			var wait <-chan struct{}
+			release, wait = m.claimDial(key, false)
+			if wait == nil {
+				return ErrDuplicate
+			}
+			if release == nil {
+				select {
+				case <-wait:
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+			}
 		}
 	}
-	if release == nil {
-		return ErrDuplicate
-	}
+	return m.connect(ctx, p, addr, expected, nil, release)
+}
+
+func (m *Manager) connect(ctx context.Context, p wire.Purpose, addr string, expected *ID, identified func(ID), release func()) error {
+	var releasePeer func()
 	finish := sync.OnceFunc(func() {
 		if releasePeer != nil {
 			releasePeer()
 		}
-		release()
+		if release != nil {
+			release()
+		}
 	})
 	defer finish()
 	d := net.Dialer{Timeout: m.cfg.Timeouts.Connect}
@@ -100,7 +111,7 @@ func (m *Manager) dialOnce(ctx context.Context, p wire.Purpose, address string, 
 		return err
 	}
 	cfg := m.tlsConfig(p)
-	if p.Grouped() && expected == nil {
+	if expected != nil || p.Grouped() {
 		// In TLS 1.3 the server proves possession before we send our own
 		// certificate. Stop an alias here: completing a second handshake
 		// would cause the server to replace the original connection too.
@@ -110,20 +121,25 @@ func (m *Manager) dialOnce(ctx context.Context, p wire.Purpose, address string, 
 				return err
 			}
 			peer, _ = record.DeviceID(cs.PeerCertificates[0].RawSubjectPublicKeyInfo)
+			if expected != nil && peer != *expected {
+				return ErrPeer
+			}
 			return nil
 		}
-		cfg.GetClientCertificate = func(*tls.CertificateRequestInfo) (*tls.Certificate, error) {
-			if identified != nil {
-				identified(peer)
+		if expected == nil {
+			cfg.GetClientCertificate = func(*tls.CertificateRequestInfo) (*tls.Certificate, error) {
+				if identified != nil {
+					identified(peer)
+				}
+				releasePeer, _ = m.claimDial(slot{peer, p}, identified != nil)
+				if releasePeer == nil {
+					return nil, ErrDuplicate
+				}
+				return &m.cert, nil
 			}
-			releasePeer, _ = m.claimDial(slot{peer, p}, identified != nil)
-			if releasePeer == nil {
-				return nil, ErrDuplicate
-			}
-			return &m.cert, nil
 		}
 	}
-	return m.run(ctx, raw, p, expected, cfg, finish)
+	return m.run(ctx, raw, p, cfg, finish)
 }
 
 type target struct {
@@ -153,10 +169,10 @@ func (services candidates) update(e discovery.Event) {
 			left -= len(addrs)
 		}
 		for _, addr := range e.Addresses {
-			if left == 0 {
+			if left == 0 || len(services[key]) == 16 {
 				break
 			}
-			if addr.IsValid() && addr.Port() != 0 {
+			if addr.IsValid() && addr.Port() != 0 && !slices.Contains(services[key], addr.String()) {
 				services[key] = append(services[key], addr.String())
 				left--
 			}
@@ -214,6 +230,7 @@ func (d Dialer) Run(ctx context.Context, events <-chan discovery.Event) error {
 	var wg sync.WaitGroup
 	defer wg.Wait()
 	targets := make(map[string]*target)
+	var unknown <-chan struct{}
 	timer := time.NewTimer(time.Hour)
 	defer timer.Stop()
 	for {
@@ -231,7 +248,7 @@ func (d Dialer) Run(ctx context.Context, events <-chan discovery.Event) error {
 				delete(targets, addr)
 			}
 		}
-		// A lost address can still have a live connection or a queued dial.
+		// A lost address can still have a live connection or an active dial.
 		for addr := range wanted {
 			if targets[addr] == nil && len(targets) < wire.MaxCandidates {
 				targets[addr] = &target{backoff: d.MinBackoff}
@@ -240,22 +257,28 @@ func (d Dialer) Run(ctx context.Context, events <-chan discovery.Event) error {
 		var next time.Time
 		now := time.Now()
 		for addr, t := range targets {
-			if t.running || t.known && t.peer == d.Manager.id {
+			if t.running || t.known && t.peer == d.Manager.id || !t.known && unknown != nil {
 				continue
 			}
 			if !t.next.After(now) {
-				if t.known && d.Manager.connected(t.peer) {
-					t.next = now.Add(d.MinBackoff)
-				} else {
-					t.running = true
-					var expected *ID
-					if t.known {
-						expected = &t.peer
+				key := slot{purpose: wire.Sync}
+				var expected *ID
+				if t.known {
+					key.peer, expected = t.peer, &t.peer
+				}
+				release, wait := d.Manager.claimDial(key, true)
+				if !t.known {
+					unknown = wait
+					if release == nil {
+						continue
 					}
+				}
+				if release != nil {
+					t.running = true
 					wg.Go(func() {
 						r := result{addr: addr}
 						start := time.Now()
-						r.err = d.Manager.dialOnce(ctx, wire.Sync, addr, expected, func(id ID) { r.peer = id; r.known = true })
+						r.err = d.Manager.connect(ctx, wire.Sync, addr, expected, func(id ID) { r.peer = id; r.known = true }, release)
 						r.elapsed = time.Since(start)
 						select {
 						case done <- r:
@@ -264,6 +287,7 @@ func (d Dialer) Run(ctx context.Context, events <-chan discovery.Event) error {
 					})
 					continue
 				}
+				t.next = now.Add(d.MinBackoff)
 			}
 			if next.IsZero() || t.next.Before(next) {
 				next = t.next
@@ -277,6 +301,8 @@ func (d Dialer) Run(ctx context.Context, events <-chan discovery.Event) error {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
+		case <-unknown:
+			unknown = nil
 		case <-tick:
 		case r := <-done:
 			t := targets[r.addr]
@@ -317,10 +343,4 @@ func (d Dialer) Run(ctx context.Context, events <-chan discovery.Event) error {
 			services.update(event)
 		}
 	}
-}
-
-func (m *Manager) connected(peer ID) bool {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.active[slot{peer, wire.Sync}] != nil
 }

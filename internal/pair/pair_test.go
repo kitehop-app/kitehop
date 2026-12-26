@@ -353,6 +353,24 @@ func TestJoinThroughMember(t *testing.T) {
 	}
 }
 
+func TestWindowBeforeMembership(t *testing.T) {
+	d, n := fresh(t, "old"), fresh(t, "")
+	o := NewServer(d.Home, user())
+	l := listen(t, handlers(d, o), "")
+	g, _ := d.Group()
+	r, err := d.Key().NewDeviceRemove(g.ID, 1, n.Key().ID(), nil)
+	must(t, err)
+	must(t, l.ApplyDevices(t.Context(), r.Proto()))
+	try := func() error { return dial(t.Context(), n.Key(), l, wire.Pair, nil, waitPacket) }
+	wantCode(t, try(), wire.Busy)
+	must(t, o.OpenWindow(t.Context()))
+	_, a, err := o.begin(t.Context())
+	must(t, err)
+	wantCode(t, try(), wire.Busy)
+	o.finish(a)
+	wantCode(t, try(), wire.Membership)
+}
+
 func TestAdmissionBudget(t *testing.T) {
 	d, n := fresh(t, "old"), fresh(t, "")
 	u := user()

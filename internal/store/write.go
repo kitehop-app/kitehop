@@ -65,7 +65,7 @@ func (s *Store) SaveMessage(ctx context.Context, r Record) (Change, error) {
 	return change, err
 }
 
-// NewLogID is called once per writing process on its first local message.
+// NewLogID starts an independent sequence of local messages.
 func NewLogID() (id [16]byte) {
 	rand.Read(id[:])
 	return id

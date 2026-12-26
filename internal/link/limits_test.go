@@ -1,7 +1,7 @@
 package link
 
 import (
-	"encoding/binary"
+	"crypto/sha256"
 	"errors"
 	"io"
 	"net"
@@ -48,12 +48,12 @@ func TestPairDeviceGroupFromResult(t *testing.T) {
 	for _, p := range []wire.Purpose{wire.Pair, wire.Result} {
 		x := exchange{connection: &connection{slot: slot{purpose: p}, client: true}, wait: make(map[int]time.Time)}
 		result := &pb.PairResult{Status: pb.PairStatus_PAIR_COMMITTED.Enum(), GroupId: make([]byte, 16)}
-		if err := x.receive(&pb.Packet{Body: &pb.Packet_PairResult{PairResult: result}}); err != nil {
+		if err := x.receive(&pb.Packet{Body: &pb.Packet_PairResult{PairResult: result}}, 1); err != nil {
 			t.Fatal(err)
 		}
 		k := key(t)
 		page := &pb.DevicePage{Records: []*pb.Record{add(t, k, k)}, More: proto.Bool(true)}
-		if err := x.receive(&pb.Packet{Body: &pb.Packet_Devices{Devices: page}}); err != wire.Record || len(x.events) != 1 {
+		if err := x.receive(&pb.Packet{Body: &pb.Packet_Devices{Devices: page}}, 1); err != wire.Record || len(x.events) != 1 {
 			t.Fatal(p, err, len(x.events))
 		}
 	}
@@ -81,36 +81,31 @@ func TestDeviceBatchAndSnapshotLimits(t *testing.T) {
 
 func TestConfirmationLimitsAreAtomic(t *testing.T) {
 	a, b := peers(t)
-	x := exchange{connection: &connection{manager: a.Manager, slot: slot{b.id, wire.Sync}}, wait: make(map[int]time.Time)}
-	page := &pb.IdPage{Purpose: pb.IdPurpose_IDS_REMOVALS_APPLIED.Enum(), More: proto.Bool(true)}
-	for i := range wire.MaxDeviceRecords - 1 {
-		var id ID
-		binary.BigEndian.PutUint64(id[24:], uint64(i))
+	x := exchange{connection: &connection{manager: a.Manager, slot: slot{b.id, wire.Sync}}}
+	page := &pb.IdPage{}
+	for range 2 {
+		r := remove(t, a.cfg.Key, key(t))
+		if err := a.ApplyDevices(t.Context(), r); err != nil {
+			t.Fatal(err)
+		}
+		id := sha256.Sum256(r.Header)
 		page.RecordIds = append(page.RecordIds, id[:])
 	}
-	p := &pb.Packet{Body: &pb.Packet_Ids{Ids: page}}
-	if err := x.receive(p); err != nil {
-		t.Fatal(err)
+	a.confirmationCount = wire.MaxConfirmations - 1
+	if err := x.confirm(page); err != wire.Limit || len(a.Confirmations(b.id)) != 0 {
+		t.Fatal("partial confirmation", err)
 	}
-	page.More = proto.Bool(false)
-	page.RecordIds = [][]byte{make([]byte, 32), make([]byte, 32)}
-	page.RecordIds[0][0], page.RecordIds[1][0] = 1, 2
-	if err := x.receive(p); err != wire.Limit || len(a.Confirmations(b.id)) != 0 {
-		t.Fatal(err)
+	page.RecordIds = page.RecordIds[:1]
+	for range 2 {
+		if err := x.confirm(page); err != nil || a.confirmationCount != wire.MaxConfirmations {
+			t.Fatal("duplicate consumed capacity", err)
+		}
 	}
-	if err := x.confirm(x.confirming); err != nil {
-		t.Fatal(err)
+	if _, err := a.RemoveDevice(t.Context(), b.id); err != nil || a.confirmationCount != wire.MaxConfirmations-1 || len(a.Confirmations(b.id)) != 0 {
+		t.Fatal("removed peer retained capacity", err)
 	}
-	x.confirming = nil
-	if err := x.receive(p); err != wire.Limit || len(a.Confirmations(b.id)) != wire.MaxDeviceRecords-1 {
-		t.Fatal(err)
-	}
-	a.confirmationCount = wire.MaxConfirmations
-	if err := x.confirm([]ID{{}}); err != nil {
-		t.Fatal("duplicate consumed capacity", err)
-	}
-	if err := x.confirm([]ID{{1}}); err != wire.Limit || len(a.Confirmations(b.id)) != wire.MaxDeviceRecords-1 {
-		t.Fatal(err)
+	if err := x.confirm(page); err != wire.Membership {
+		t.Fatal("removed peer reoccupied capacity", err)
 	}
 }
 
@@ -118,11 +113,13 @@ func TestPendingInboundLimit(t *testing.T) {
 	a, b := peers(t)
 	b.listen(t)
 	established := rawClient(t, a, b, wire.Sync)
-	established.authorize()
-	await(t, b.entered)
-	if len(b.pending) != 0 {
-		t.Fatal("authorized connection still pending")
+	established.groupProof()
+	if established.read().GetSignal() != pb.Signal_SIGNAL_MEMBER_OK || len(b.pending) != 0 || cap(b.pending) != 32 {
+		t.Fatal("known member still pending or wrong capacity")
 	}
+	established.write(signal(pb.Signal_SIGNAL_MEMBER_OK))
+	established.align()
+	await(t, b.entered)
 	// A completed TLS handshake is not admission. Fill the remaining slots
 	// with silent TCP clients before they send a ClientHello.
 	pending := rawClient(t, a, b, wire.File)
@@ -171,19 +168,24 @@ func TestRegisteredLimit(t *testing.T) {
 
 func TestCandidateLimitAndRecovery(t *testing.T) {
 	services := make(candidates)
-	e := discovery.Event{Kind: discovery.Found, Instance: "one", Addresses: []netip.AddrPort{netip.MustParseAddrPort("127.0.0.1:45873")}}
-	for range wire.MaxCandidates {
-		e.Addresses = append(e.Addresses, e.Addresses[0])
+	e := discovery.Event{Kind: discovery.Found, Instance: "one"}
+	for i := range 17 {
+		a := netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), uint16(i+1))
+		e.Addresses = append(e.Addresses, a, a)
 	}
 	services.update(e)
+	if got := services[service{"one", ""}]; len(got) != 16 || got[15] != "127.0.0.1:16" {
+		t.Fatal(got)
+	}
+	services[service{}] = make([]string, wire.MaxCandidates-16)
 	e.Instance = "two"
 	services.update(e)
-	if len(services) != 1 || len(services[service{"one", ""}]) != wire.MaxCandidates {
+	if len(services) != 2 {
 		t.Fatal("candidate budget exceeded")
 	}
 	services.update(discovery.Event{Kind: discovery.Lost, Instance: "one"})
 	services.update(e)
-	if len(services[service{"two", ""}]) != wire.MaxCandidates {
+	if len(services[service{"two", ""}]) != 16 {
 		t.Fatal("candidate slots not reclaimed")
 	}
 }

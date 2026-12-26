@@ -34,10 +34,13 @@ const (
 
 	// Limit concurrent untrusted packet assembly before admission. Allow
 	// many more established sessions (sync and file for up to 64 peers).
-	MaxPending     = 8
+	MaxPending     = 32
 	MaxConnections = 128
 	// Match one full discovery cache, including addresses still dialing.
 	MaxCandidates = 512
 	// Apply backpressure rather than buffering a slow handler's entire feed.
 	MaxQueuedEvents = 8
+	// During alignment the reader must still reach the peer's control packets.
+	MaxPausedPackets = 4096
+	MaxPausedBytes   = 32 << 20
 )

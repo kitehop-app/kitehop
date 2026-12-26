@@ -32,11 +32,11 @@ func TestFrames(t *testing.T) {
 		if n <= 2*MaxFragment {
 			r = iotest.OneByteReader(r)
 		}
-		v, err := readFrames(r, nil)
+		v, err := readFrames(r, nil, nil)
 		if err != nil || !bytes.Equal(data, v) {
 			t.Fatalf("size %d: %v", n, err)
 		}
-		v, err = readFrames(r, nil)
+		v, err = readFrames(r, nil, nil)
 		if err != nil || !bytes.Equal(v, []byte{99}) {
 			t.Fatal(v, err)
 		}
@@ -48,7 +48,7 @@ func TestFrameErrors(t *testing.T) {
 		size uint32
 		want error
 	}{{0, Protocol}, {more + 1, Protocol}, {MaxFragment + 1, Limit}, {0xffffffff, Limit}, {1, io.ErrUnexpectedEOF}} {
-		_, err := readFrames(bytes.NewReader(binary.BigEndian.AppendUint32(nil, tt.size)), nil)
+		_, err := readFrames(bytes.NewReader(binary.BigEndian.AppendUint32(nil, tt.size)), nil, nil)
 		if !errors.Is(err, tt.want) {
 			t.Fatalf("%d: %v", tt.size, err)
 		}
@@ -59,7 +59,7 @@ func TestFrameErrors(t *testing.T) {
 	}
 	last := buf.Len() - MaxFragment - 4
 	buf.Bytes()[last] |= 0x80
-	_, err := readFrames(bytes.NewReader(buf.Bytes()[:last+4]), nil)
+	_, err := readFrames(bytes.NewReader(buf.Bytes()[:last+4]), nil, nil)
 	if !errors.Is(err, Limit) {
 		t.Fatal(err)
 	}
@@ -126,7 +126,7 @@ func FuzzFrames(f *testing.F) {
 	f.Add([]byte{255, 255, 255, 255})
 	f.Fuzz(func(t *testing.T, b []byte) {
 		r := bytes.NewReader(b)
-		data, err := readFrames(r, nil)
+		data, err := readFrames(r, nil, nil)
 		if err != nil {
 			return
 		}

@@ -240,6 +240,12 @@ func (m *Manager) publishLocked(next *devices, source *connection) {
 			c.trigger()
 		}
 	}
+	for peer, ids := range m.confirmed {
+		if !next.Current[peer] {
+			m.confirmationCount -= len(ids)
+			delete(m.confirmed, peer)
+		}
+	}
 	m.state = next
 	m.changed()
 }
@@ -330,33 +336,40 @@ func (m *Manager) Confirmations(peer ID) []ID {
 	return sortedIDs(m.confirmed[peer])
 }
 
-func (c *connection) confirm(ids []ID) error {
-	m := c.manager
+func (x *exchange) confirm(page *pb.IdPage) error {
+	m := x.manager
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	prior := m.confirmed[c.peer]
-	// The stream has already checked uniqueness across pages. Check the
-	// whole union before publishing even the first new confirmation.
-	fresh := 0
-	for _, id := range ids {
-		if !prior[id] {
-			fresh++
+	if !m.state.Current[x.peer] {
+		return wire.Membership
+	}
+	// Cross-page uniqueness bounds the buffer by the local device table.
+	for _, raw := range page.RecordIds {
+		id := ID(raw)
+		if d := m.state.rows[id]; d != nil && d.row.Kind == store.DeviceRemove {
+			x.confirming = append(x.confirming, id)
 		}
 	}
-	if fresh == 0 {
+	if page.GetMore() {
 		return nil
 	}
-	if fresh > wire.MaxDeviceRecords-len(prior) || fresh > wire.MaxConfirmations-m.confirmationCount {
+	prior := m.confirmed[x.peer]
+	fresh := slices.DeleteFunc(x.confirming, func(id ID) bool { return prior[id] })
+	x.confirming = nil
+	if len(fresh) == 0 {
+		return nil
+	}
+	if len(fresh) > wire.MaxConfirmations-m.confirmationCount {
 		return wire.Limit
 	}
 	if prior == nil {
 		prior = make(map[ID]bool)
-		m.confirmed[c.peer] = prior
+		m.confirmed[x.peer] = prior
 	}
-	for _, id := range ids {
+	for _, id := range fresh {
 		prior[id] = true
 	}
-	m.confirmationCount += fresh
+	m.confirmationCount += len(fresh)
 	m.changed()
 	return nil
 }

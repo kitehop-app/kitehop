@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"runtime"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -55,24 +56,19 @@ func (c *connection) receiveDevices(first *pb.Packet, kind batchKind) error {
 
 func (c *connection) notifyRemoval(d *devices) error {
 	var draining atomic.Bool
-	var drained bool
 	done := make(chan struct{})
 	c.wg.Go(func() {
 		defer close(done)
 		var buf [16384]byte
-		received := false
 		for left := wire.MaxDrainBytes; left > 0; {
 			n, err := c.conn.Read(buf[:min(left, len(buf))])
-			received = received || n > 0
+			if err != nil {
+				return
+			}
 			if draining.Load() {
 				left -= n
 			}
-			if err != nil {
-				drained = left == 0 || received && err == io.EOF
-				return
-			}
 		}
-		drained = true
 	})
 	err := c.writeDevices(d.proof(c.manager.cfg.RootID, c.peer, true))
 	if err == nil {
@@ -83,18 +79,20 @@ func (c *connection) notifyRemoval(d *devices) error {
 			err = tcp.CloseWrite()
 		}
 	}
-	// During mutual removal the faster sender can finish its bounded drain
-	// while the other is still writing. Only treat a peer disconnect as a
-	// normal finish if we saw data and reached EOF or the drain limit.
-	if err != nil && !errors.Is(err, syscall.EPIPE) && !errors.Is(err, syscall.ECONNRESET) && !errors.Is(err, syscall.ENOTCONN) {
-		return err
+	if err == nil {
+		draining.Store(true)
+		err = c.conn.SetReadDeadline(time.Now().Add(c.manager.cfg.Timeouts.Drain))
+		if err == nil {
+			<-done
+		}
 	}
-	draining.Store(true)
-	if e := c.conn.SetReadDeadline(time.Now().Add(c.manager.cfg.Timeouts.Drain)); e != nil {
-		return e
+	// The peer may finish its bounded drain before we finish writing.
+	if errors.Is(err, io.EOF) || errors.Is(err, net.ErrClosed) || errors.Is(err, syscall.EPIPE) ||
+		errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.ECONNABORTED) || errors.Is(err, syscall.ENOTCONN) {
+		return nil
 	}
-	<-done
-	if drained {
+	// Winsock uses separate codes for aborted, reset and not connected.
+	if runtime.GOOS == "windows" && (errors.Is(err, syscall.Errno(10053)) || errors.Is(err, syscall.Errno(10054)) || errors.Is(err, syscall.Errno(10057))) {
 		return nil
 	}
 	return err

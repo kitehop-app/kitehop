@@ -75,7 +75,7 @@ type Syncer struct {
 	key              *record.Key
 	group            [16]byte
 	db               *store.Store
-	logID            func() [16]byte
+	logID            [16]byte // guarded by commit
 	progress, period time.Duration
 	events           chan Event
 	stop             context.CancelFunc
@@ -94,7 +94,7 @@ func New(ctx context.Context, cfg link.Config) (*Syncer, error) {
 		return nil, errors.New("syncer: store and unused sync handlers required")
 	}
 	s := &Syncer{key: cfg.Key, group: cfg.GroupID, db: cfg.Store,
-		logID: sync.OnceValue(store.NewLogID), progress: cfg.Timeouts.Progress, period: time.Minute,
+		progress: cfg.Timeouts.Progress, period: time.Minute,
 		events: make(chan Event, 256), stopped: make(chan struct{}), feeds: make(map[<-chan struct{}]*feed)}
 	if s.progress <= 0 {
 		s.progress = wire.ProgressTimeout
@@ -237,15 +237,20 @@ func (s *Syncer) append(ctx context.Context, sign func(int64, record.Position) (
 		return ID{}, wire.Membership
 	}
 	var row store.Record
-	log := s.logID()
-	id, change, err := s.db.AppendMessage(ctx, log, func(seq, ms int64) (store.Record, error) {
-		r, err := sign(ms, record.Position{LogID: log, Seq: seq})
+	if s.logID == ([16]byte{}) {
+		s.logID = store.NewLogID()
+	}
+	id, change, err := s.db.AppendMessage(ctx, s.logID, func(seq, ms int64) (store.Record, error) {
+		r, err := sign(ms, record.Position{LogID: s.logID, Seq: seq})
 		if err != nil {
 			return store.Record{}, err
 		}
 		row = message(r)
 		return row, nil
 	})
+	if change.Inserted && row.Seq >= 100_000 {
+		s.logID = [16]byte{}
+	}
 	s.publish(row, change, nil)
 	return id, err
 }
