@@ -1,0 +1,131 @@
+{
+  "devices": {
+    "a": "0000000000000000000000000000000000000000000000000000000000000001",
+    "b": "0000000000000000000000000000000000000000000000000000000000000002",
+    "c": "4000000000000000000000000000000000000000000000000000000000000000",
+    "d": "7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+    "e": "8000000000000000000000000000000000000000000000000000000000000000",
+    "f": "8000000000000000000000000000000000000000000000000000000000000001",
+    "x": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+  },
+  "cases": [
+    {
+      "name": "root alone",
+      "root": "a",
+      "adds": [{"author":"a", "target":"a"}],
+      "removes": [],
+      "ever": ["a"], "removed": [], "reachable": ["a"], "current": ["a"]
+    },
+    {
+      "name": "fixed root, false root, isolated and reachable cycles",
+      "root": "c",
+      "adds": [
+        {"author":"a", "target":"a"}, {"author":"b", "target":"d"},
+        {"author":"d", "target":"b"}, {"author":"f", "target":"e"},
+        {"author":"e", "target":"f"}, {"author":"c", "target":"e"},
+        {"author":"c", "target":"c"}
+      ],
+      "removes": [
+        {"author":"a", "target":"c", "keep_ids":[]},
+        {"author":"b", "target":"f", "keep_ids":[]}
+      ],
+      "ever": ["c","e","f"], "removed": [], "reachable": ["c","e","f"], "current": ["c","e","f"]
+    },
+    {
+      "name": "alternate path survives, adding back a removed device does not restore it",
+      "root": "a",
+      "adds": [
+        {"author":"a", "target":"a"}, {"author":"a", "target":"b"},
+        {"author":"a", "target":"c"}, {"author":"b", "target":"d"},
+        {"author":"b", "target":"e"}, {"author":"c", "target":"d"},
+        {"author":"d", "target":"b"}
+      ],
+      "removes": [{"author":"c", "target":"b", "keep_ids":[]}],
+      "ever": ["a","b","c","d","e"], "removed": ["b"], "reachable": ["a","b","c","d"], "current": ["a","c","d"]
+    },
+    {
+      "name": "removed root retains a branch even when the remover loses its path",
+      "root": "a",
+      "adds": [
+        {"author":"a", "target":"a"}, {"author":"a", "target":"b"},
+        {"author":"a", "target":"c"}, {"author":"b", "target":"d"},
+        {"author":"c", "target":"e"}, {"author":"d", "target":"f"}
+      ],
+      "removes": [
+        {"author":"c", "target":"a", "keep_ids":["b"]},
+        {"author":"a", "target":"c", "keep_ids":["e"]}
+      ],
+      "ever": ["a","b","c","d","e","f"], "removed": ["a","c"], "reachable": ["a","b","d","f"], "current": ["b","d","f"]
+    },
+    {
+      "name": "mutual removals remain effective",
+      "root": "a",
+      "adds": [
+        {"author":"a", "target":"a"}, {"author":"a", "target":"b"},
+        {"author":"a", "target":"c"}, {"author":"b", "target":"d"},
+        {"author":"c", "target":"e"}
+      ],
+      "removes": [
+        {"author":"b", "target":"c", "keep_ids":["e"]},
+        {"author":"c", "target":"b", "keep_ids":[]}
+      ],
+      "ever": ["a","b","c","d","e"], "removed": ["b","c"], "reachable": ["a","b","c","e"], "current": ["a","e"]
+    },
+    {
+      "name": "overlapping keep lists and duplicate delivery",
+      "root": "a",
+      "adds": [
+        {"author":"b", "target":"e"}, {"author":"d", "target":"f"},
+        {"author":"a", "target":"a"}, {"author":"b", "target":"c"},
+        {"author":"b", "target":"d"}, {"author":"a", "target":"b"},
+        {"author":"a", "target":"b"}
+      ],
+      "removes": [
+        {"author":"a", "target":"b", "keep_ids":["c","d"]},
+        {"author":"c", "target":"b", "keep_ids":["d","e"]},
+        {"author":"a", "target":"b", "keep_ids":["c","d"]}
+      ],
+      "ever": ["a","b","c","d","e","f"], "removed": ["b"], "reachable": ["a","b","d","f"], "current": ["a","d","f"]
+    },
+    {
+      "name": "disjoint keep lists leave no current members",
+      "root": "a",
+      "adds": [
+        {"author":"a", "target":"a"}, {"author":"a", "target":"b"},
+        {"author":"a", "target":"c"}
+      ],
+      "removes": [
+        {"author":"b", "target":"a", "keep_ids":["b"]},
+        {"author":"c", "target":"a", "keep_ids":["c"]}
+      ],
+      "ever": ["a","b","c"], "removed": ["a"], "reachable": ["a"], "current": []
+    },
+    {
+      "name": "unknown removal target and missing child",
+      "root": "a",
+      "adds": [
+        {"author":"a", "target":"a"}, {"author":"a", "target":"b"},
+        {"author":"b", "target":"c"}
+      ],
+      "removes": [
+        {"author":"a", "target":"b", "keep_ids":["d"]},
+        {"author":"a", "target":"x", "keep_ids":[]}
+      ],
+      "ever": ["a","b","c"], "removed": ["b","x"], "reachable": ["a","b"], "current": ["a"]
+    },
+    {
+      "name": "late additions honor earlier removals and keep lists",
+      "root": "a",
+      "adds": [
+        {"author":"a", "target":"a"}, {"author":"a", "target":"b"},
+        {"author":"b", "target":"c"}, {"author":"b", "target":"d"},
+        {"author":"d", "target":"x"}, {"author":"x", "target":"e"}
+      ],
+      "removes": [
+        {"author":"a", "target":"b", "keep_ids":["d"]},
+        {"author":"a", "target":"x", "keep_ids":[]}
+      ],
+      "ever": ["a","b","c","d","e","x"], "removed": ["b","x"], "reachable": ["a","b","d","x"], "current": ["a","d"]
+    }
+  ]
+}
