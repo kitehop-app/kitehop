@@ -124,6 +124,13 @@ func TestInterruptedExchange(t *testing.T) {
 				t.Fatal("did not interrupt exchange")
 			}
 			l.stop()
+			if tc.at == "context" || tc.at == "commitment" {
+				if len(u.old) != 0 {
+					t.Fatal("warned before sending a nonce")
+				}
+			} else if !tc.committed && (len(u.old) != 1 || (<-u.old).Status != DoNotConfirm) {
+				t.Fatal("missing warning after sending a nonce")
+			}
 			n.reopen(t)
 			d.reopen(t)
 			n.check(t, false, tc.waiting, 0)

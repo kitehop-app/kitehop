@@ -27,6 +27,7 @@ func queryOnce(ctx context.Context, k *record.Key, l *listener, a home.Attempt) 
 		}
 		status = p.GetPairResult().GetStatus()
 		if status == pb.PairStatus_PAIR_COMMITTED {
+			group := [16]byte(p.GetPairResult().GroupId)
 			for {
 				p, err = receive(ctx, s)
 				if err != nil {
@@ -34,6 +35,11 @@ func queryOnce(ctx context.Context, k *record.Key, l *listener, a home.Attempt) 
 				}
 				if p.GetDevices() == nil {
 					return wire.Protocol
+				}
+				for _, row := range p.GetDevices().Records {
+					if _, err := record.FromProto(row, group); err != nil {
+						return err
+					}
 				}
 				if !p.GetDevices().GetMore() {
 					break

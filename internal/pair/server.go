@@ -12,6 +12,7 @@ import (
 	"github.com/kitehop-app/kitehop/internal/record"
 	"github.com/kitehop-app/kitehop/internal/wire"
 	pb "github.com/kitehop-app/kitehop/proto/kitehop/v1"
+	"google.golang.org/protobuf/proto"
 )
 
 const (
@@ -34,6 +35,7 @@ type Server struct {
 type attempt struct {
 	cancel    context.CancelCauseFunc
 	key       home.Attempt
+	nonceSent bool
 	committed bool
 }
 
@@ -87,7 +89,7 @@ func (o *Server) begin(ctx context.Context) (context.Context, *attempt, error) {
 
 func (o *Server) finish(a *attempt) {
 	a.cancel(nil)
-	if !a.committed {
+	if a.nonceSent && !a.committed {
 		o.ui.Result(Outcome{Status: DoNotConfirm})
 	}
 	o.mu.Lock()
@@ -142,6 +144,7 @@ func (o *Server) Pair(parent context.Context, s *link.Session) error {
 	if err := s.Send(nonce(oldNonce)); err != nil {
 		return err
 	}
+	a.nonceSent = true
 	p, err = receive(ctx, s)
 	if err != nil {
 		return err
@@ -240,11 +243,12 @@ func (o *Server) answer(ctx context.Context, s *link.Session, a home.Attempt) er
 	}
 	r := &pb.PairResult{Status: &status}
 	if status == pb.PairStatus_PAIR_COMMITTED {
-		g, ok := o.h.Group()
-		if !ok {
+		// Lookup verified a nonempty set against one group in the transaction.
+		var header pb.Header
+		if err := proto.Unmarshal(set.Rows[0].Header, &header); err != nil {
 			return wire.PairFailed
 		}
-		r.GroupId = g.ID[:]
+		r.GroupId = header.GroupId
 	} else if s.Purpose == wire.Pair {
 		return wire.Membership
 	}
