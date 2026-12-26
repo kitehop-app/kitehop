@@ -29,15 +29,16 @@ type Config struct {
 }
 
 type Node struct {
-	ctx    context.Context
-	cancel context.CancelFunc
-	done   chan struct{}
-	err    error
-	l      net.Listener
-	h      *home.Home
-	ui     pair.OldUI
-	browse *discovery.Config
-	events chan Event
+	ctx     context.Context
+	cancel  context.CancelFunc
+	done    chan struct{}
+	err     error
+	l       net.Listener
+	h       *home.Home
+	ui      pair.OldUI
+	browse  *discovery.Config
+	eventMu sync.Mutex
+	events  chan Event
 
 	changing sync.Mutex // only one outgoing enrollment or identity change at a time
 	mu       sync.RWMutex

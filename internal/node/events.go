@@ -41,20 +41,28 @@ func (n *Node) forward(r *runtime) {
 }
 
 func (n *Node) report(address string, err error) {
-	n.emit(Event{Kind: Failure, Address: address, Err: err})
+	if n.ctx.Err() == nil {
+		n.emit(Event{Kind: Failure, Address: address, Err: err})
+	}
 }
 
 func (n *Node) emit(e Event) {
+	// Serialize producers so the refresh cannot lose its slot to another send.
+	n.eventMu.Lock()
+	defer n.eventMu.Unlock()
 	select {
 	case n.events <- e:
+		return
 	default:
+	}
+	skew := e.Message.ClockSkew
+	for {
 		select {
-		case <-n.events:
+		case dropped := <-n.events:
+			skew = skew || dropped.Message.ClockSkew
 		default:
-		}
-		select {
-		case n.events <- Event{Kind: Refresh}:
-		default:
+			n.events <- Event{Kind: Refresh, Message: syncer.Event{ClockSkew: skew}}
+			return
 		}
 	}
 }
