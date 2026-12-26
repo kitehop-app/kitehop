@@ -169,8 +169,25 @@ func (services candidates) update(e discovery.Event) {
 type Dialer struct {
 	Manager                *Manager
 	Manual                 []string
+	ManualUpdates          <-chan []string // full replacements; existing sessions stay up
 	MinBackoff, MaxBackoff time.Duration
 	OnError                func(address string, err error)
+}
+
+// ManualAddresses validates and copies a complete list of dial targets.
+func ManualAddresses(addresses []string) ([]string, error) {
+	if len(addresses) > wire.MaxCandidates {
+		return nil, wire.Limit
+	}
+	out := make([]string, 0, len(addresses))
+	for _, address := range addresses {
+		addr, err := Address(address)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, addr)
+	}
+	return out, nil
 }
 
 func (d Dialer) Run(ctx context.Context, events <-chan discovery.Event) error {
@@ -181,17 +198,11 @@ func (d Dialer) Run(ctx context.Context, events <-chan discovery.Event) error {
 		d.MaxBackoff = time.Minute
 	}
 	d.MaxBackoff = max(d.MinBackoff, d.MaxBackoff)
-	if len(d.Manual) > wire.MaxCandidates {
-		return wire.Limit
+	manual, err := ManualAddresses(d.Manual)
+	if err != nil {
+		return err
 	}
-	services := make(candidates)
-	for _, addr := range d.Manual {
-		addr, err := Address(addr)
-		if err != nil {
-			return err
-		}
-		services[service{}] = append(services[service{}], addr)
-	}
+	services := candidates{{}: manual}
 	type result struct {
 		addr    string
 		peer    ID
@@ -286,6 +297,17 @@ func (d Dialer) Run(ctx context.Context, events <-chan discovery.Event) error {
 			t.backoff = min(d.MaxBackoff, 2*t.backoff)
 			if r.err != nil && !errors.Is(r.err, ErrDuplicate) && d.OnError != nil {
 				d.OnError(r.addr, r.err)
+			}
+		case addresses, ok := <-d.ManualUpdates:
+			if !ok {
+				d.ManualUpdates = nil
+				continue
+			}
+			manual, err := ManualAddresses(addresses)
+			if err == nil {
+				services[service{}] = manual
+			} else if d.OnError != nil {
+				d.OnError("", err)
 			}
 		case event, ok := <-events:
 			if !ok {

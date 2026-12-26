@@ -165,6 +165,44 @@ func TestSaveAfterPeerClose(t *testing.T) {
 	}
 }
 
+func TestNegativeResultSaveOutlastsResponseTimer(t *testing.T) {
+	a, b := peers(t)
+	const progress = 200 * time.Millisecond
+	a.cfg.Timeouts.Progress = progress
+	b.cfg.Handlers.Result = func(ctx context.Context, s *Session) error {
+		r := &pb.PairResult{Status: pb.PairStatus_PAIR_NOT_COMMITTED.Enum()}
+		return s.Send(&pb.Packet{Body: &pb.Packet_PairResult{PairResult: r}})
+	}
+	a.cfg.Handlers.Result = func(ctx context.Context, s *Session) error {
+		select {
+		case e := <-s.Events:
+			if e.Packet.GetPairResult().GetStatus() != pb.PairStatus_PAIR_NOT_COMMITTED {
+				return wire.Protocol
+			}
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+		select {
+		case _, open := <-s.Events:
+			if open {
+				return wire.Protocol
+			}
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+		select {
+		case <-time.After(2 * progress):
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	b.listen(t)
+	if err := await(t, a.dial(t, b, wire.Result)); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestResultCloseBeforeDevices(t *testing.T) {
 	a, b := peers(t)
 	b.cfg.Handlers.Result = func(ctx context.Context, s *Session) error {

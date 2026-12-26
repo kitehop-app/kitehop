@@ -1,0 +1,251 @@
+// Package node runs one local device. Its listener and event stream survive
+// enrollment and changes of identity.
+package node
+
+import (
+	"context"
+	"errors"
+	"net"
+	"slices"
+	"sync"
+
+	"github.com/kitehop-app/kitehop/internal/discovery"
+	"github.com/kitehop-app/kitehop/internal/home"
+	"github.com/kitehop-app/kitehop/internal/keystore"
+	"github.com/kitehop-app/kitehop/internal/link"
+	"github.com/kitehop-app/kitehop/internal/pair"
+	"github.com/kitehop-app/kitehop/internal/syncer"
+	"github.com/kitehop-app/kitehop/internal/wire"
+)
+
+type Config struct {
+	Dir         string
+	Keys        keystore.Store // nil uses the system store; pass a fallback only after warning the user
+	Listen      string         // default :45873
+	Interface   string         // optional discovery interface
+	NoDiscovery bool
+	Manual      []string
+	PairUI      pair.OldUI // required only to open an admission window
+}
+
+type Node struct {
+	ctx    context.Context
+	cancel context.CancelFunc
+	done   chan struct{}
+	err    error
+	l      net.Listener
+	h      *home.Home
+	ui     pair.OldUI
+	browse *discovery.Config
+	events chan Event
+
+	changing sync.Mutex // only one outgoing enrollment or identity change at a time
+	mu       sync.RWMutex
+	run      *runtime
+	manual   []string
+}
+
+// All tasks using a particular key and group stop together.
+type runtime struct {
+	ctx     context.Context
+	cancel  context.CancelFunc
+	wg      sync.WaitGroup
+	links   *link.Manager
+	server  *pair.Server
+	syncer  *syncer.Syncer
+	updates chan []string
+}
+
+// Start holds the data directory until Stop or cancellation of ctx.
+func Start(ctx context.Context, cfg Config) (*Node, error) {
+	manual, err := link.ManualAddresses(cfg.Manual)
+	if err != nil {
+		return nil, err
+	}
+	if cfg.Keys == nil {
+		cfg.Keys, err = keystore.Open()
+		if err != nil {
+			return nil, err
+		}
+		if cfg.Keys.IsFallback() {
+			return nil, errors.New("node: confirm unencrypted file key storage before use")
+		}
+	}
+	h, err := home.Open(ctx, cfg.Dir, cfg.Keys)
+	if err != nil {
+		return nil, err
+	}
+	if cfg.Listen == "" {
+		cfg.Listen = ":45873"
+	}
+	l, err := new(net.ListenConfig).Listen(ctx, "tcp", cfg.Listen)
+	if err != nil {
+		h.Close()
+		return nil, err
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	n := &Node{ctx: ctx, cancel: cancel, done: make(chan struct{}), l: l, h: h, ui: cfg.PairUI,
+		manual: manual, events: make(chan Event, 256)}
+	if !cfg.NoDiscovery {
+		n.browse = &discovery.Config{Port: uint16(l.Addr().(*net.TCPAddr).Port), Interface: cfg.Interface}
+	}
+	if err := n.rebuild(""); err != nil {
+		cancel()
+		l.Close()
+		h.Close()
+		return nil, err
+	}
+	go n.serve()
+	return n, nil
+}
+
+func (n *Node) Addr() string { return n.l.Addr().String() }
+
+// Stop waits for all callbacks, connections and database users. Call it
+// outside pairing callbacks; those must return on context cancellation.
+func (n *Node) Stop() error {
+	n.cancel()
+	<-n.done
+	return n.err
+}
+
+func (n *Node) serve() {
+	stop := context.AfterFunc(n.ctx, func() { n.l.Close() })
+	defer stop()
+	for {
+		raw, err := n.l.Accept()
+		if err != nil {
+			if n.ctx.Err() == nil {
+				n.err = err
+				n.report(n.Addr(), err)
+			}
+			break
+		}
+		n.mu.RLock()
+		if r := n.run; r != nil {
+			r.links.Accept(r.ctx, raw, &r.wg)
+		} else {
+			raw.Close()
+		}
+		n.mu.RUnlock()
+	}
+	n.cancel()
+	n.l.Close()
+	n.changing.Lock()
+	defer n.changing.Unlock()
+	n.mu.Lock()
+	r := n.run
+	n.run = nil
+	n.mu.Unlock()
+	if r != nil {
+		r.stop()
+	}
+	n.err = errors.Join(n.err, n.h.Close())
+	close(n.events)
+	close(n.done)
+}
+
+func (r *runtime) stop() {
+	r.cancel()
+	r.wg.Wait()
+	if r.syncer != nil {
+		r.syncer.Close()
+	}
+}
+
+// Only ungrouped runtimes can be replaced. They have no user callbacks,
+// sync feeds or group writers. Keep the same port even when Listen used :0.
+func (n *Node) rebuild(adder string) error {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.run != nil {
+		n.run.stop()
+		n.run = nil
+	}
+	cfg := n.h.Config()
+	if cfg.Key == nil {
+		return home.ErrKey
+	}
+	cfg.OnError = func(addr net.Addr, err error) {
+		if addr == nil {
+			n.report("", err)
+		} else {
+			n.report(addr.String(), err)
+		}
+	}
+	r := new(runtime)
+	var err error
+	if cfg.Store == nil {
+		r.links, err = link.New(n.ctx, cfg)
+	} else {
+		r.server = pair.NewServer(n.h, n.ui)
+		cfg.Handlers.Result = r.server.Result
+		if n.ui != nil {
+			cfg.Handlers.Pair = r.server.Pair
+		}
+		r.syncer, err = syncer.New(n.ctx, cfg)
+	}
+	if err != nil {
+		return err
+	}
+	r.ctx, r.cancel = context.WithCancel(n.ctx)
+	var candidates chan discovery.Event
+	if r.syncer != nil {
+		r.links = r.syncer.Links
+		if adder != "" && len(n.manual) < wire.MaxCandidates && !slices.Contains(n.manual, adder) {
+			n.manual = append(n.manual, adder)
+		}
+		candidates = make(chan discovery.Event, 32)
+		r.updates = make(chan []string, 1)
+		d := link.Dialer{Manager: r.links, Manual: n.manual, ManualUpdates: r.updates, OnError: n.report}
+		r.wg.Go(func() {
+			if err := d.Run(r.ctx, candidates); err != nil && r.ctx.Err() == nil {
+				n.report("", err)
+			}
+		})
+		r.wg.Go(func() { n.forward(r) })
+	}
+	if n.browse != nil {
+		r.wg.Go(func() {
+			err := n.browse.Run(r.ctx, func(e discovery.Event) {
+				if candidates != nil {
+					select {
+					case candidates <- e:
+					case <-r.ctx.Done():
+						return
+					}
+				}
+				e.Addresses = slices.Clone(e.Addresses)
+				n.emit(Event{Kind: Discovery, Discovery: e})
+			})
+			if err != nil {
+				n.report("", err)
+			}
+		})
+	}
+	n.run = r
+	return nil
+}
+
+// SetManual replaces the in-memory dial targets, including any address learned
+// on joining. Removing a target stops retries, not an established session.
+func (n *Node) SetManual(addresses []string) error {
+	manual, err := link.ManualAddresses(addresses)
+	if err != nil {
+		return err
+	}
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.run == nil || n.ctx.Err() != nil {
+		return net.ErrClosed
+	}
+	n.manual = manual
+	if updates := n.run.updates; updates != nil {
+		select {
+		case <-updates:
+		default:
+		}
+		updates <- manual
+	}
+	return nil
+}

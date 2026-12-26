@@ -55,6 +55,8 @@ func TestWindowsPrivateDescriptor(t *testing.T) {
 		{"no descriptor", "", true, false},
 		{"no owner", "D:P" + full, true, false},
 		{"user", owner + "D:P" + full, true, true},
+		{"generic all", owner + "D:P(A;OICI;GA;;;" + sid + ")", true, true},
+		{"generic read", owner + "D:P(A;OICI;GR;;;" + sid + ")", true, false},
 		{"administrators owner", "O:BAD:P" + full, true, true},
 		{"system owner", "O:SYD:P" + full, true, true},
 		{"trusted trustees", owner + "D:P(A;;FA;;;SY)" + full + "(A;OICI;FR;;;BA)", true, true},

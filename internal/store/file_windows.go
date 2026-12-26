@@ -88,7 +88,8 @@ func privateDescriptor(sd *windows.SECURITY_DESCRIPTOR, dir bool) (bool, error) 
 			return false, nil
 		}
 		flags := ace.Header.AceFlags
-		if !sid.Equals(user.User.Sid) || ace.Mask&fileAllAccess != fileAllAccess || flags&windows.INHERIT_ONLY_ACE != 0 {
+		full := ace.Mask&fileAllAccess == fileAllAccess || ace.Mask&windows.GENERIC_ALL != 0
+		if !sid.Equals(user.User.Sid) || !full || flags&windows.INHERIT_ONLY_ACE != 0 {
 			continue
 		}
 		if !dir || flags&(inherit|windows.NO_PROPAGATE_INHERIT_ACE) == inherit {

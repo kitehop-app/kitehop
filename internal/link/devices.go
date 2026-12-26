@@ -21,6 +21,7 @@ type device struct {
 	row    store.Record
 	target ID
 	spki   []byte
+	name   string
 	keep   []members.ID
 }
 
@@ -60,6 +61,7 @@ func parseDevice(group [16]byte, raw *pb.Record) (*device, *record.Record, error
 	switch d.row.Kind {
 	case store.DeviceAdd:
 		d.spki = p.GetDeviceAdd().Spki
+		d.name = p.GetDeviceAdd().GetDeviceName()
 		d.target, err = record.DeviceID(d.spki)
 		if err != nil {
 			return nil, nil, wire.Record
@@ -112,8 +114,8 @@ func (b *deviceBatch) add(m *Manager, kind batchKind, raw []*pb.Record) error {
 
 // Verify every supplied copy, even when its header is already known. Keys
 // learned in the batch cannot grant authority until the graph is checked.
-func (m *Manager) merge(batch deviceBatch, kind batchKind) (*devices, []store.Record, error) {
-	next := &devices{rows: maps.Clone(m.state.rows), keys: maps.Clone(m.state.keys), bytes: m.state.bytes}
+func (m *Manager) merge(base *devices, batch deviceBatch, kind batchKind) (*devices, []store.Record, error) {
+	next := &devices{rows: maps.Clone(base.rows), keys: maps.Clone(base.keys), bytes: base.bytes}
 	var fresh []store.Record
 	var selfAdd, notice bool
 	for _, d := range batch.items {
@@ -202,7 +204,7 @@ func (m *Manager) applyLocked(ctx context.Context, source *connection, batch dev
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	next, rows, err := m.merge(batch, kind)
+	next, rows, err := m.merge(m.state, batch, kind)
 	if err != nil {
 		return err
 	}
@@ -215,6 +217,16 @@ func (m *Manager) applyLocked(ctx context.Context, source *connection, batch dev
 	if err = m.cfg.Store.Save(ctx, rows...); err != nil {
 		return err
 	}
+	m.publishLocked(next, source)
+	if kind == full && !source.allowed(next) {
+		return wire.Membership
+	}
+	return nil
+}
+
+// Only publish committed changes. A full alignment handles its own source
+// separately so it can report a lost path outside the manager lock.
+func (m *Manager) publishLocked(next *devices, source *connection) {
 	for c := range m.open {
 		if c.purpose.Grouped() && next.Current[c.peer] {
 			c.member = true
@@ -229,10 +241,7 @@ func (m *Manager) applyLocked(ctx context.Context, source *connection, batch dev
 		}
 	}
 	m.state = next
-	if kind == full && !source.allowed(next) {
-		return wire.Membership
-	}
-	return nil
+	m.changed()
 }
 
 func (c *connection) revoke() {
@@ -348,5 +357,6 @@ func (c *connection) confirm(ids []ID) error {
 		prior[id] = true
 	}
 	m.confirmationCount += fresh
+	m.changed()
 	return nil
 }

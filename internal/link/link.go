@@ -9,12 +9,12 @@ import (
 	"errors"
 	"net"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/kitehop-app/kitehop/internal/record"
 	"github.com/kitehop-app/kitehop/internal/store"
 	"github.com/kitehop-app/kitehop/internal/wire"
-	pb "github.com/kitehop-app/kitehop/proto/kitehop/v1"
 )
 
 var (
@@ -86,6 +86,7 @@ type Manager struct {
 	active            map[slot]*connection
 	confirmed         map[ID]map[ID]bool
 	confirmationCount int
+	changes           chan struct{}
 }
 
 func New(ctx context.Context, cfg Config) (*Manager, error) {
@@ -100,23 +101,18 @@ func New(ctx context.Context, cfg Config) (*Manager, error) {
 	m := &Manager{cfg: cfg, id: cfg.Key.ID(), cert: cert, dialing: make(map[slot]chan struct{}),
 		pending: make(chan struct{}, wire.MaxPending),
 		open:    make(map[*connection]bool), active: make(map[slot]*connection), confirmed: make(map[ID]map[ID]bool),
-		state: &devices{rows: make(map[ID]*device), keys: make(map[ID][]byte)}}
+		changes: make(chan struct{}, 1), state: emptyDevices()}
 	if cfg.Store != nil {
 		rows, err := cfg.Store.Devices(ctx)
 		if err != nil {
 			return nil, err
 		}
 		if len(rows) != 0 {
-			var batch deviceBatch
-			for _, r := range rows {
-				if err := batch.add(m, full, []*pb.Record{{Header: r.Header, Payload: r.Payload, Signature: r.Signature}}); err != nil {
-					return nil, err
-				}
-			}
-			m.state, _, err = m.merge(batch, full)
+			set, err := StoredDevices(cfg.GroupID, cfg.RootID, rows)
 			if err != nil {
 				return nil, err
 			}
+			m.state = set.state
 		}
 	}
 	return m, nil
@@ -139,22 +135,28 @@ func (m *Manager) Serve(ctx context.Context, l net.Listener) error {
 			}
 			return err
 		}
-		// Reserve before starting a goroutine, including for silent TLS peers.
-		select {
-		case m.pending <- struct{}{}:
-		default:
-			raw.Close()
-			continue
-		}
-		wg.Go(func() {
-			release := sync.OnceFunc(func() { <-m.pending })
-			defer release()
-			err := m.run(ctx, raw, "", nil, nil, release)
-			if err != nil && ctx.Err() == nil && m.cfg.OnError != nil {
-				m.cfg.OnError(raw.RemoteAddr(), err)
-			}
-		})
+		m.Accept(ctx, raw, &wg)
 	}
+}
+
+// Accept takes ownership of raw and tracks the session in wg. A listener can
+// switch managers between accepts without closing and rebinding its port.
+func (m *Manager) Accept(ctx context.Context, raw net.Conn, wg *sync.WaitGroup) {
+	// Reserve before starting a goroutine, including for silent TLS peers.
+	select {
+	case m.pending <- struct{}{}:
+	default:
+		raw.Close()
+		return
+	}
+	wg.Go(func() {
+		release := sync.OnceFunc(func() { <-m.pending })
+		defer release()
+		err := m.run(ctx, raw, "", nil, nil, release)
+		if err != nil && ctx.Err() == nil && m.cfg.OnError != nil {
+			m.cfg.OnError(raw.RemoteAddr(), err)
+		}
+	})
 }
 
 // Dial runs one connection through handler exit. A nil expected ID allows
@@ -174,7 +176,9 @@ type connection struct {
 	started  time.Time
 	exporter [32]byte
 	check    chan struct{}
-	member   bool // guarded by manager.mu
+	matched  atomic.Bool // writer to reader on inbound pairing connections
+	member   bool        // guarded by manager.mu
+	online   bool        // authorized sync, guarded by manager.mu
 	wg       sync.WaitGroup
 }
 
@@ -293,6 +297,9 @@ func (c *connection) unregister() {
 	delete(m.open, c)
 	if m.active[c.slot] == c {
 		delete(m.active, c.slot)
+	}
+	if c.online {
+		m.changed()
 	}
 }
 

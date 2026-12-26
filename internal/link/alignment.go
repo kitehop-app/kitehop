@@ -354,8 +354,9 @@ func (x *exchange) receive(p *pb.Packet) error {
 			x.expectDevices = false
 		}
 		switch {
-		case x.client && !x.expectDevices && (p.GetPairResult() != nil || p.GetDevices() != nil):
-			// No further response is due while the handler saves the result.
+		case x.client && !x.expectDevices && p.GetDevices() != nil:
+			// The last page can be saved immediately. Negative results still
+			// need a clean EOF to rule out trailing pages.
 			delete(x.wait, response)
 		case x.purpose == wire.Pair && (x.client && p.GetPairMatched() != nil || !x.client && p.GetPairNonce() != nil):
 			x.wait[response] = x.started.Add(x.limits.Human)

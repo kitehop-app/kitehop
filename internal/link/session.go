@@ -43,6 +43,7 @@ type Session struct {
 
 type request struct {
 	packet *pb.Packet
+	load   func() (*pb.Record, error)
 	done   chan error
 }
 
@@ -58,7 +59,20 @@ func (s *Session) Send(p *pb.Packet) error {
 	if p == nil || p.GetError() != 0 || s.c.purpose.Grouped() && reserved(p) {
 		return wire.Protocol
 	}
-	r := request{packet: p, done: make(chan error, 1)}
+	return s.submit(request{packet: p})
+}
+
+// SendRecord loads the current payload only once the sync writer is ready,
+// after any device checks. A nil record skips the send.
+func (s *Session) SendRecord(load func() (*pb.Record, error)) error {
+	if s.c.purpose != wire.Sync || load == nil {
+		return wire.Protocol
+	}
+	return s.submit(request{load: load})
+}
+
+func (s *Session) submit(r request) error {
+	r.done = make(chan error, 1)
 	select {
 	case s.send <- r:
 	case <-s.c.ctx.Done():
@@ -147,7 +161,12 @@ func (c *connection) readLoop(in chan<- input) {
 	}
 	for c.ctx.Err() == nil {
 		var key int
+		var beforeMatch bool
 		p, err := c.stream.ReadWithProgress(true, func(prefix []byte, last bool) {
+			// A queued confirmation cannot become valid while the user types.
+			if len(prefix) <= wire.MaxFragment && c.purpose == wire.Pair && !c.client {
+				beforeMatch = !c.matched.Load()
+			}
 			if last && len(prefix) <= wire.MaxFragment {
 				return // receive handles single-frame packets
 			}
@@ -156,6 +175,9 @@ func (c *connection) readLoop(in chan<- input) {
 			}
 			push(input{key: key})
 		})
+		if beforeMatch && p.GetPairConfirm() != "" {
+			err = wire.Protocol
+		}
 		push(input{packet: p, err: err})
 		if err != nil {
 			return
@@ -186,6 +208,12 @@ func (c *connection) serve(admitted func()) error {
 	if c.purpose.Grouped() {
 		if err := c.initial(); err != nil {
 			return err
+		}
+		if c.purpose == wire.Sync {
+			c.manager.mu.Lock()
+			c.online = true
+			c.manager.changed()
+			c.manager.mu.Unlock()
 		}
 		// Pairing and result queries never become member sessions.
 		if admitted != nil {
@@ -258,7 +286,9 @@ func (c *connection) serve(admitted func()) error {
 			x.events[0] = Event{}
 			x.events = x.events[1:]
 		case r := <-send:
-			x.sent(r.packet)
+			if in != nil && r.packet != nil {
+				x.sent(r.packet)
+			}
 			x.write(r)
 		case err := <-x.writing:
 			x.writing = nil
@@ -271,7 +301,7 @@ func (c *connection) serve(admitted func()) error {
 			}
 		case d := <-s.expect:
 			delete(x.wait, response)
-			if d > 0 {
+			if d > 0 && in != nil {
 				x.wait[response] = x.businessNow().Add(d)
 			}
 		case <-c.check:
@@ -289,6 +319,8 @@ func (c *connection) serve(admitted func()) error {
 				if x.expectDevices { // committed, but no final page
 					return io.ErrUnexpectedEOF
 				}
+				// There can be no more responses, only local verification and saving.
+				delete(x.wait, response)
 				in = nil
 				continue
 			}
@@ -311,7 +343,20 @@ func (x *exchange) write(r request) {
 	x.writing = done
 	x.wg.Go(func() {
 		err := context.Cause(x.ctx)
-		if err == nil {
+		if err == nil && r.load != nil {
+			var row *pb.Record
+			row, err = r.load()
+			if err == nil && row != nil {
+				r.packet = &pb.Packet{Body: &pb.Packet_Record{Record: row}}
+			}
+			if cause := context.Cause(x.ctx); cause != nil {
+				err = cause
+			}
+		}
+		if err == nil && r.packet != nil {
+			if r.packet.GetPairMatched() != nil {
+				x.matched.Store(true)
+			}
 			err = x.stream.Write(r.packet)
 		}
 		if r.done != nil {
