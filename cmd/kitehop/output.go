@@ -34,9 +34,8 @@ func tr(en, cn string) string {
 
 func usage(w io.Writer) {
 	fmt.Fprintln(w, tr(`Usage: kitehop                       Show status (or send piped text)
-       kitehop init [--name NAME]     Create a group on the first device
-       kitehop add                    Add a device to this group
-       kitehop join [HOST[:PORT]]     Join from the new device
+       kitehop add                    Connect another device
+       kitehop join [HOST[:PORT]]     Connect from the new device
        kitehop send [TEXT]            Send text or read stdin
        kitehop log [-n COUNT] [-f]    Show history, optionally follow new messages
        kitehop copy                   Write the latest text to stdout
@@ -44,9 +43,8 @@ func usage(w io.Writer) {
        kitehop devices | remove NAME_OR_ID
        kitehop connect HOST[:PORT]    Save a device address
        kitehop run | stop | version`, `用法：kitehop                       查看状态，也可通过管道发送文字
-      kitehop init [--name 名称]     在第一台设备上建组
-      kitehop add                    添加设备
-      kitehop join [地址[:端口]]     在新设备上加入
+      kitehop add                    连接其他设备
+      kitehop join [地址[:端口]]     在新设备上连接
       kitehop send [文字]            发送文字，省略时从标准输入读取
       kitehop log [-n 条数] [-f]     查看历史，-f 持续显示新消息
       kitehop copy                   输出最新一条文字
@@ -82,16 +80,16 @@ func hint() {
 
 func status(st api.Status, onlyDevices bool) {
 	if !st.Grouped {
-		fmt.Printf(tr("%s · Not in a group\n", "%s · 尚未建组\n"), safe(st.Name))
+		fmt.Printf(tr("My devices · %s (this device only)\n", "我的设备 · %s（仅本机）\n"), safe(st.Name))
 		if st.Pending {
 			fmt.Fprintln(os.Stderr, problem("pending"))
 		} else {
-			notice(tr("First device? Run kitehop init. Otherwise run kitehop add on the old device and kitehop join here.", "第一台设备请运行 kitehop init。已有设备？在旧设备运行 kitehop add，再在这里运行 kitehop join。"))
+			notice(tr("Run kitehop add on one device and kitehop join on the other.", "在一台电脑运行 kitehop add，在另一台运行 kitehop join。"))
 		}
 		return
 	}
 	if !onlyDevices {
-		fmt.Printf(tr("%s · In a group\n", "%s · 已建组\n"), safe(st.Name))
+		fmt.Printf(tr("My devices · %s\n", "我的设备 · %s\n"), safe(st.Name))
 	}
 	for _, d := range st.Devices {
 		state := tr("offline", "离线")
@@ -117,9 +115,9 @@ func problem(code string) error {
 	var text string
 	switch code {
 	case "ungrouped":
-		text = tr("Run kitehop init on the first device or kitehop join on a new one.", "请在第一台设备运行 kitehop init，或在新设备运行 kitehop join。")
+		text = tr("Run kitehop add on one device and kitehop join on the other.", "请在一台电脑运行 kitehop add，在另一台运行 kitehop join。")
 	case "grouped":
-		text = tr("Already in a group. To add a device, run kitehop add.", "已建组。要添加设备，请运行 kitehop add。")
+		text = tr("Already set up. Run kitehop add to connect another device.", "本机已设置。要连接其他设备，请运行 kitehop add。")
 	case "busy":
 		text = tr("Pairing is already in progress. Finish it or press Ctrl+C there first.", "已有配对正在进行，请先完成或在原窗口按 Ctrl+C 取消。")
 	case "pending":
@@ -127,7 +125,7 @@ func problem(code string) error {
 	case "mismatch":
 		text = tr("The digits did not match or pairing stopped. Do not confirm on the new device. Restart with kitehop add.", "数字不一致或配对中断。不要在新设备上确认。请重新运行 kitehop add。")
 	case "join":
-		text = tr("Not joined. Discard the digits. Run kitehop add on the old device, then kitehop join [address] here.", "未加入，请丢弃本次数字。在旧设备重新运行 kitehop add，再在这里运行 kitehop join [地址]。")
+		text = tr("Connection failed. Discard the digits. Run kitehop add on the old device, then kitehop join [address] here.", "连接未完成，请丢弃本次数字。在旧设备重新运行 kitehop add，再在这里运行 kitehop join [地址]。")
 	case "expired":
 		text = tr("Pairing expired. Run kitehop add and kitehop join again.", "配对已过期，请重新运行 kitehop add 和 kitehop join。")
 	case "membership":
@@ -147,7 +145,7 @@ func problem(code string) error {
 	case "text":
 		text = tr("Send nonempty UTF-8 text up to 1 MiB.", "请发送非空的 UTF-8 文字，最大 1 MiB。")
 	case "limit":
-		text = tr("Group or address limit reached. Check kitehop devices before adding more.", "设备组或地址数量已达上限。请先用 kitehop devices 检查设备。")
+		text = tr("Device or address limit reached. Check kitehop devices before adding more.", "设备或地址数量已达上限。请先用 kitehop devices 检查设备。")
 	case "directory":
 		text = tr("Use a private local data folder owned by your user (0700 on Unix). Check KITEHOP_DIR.", "请检查 KITEHOP_DIR，使用当前用户独占的本地目录（Unix 权限 0700）。")
 	case "socket":

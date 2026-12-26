@@ -136,6 +136,11 @@ func launch() (<-chan error, error) {
 // have committed. Serialize cold starts separately from service ownership.
 func (c *client) ready(ctx context.Context, start bool) (api.Status, error) {
 	var st api.Status
+	if !start {
+		if _, err := os.Lstat(filepath.Join(c.dir, "local", "service.lock")); errors.Is(err, os.ErrNotExist) {
+			return st, nil
+		}
+	}
 	lock, err := serviceLock(c.dir)
 	if err != nil {
 		return st, problem("directory")
@@ -145,7 +150,6 @@ func (c *client) ready(ctx context.Context, start bool) (api.Status, error) {
 	defer cancel()
 	var gate *os.File
 	var exited <-chan error
-	var failed bool
 	for {
 		probe, stop := context.WithTimeout(deadline, 2*time.Second)
 		err = c.json(probe, "GET", "/status", nil, &st)
@@ -155,9 +159,6 @@ func (c *client) ready(ctx context.Context, start bool) (api.Status, error) {
 		}
 		if errors.Is(err, syscall.EINVAL) || errors.Is(err, syscall.ENAMETOOLONG) {
 			return st, problem("socket")
-		}
-		if failed {
-			return st, problem("service")
 		}
 		if gate == nil {
 			f, err := store.OpenLockFile(filepath.Join(c.dir, "local", "start.lock"))
@@ -196,7 +197,17 @@ func (c *client) ready(ctx context.Context, start bool) (api.Status, error) {
 		case <-deadline.Done():
 			return st, problem("service")
 		case <-exited:
-			failed = true
+			// A foreground service may have won the lock and still be
+			// opening its database. Never restart it or replay a command.
+			owner, err := serviceLock(c.dir)
+			if err != nil {
+				return st, problem("directory")
+			}
+			free, err := tryLock(owner)
+			owner.Close()
+			if err != nil || free {
+				return st, problem("service")
+			}
 		case <-time.After(40 * time.Millisecond):
 		}
 	}

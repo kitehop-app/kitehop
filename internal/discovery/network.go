@@ -131,6 +131,7 @@ func joinAddresses(bound netip.AddrPort, nets []network) []netip.AddrPort {
 	for _, n := range nets {
 		// Addresses are sorted IPv4 first. Show one per interface, without
 		// copying an IPv6 scope that only means something on this computer.
+		var fallback netip.Addr
 		for _, p := range n.addrs {
 			ip := p.Addr()
 			if !usable(ip) || ip.Is6() && ip.IsLinkLocalUnicast() {
@@ -139,8 +140,13 @@ func joinAddresses(bound netip.AddrPort, nets []network) []netip.AddrPort {
 			if host.Is4() && !ip.Is4() || !host.IsUnspecified() && host != ip {
 				continue
 			}
-			result = append(result, netip.AddrPortFrom(ip, bound.Port()))
-			break
+			fallback = ip
+			if !ip.IsLinkLocalUnicast() {
+				break
+			}
+		}
+		if fallback.IsValid() {
+			result = append(result, netip.AddrPortFrom(fallback, bound.Port()))
 		}
 	}
 	slices.SortFunc(result, netip.AddrPort.Compare)

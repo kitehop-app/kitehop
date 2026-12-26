@@ -15,8 +15,8 @@ import (
 
 func TestJoinAddresses(t *testing.T) {
 	nets := []network{
-		{addrs: prefixes("fe80::1/64", "fd00::5/64")},
-		{addrs: prefixes("192.0.2.9/24", "2001:db8::1/64")},
+		{addrs: prefixes("169.254.1.1/16", "fe80::1/64", "fd00::5/64")},
+		{addrs: prefixes("169.254.1.2/16", "192.0.2.9/24", "2001:db8::1/64")},
 		{addrs: prefixes("192.0.2.9/24")},
 		{addrs: prefixes("fe80::2/64")},
 	}
@@ -25,7 +25,7 @@ func TestJoinAddresses(t *testing.T) {
 		want   []string
 	}{
 		{"[::]:40123", []string{"192.0.2.9:40123", "[fd00::5]:40123"}},
-		{"0.0.0.0:40123", []string{"192.0.2.9:40123"}},
+		{"0.0.0.0:40123", []string{"169.254.1.1:40123", "192.0.2.9:40123"}},
 		{"[2001:db8::1]:45873", []string{"[2001:db8::1]:45873"}},
 		{"127.0.0.1:45873", nil},
 		{"192.0.2.10:45873", nil},

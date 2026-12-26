@@ -174,6 +174,13 @@ func TestJoinCommands(t *testing.T) {
 	}
 }
 
+func TestOversizedPipeStopsReading(t *testing.T) {
+	input := strings.NewReader(strings.Repeat("a", 2*record.MaxTextSize))
+	if _, err := readText(input); err == nil || input.Len() == 0 || !strings.Contains(err.Error(), "1048576") {
+		t.Fatal("expected bounded input and a size warning", err)
+	}
+}
+
 func TestCLI(t *testing.T) {
 	bin := filepath.Join(t.TempDir(), "kitehop.exe")
 	build := exec.CommandContext(t.Context(), "go", "build", "-tags", "kitehop_testkeys", "-o", bin, ".")
@@ -182,6 +189,21 @@ func TestCLI(t *testing.T) {
 		t.Fatalf("build: %v %s", err, b)
 	}
 	a, b := newComputer(t, bin), newComputer(t, bin)
+	for _, locale := range []string{"C", "zh_CN.UTF-8"} {
+		localized := a
+		localized.env = append(localized.env, "LC_ALL="+locale)
+		help := localized.call(t, "", "--help")
+		if strings.Contains(help, "init") || strings.Contains(help, "组") || strings.Contains(help, "group") || !strings.Contains(help, "kitehop add") {
+			t.Fatal(help)
+		}
+	}
+	if v := a.call(t, "", "version"); !strings.HasPrefix(v, "kitehop ") {
+		t.Fatal(v)
+	}
+	a.call(t, "", "stop")
+	if _, err := os.Stat(filepath.Join(a.dir, "local")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("version or stop created local state", err)
+	}
 	bad := a.start(t, "log", "-n", "bad")
 	bad.wait(t, 2)
 	if _, err := os.Lstat(socket(a.dir)); !errors.Is(err, os.ErrNotExist) {
@@ -193,7 +215,7 @@ func TestCLI(t *testing.T) {
 	for range 8 {
 		group.Go(func() {
 			out, err := a.exec("")
-			if err != nil || !strings.Contains(out, "Not in a group") {
+			if err != nil || !strings.Contains(out, "this device only") {
 				t.Errorf("cold start: %q %v", out, err)
 			}
 		})
@@ -205,15 +227,24 @@ func TestCLI(t *testing.T) {
 			t.Fatalf("socket permissions: %v %v", info, err)
 		}
 	}
-	init := a.start(t, "init", "--name", "Desk")
+	// A fresh device can go straight to add; explicit setup remains supported.
+	legacy := newComputer(t, bin)
+	init := legacy.start(t, "init", "--name", "Desk")
 	init.wait(t, 0)
 	if strings.Count(init.text(), "unencrypted") != 1 {
 		t.Fatal(init.text())
 	}
+	if legacy.status(t).Name != "Desk" {
+		t.Fatal("explicit device name lost")
+	}
+	legacy.call(t, "", "stop")
 	addr := a.status(t).Address
 	// A wrong code must terminate both commands without enabling confirmation.
 	old := a.start(t, "add")
 	old.expect(t, "Waiting")
+	if !a.status(t).Grouped || strings.Count(old.text(), "unencrypted") != 1 {
+		t.Fatal(old.text())
+	}
 	fresh := b.start(t, "join", addr)
 	fresh.expect(t, "Pairing code:")
 	digits := regexp.MustCompile(`[0-9]{6}`).FindString(fresh.text())
@@ -266,7 +297,7 @@ func TestCLI(t *testing.T) {
 	fresh.enter(t, "y")
 	fresh.wait(t, 0)
 	old.wait(t, 0)
-	if !strings.Contains(fresh.text(), "Desk") {
+	if !strings.Contains(fresh.text(), "Connected to "+safe(a.status(t).Name)) {
 		t.Fatal(fresh.text())
 	}
 	bID := short(b.status(t).ID)
@@ -325,8 +356,12 @@ func TestCLI(t *testing.T) {
 		t.Fatal(err)
 	}
 	<-fg.done
-	if info, err := os.Lstat(socket(a.dir)); runtime.GOOS != "windows" && (err != nil || info.Mode()&os.ModeSocket == 0) {
-		t.Fatalf("expected stale socket: %v %v", info, err)
+	if info, err := os.Lstat(socket(a.dir)); err != nil {
+		if runtime.GOOS != "windows" || !errors.Is(err, os.ErrNotExist) {
+			t.Fatal(err)
+		}
+	} else if info.Mode().Type() != os.ModeSocket {
+		t.Fatalf("stale endpoint is not a socket: %v", info)
 	}
 	for i := range 6 {
 		group.Go(func() {

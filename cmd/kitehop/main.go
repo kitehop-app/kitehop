@@ -82,6 +82,9 @@ func mainCode() int {
 		return 2
 	}
 	switch cmd.name {
+	case "version":
+		fmt.Println("kitehop", version)
+		return 0
 	case "help", "-h", "--help":
 		usage(os.Stdout)
 		return 0
@@ -141,22 +144,24 @@ func execute(ctx context.Context, cmd command) error {
 	}
 	c := local(dir)
 	defer c.http.CloseIdleConnections()
-	st, err := c.ready(ctx, cmd.name != "stop" && cmd.name != "version")
+	st, err := c.ready(ctx, cmd.name != "stop")
 	if err != nil {
 		return err
 	}
 	if st.ID != "" && st.Version != version {
-		if cmd.name != "stop" && cmd.name != "version" {
+		if cmd.name != "stop" {
 			return problem("version")
 		}
 		fmt.Fprintln(os.Stderr, problem("version"))
 	}
-	if st.Fallback && (cmd.name == "init" || cmd.name == "join") {
+	firstAdd := cmd.name == "add" && !st.Grouped
+	if firstAdd && st.Pending {
+		return problem("pending")
+	}
+	if st.Fallback && (cmd.name == "init" || cmd.name == "join" || firstAdd) {
 		fmt.Fprintln(os.Stderr, tr("Warning: Secret Service is unavailable. Keys are stored in unencrypted files accessible to your user.", "注意：Secret Service 不可用。密钥保存在仅当前用户可读的未加密文件中。"))
 	}
 	switch cmd.name {
-	case "version":
-		fmt.Println("kitehop", version)
 	case "stop":
 		if st.ID != "" {
 			err = c.stop(ctx)
@@ -169,7 +174,7 @@ func execute(ctx context.Context, cmd command) error {
 	case "init":
 		err = c.action(ctx, "POST", "/init", &api.Input{Name: cmd.arg})
 		if err == nil {
-			notice(tr("Group created. Run kitehop add to add another device.", "已建组。运行 kitehop add 添加其他设备。"))
+			notice(tr("Ready. Run kitehop add to connect another device.", "已准备好。运行 kitehop add 连接其他设备。"))
 		}
 	case "connect":
 		err = c.action(ctx, "POST", "/connect", &api.Input{Address: cmd.arg})
@@ -177,6 +182,11 @@ func execute(ctx context.Context, cmd command) error {
 			notice(tr("Address saved.", "地址已保存。"))
 		}
 	case "add", "join":
+		if firstAdd {
+			if err := c.action(ctx, "POST", "/init", &api.Input{}); err != nil {
+				return err
+			}
+		}
 		err = c.pair(ctx, cmd, st.Address)
 	case "send":
 		err = c.action(ctx, "POST", "/messages", &api.Input{Text: cmd.arg})
@@ -210,8 +220,20 @@ func readText(r io.Reader) (string, error) {
 		return "", problem("input")
 	}
 	if len(b) > record.MaxTextSize {
-		n, err := io.Copy(io.Discard, r)
-		if err != nil {
+		// Preserve an exact size for ordinary files and short overflow, but
+		// don't consume an unbounded pipe just to report a byte count.
+		if f, ok := r.(*os.File); ok {
+			if info, err := f.Stat(); err == nil && info.Mode().IsRegular() {
+				if pos, err := f.Seek(0, io.SeekCurrent); err == nil && pos <= info.Size() {
+					return "", tooLarge(int64(len(b)) + info.Size() - pos)
+				}
+			}
+		}
+		n, err := io.CopyN(io.Discard, r, 64<<10)
+		if err == nil {
+			return "", fmt.Errorf(tr("Text exceeds %d bytes (at least %d received). Split it into smaller messages.", "文字超过 %d 字节，已收到至少 %d 字节。请分条发送。"), record.MaxTextSize, int64(len(b))+n)
+		}
+		if !errors.Is(err, io.EOF) {
 			return "", problem("input")
 		}
 		return "", tooLarge(int64(len(b)) + n)

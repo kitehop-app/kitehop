@@ -80,7 +80,7 @@ func showJoinCommands(w io.Writer, addresses []netip.AddrPort) {
 	if len(addresses) == 0 {
 		return
 	}
-	fmt.Fprintln(w, tr("If discovery fails, try a command below on the new device.", "如果自动发现失败，请在新设备上试用下面的命令。"))
+	fmt.Fprintln(w, tr("If discovery fails, try a command below on the new device.", "如果自动发现失败，请在新设备上尝试下面的命令。"))
 	for _, addr := range addresses {
 		if addr.Addr().Is6() {
 			// Brackets are shell glob characters.
@@ -156,10 +156,10 @@ func (c *client) pair(ctx context.Context, cmd command, listen string) error {
 			case "confirm":
 				answer = ask(tr("Does the old device say the digits match? [y/n] ", "旧设备是否显示数字一致？[y/n] "), false)
 			case "added":
-				fmt.Printf(tr("Added %s. If it resets, remove it with kitehop remove.\n", "已添加 %s。若新设备重置，请用 kitehop remove 移除。\n"), safe(ev.Name))
+				fmt.Printf(tr("Connected to %s. If it resets, remove it with kitehop remove.\n", "已和%s连接。若新设备重置，请用 kitehop remove 移除。\n"), safe(ev.Name))
 				return nil
 			case "joined":
-				fmt.Printf(tr("Joined the group with %s.\n", "已加入 %s 所在的组。\n"), safe(ev.Name))
+				fmt.Printf(tr("Connected to %s.\n", "已和%s连接。\n"), safe(ev.Name))
 				return nil
 			case "error":
 				return problem(ev.Error)
