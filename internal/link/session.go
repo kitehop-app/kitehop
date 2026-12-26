@@ -168,7 +168,7 @@ func (c *connection) readLoop(in chan<- input) {
 	}
 	for c.ctx.Err() == nil {
 		var beforeMatch bool
-		p, size, err := c.stream.ReadSized(true, func(multi bool) {
+		p, size, err := c.stream.ReadSized(c.ctx, true, func(multi bool) {
 			// A queued confirmation cannot become valid while the user types.
 			beforeMatch = c.purpose == wire.Pair && !c.client && !c.matched.Load()
 			if multi {

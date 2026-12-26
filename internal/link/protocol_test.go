@@ -282,6 +282,70 @@ func TestErrorHalfClose(t *testing.T) {
 	}
 }
 
+// Hold a reader's deadline update until shutdown has interrupted the read.
+type delayedReadDeadline struct {
+	net.Conn
+	idle        bool
+	held        chan struct{}
+	interrupted chan struct{}
+}
+
+func (c *delayedReadDeadline) SetReadDeadline(d time.Time) error {
+	if !d.IsZero() && !d.After(time.Now()) {
+		err := c.Conn.SetReadDeadline(d)
+		close(c.interrupted)
+		return err
+	}
+	if d.IsZero() == c.idle {
+		select {
+		case <-c.held:
+		default:
+			close(c.held)
+			<-c.interrupted
+		}
+	}
+	return c.Conn.SetReadDeadline(d)
+}
+
+func TestErrorCloseDuringReadDeadlineUpdate(t *testing.T) {
+	for _, idle := range []bool{true, false} {
+		a, b := peers(t)
+		synctest.Test(t, func(t *testing.T) {
+			left, right := net.Pipe()
+			defer left.Close()
+			defer right.Close()
+			conn := &delayedReadDeadline{right, idle, make(chan struct{}), make(chan struct{})}
+			b.cfg.Handlers.Result = func(context.Context, *Session) error {
+				<-conn.held
+				return wire.Protocol
+			}
+			done := make(chan error, 1)
+			go func() { done <- b.run(t.Context(), conn, "", nil, nil) }()
+			client := tls.Client(left, a.tlsConfig(wire.Result))
+			if err := client.HandshakeContext(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if !idle {
+				if _, err := client.Write([]byte{0}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			e := endpoint{t, client, wire.New(client, wire.Result, 0), a}
+			start := time.Now()
+			e.wantError(wire.Protocol)
+			if _, err := e.stream.Read(false); err != io.EOF || time.Since(start) != 0 {
+				t.Fatalf("idle=%t: expected immediate close_notify, got %v after %v", idle, err, time.Since(start))
+			}
+			if _, err := client.Write([]byte{1}); err != nil {
+				t.Fatal("no drain after error:", err)
+			}
+			if err := <-done; err != wire.Protocol {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
 func TestShutdownCancelsBeforeUnregister(t *testing.T) {
 	a, b := peers(t)
 	b.cfg.Timeouts.Progress = 250 * time.Millisecond

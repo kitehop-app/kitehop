@@ -2,6 +2,7 @@
 package wire
 
 import (
+	"context"
 	"encoding/binary"
 	"errors"
 	"io"
@@ -136,7 +137,17 @@ func New(conn net.Conn, purpose Purpose, timeout time.Duration) *Stream {
 
 type timedReader struct {
 	*Stream
+	ctx           context.Context
 	idle, started bool
+}
+
+// The session cancels before interrupting an outstanding read. Check after
+// setting the deadline: if our update raced the interrupt, don't read again.
+func (r *timedReader) deadline(d time.Time) error {
+	if err := r.conn.SetReadDeadline(d); err != nil {
+		return err
+	}
+	return r.ctx.Err()
 }
 
 func (r *timedReader) Read(b []byte) (int, error) {
@@ -144,15 +155,15 @@ func (r *timedReader) Read(b []byte) (int, error) {
 		r.started = true
 		if r.idle {
 			r.idle = false
-			if err := r.conn.SetReadDeadline(time.Time{}); err != nil {
+			if err := r.deadline(time.Time{}); err != nil {
 				return 0, err
 			}
 			if n, err := io.ReadFull(r.conn, b[:1]); err != nil {
 				return n, err
 			}
-			return 1, r.conn.SetReadDeadline(time.Now().Add(r.timeout))
+			return 1, r.deadline(time.Now().Add(r.timeout))
 		}
-		if err := r.conn.SetReadDeadline(time.Now().Add(r.timeout)); err != nil {
+		if err := r.deadline(time.Now().Add(r.timeout)); err != nil {
 			return 0, err
 		}
 	}
@@ -161,14 +172,15 @@ func (r *timedReader) Read(b []byte) (int, error) {
 
 // Read allows indefinite idle time before the first byte only when idle is true.
 func (s *Stream) Read(idle bool) (*pb.Packet, error) {
-	p, _, err := s.ReadSized(idle, nil)
+	p, _, err := s.ReadSized(context.Background(), idle, nil)
 	return p, err
 }
 
 // ReadSized reports the packet's wire size, including discarded fields.
 // start runs once after the first valid frame header, before reading its body.
-func (s *Stream) ReadSized(idle bool, start func(multi bool)) (*pb.Packet, int, error) {
-	r := &timedReader{Stream: s, idle: idle}
+// To stop a blocked reader, cancel ctx and then interrupt the underlying read.
+func (s *Stream) ReadSized(ctx context.Context, idle bool, start func(multi bool)) (*pb.Packet, int, error) {
+	r := &timedReader{Stream: s, ctx: ctx, idle: idle}
 	data, err := readFrames(r, start, func() { r.started = false })
 	if err != nil {
 		if err == io.EOF && len(s.in) != 0 {
