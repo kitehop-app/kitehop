@@ -46,7 +46,7 @@ func (s *Syncer) handle(ctx context.Context, session *link.Session) error {
 		p.Expect(s.progress)
 	}
 	// No file content is available from the message store.
-	p.side = launch(func() error { return p.sendIDs(pb.IdPurpose_IDS_FILES, nil, nil) })
+	p.side = p.owner.launch(func() error { return p.sendIDs(pb.IdPurpose_IDS_FILES, nil, nil) })
 	for {
 		if err := p.start(); err != nil {
 			return err
@@ -90,9 +90,17 @@ func (p *peer) start() error {
 	}
 }
 
-func launch(write func() error) <-chan error {
+// A failed handler must return before the link can cancel blocked sends.
+// Join these tasks in Close, not on the handler's return path.
+func (s *Syncer) launch(write func() error) <-chan error {
 	done := make(chan error, 1)
-	go func() { done <- write() }()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		done <- context.Canceled
+	} else {
+		s.sends.Go(func() { done <- write() })
+	}
 	return done
 }
 
@@ -114,7 +122,7 @@ func (p *peer) pop() *pb.Packet {
 // to arrive, but do not advance the local snapshot until both halves finish.
 func (p *peer) exchange(write func() error, read accept, progress related, next func(*pb.Packet) bool) error {
 	if write != nil {
-		p.turn = launch(write)
+		p.turn = p.owner.launch(write)
 	}
 	waiting := false
 	for read != nil || p.turn != nil {
@@ -153,7 +161,7 @@ func (p *peer) dispatch(id ID, reply bool) {
 	delete(p.queued, id)
 	p.mu.Unlock()
 	p.preferPush, p.sending = reply, &id
-	p.side = launch(func() error { return p.sendRecord(id, payloadOnly) })
+	p.side = p.owner.launch(func() error { return p.sendRecord(id, payloadOnly) })
 }
 
 func (p *peer) poll(progress related) error {
@@ -166,7 +174,7 @@ func (p *peer) poll(progress related) error {
 				return err
 			}
 			p.need, p.requestDue = false, nil
-			p.side = launch(func() error { return p.sendIDs(pb.IdPurpose_IDS_NEED_PAYLOAD, nil, ids) })
+			p.side = p.owner.launch(func() error { return p.sendIDs(pb.IdPurpose_IDS_NEED_PAYLOAD, nil, ids) })
 		case len(p.replies) > 0:
 			if p.preferPush {
 				select {
@@ -178,6 +186,9 @@ func (p *peer) poll(progress related) error {
 			if p.side == nil {
 				p.dispatch(p.replies[0], true)
 				p.replies = p.replies[1:]
+				if len(p.replies) == 0 {
+					p.replies = nil
+				}
 			}
 		default:
 			push = p.push

@@ -84,6 +84,8 @@ type Syncer struct {
 	commit sync.Mutex // Keep event order identical to message commit order.
 	mu     sync.Mutex
 	feeds  map[<-chan struct{}]*feed
+	closed bool
+	sends  sync.WaitGroup
 }
 
 // New installs the sync handlers on a new link manager. Use one Syncer per
@@ -124,10 +126,15 @@ func New(ctx context.Context, cfg link.Config) (*Syncer, error) {
 	return s, nil
 }
 
-// Close stops periodic cleanup. Stop Serve and Dial before closing the store.
+// Close waits for periodic cleanup and outstanding sends, including their
+// log reads. Stop Serve and Dial first so they can release blocked sends.
 func (s *Syncer) Close() {
+	s.mu.Lock()
+	s.closed = true
+	s.mu.Unlock()
 	s.stop()
 	<-s.stopped
+	s.sends.Wait()
 }
 
 // Events is a single-consumer change feed. Use the caller's context to stop

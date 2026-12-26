@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/kitehop-app/kitehop/internal/link"
@@ -136,6 +137,9 @@ func TestSideSendFairness(t *testing.T) {
 	for len(p.replies) > 0 || len(p.push) > 0 || p.side != nil {
 		check(t, p.poll(nil))
 	}
+	if p.replies != nil {
+		t.Fatal("empty reply queue retained its backing array")
+	}
 	for i := range 6 {
 		select {
 		case e := <-b.Events():
@@ -146,6 +150,37 @@ func TestSideSendFairness(t *testing.T) {
 			t.Fatal(ctx.Err())
 		}
 	}
+}
+
+func TestCloseJoinsSendsAfterHandlerExit(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		stopped := make(chan struct{})
+		s := &Syncer{stop: func() { close(stopped) }, stopped: stopped}
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		p := peer{owner: s, ctx: ctx, Session: &link.Session{}, feed: newFeed()}
+		p.control = []*pb.Packet{{Body: &pb.Packet_Signal{Signal: pb.Signal_SIGNAL_CHECK_LOGS}}}
+		// The link only cancels the session after the handler reports failure.
+		if err := p.exchange(func() error { <-ctx.Done(); return ctx.Err() }, end, nil, p.nextRound); err != wire.Protocol {
+			t.Fatal(err)
+		}
+		closed := make(chan struct{})
+		go func() { s.Close(); close(closed) }()
+		synctest.Wait()
+		select {
+		case <-closed:
+			t.Fatal("Close returned with a pending send")
+		default:
+		}
+		cancel()
+		<-closed
+		if err := <-p.turn; err != context.Canceled {
+			t.Fatal(err)
+		}
+		if err := <-s.launch(func() error { return nil }); err != context.Canceled {
+			t.Fatal("send started after Close")
+		}
+	})
 }
 
 func TestCleanupLifetime(t *testing.T) {
