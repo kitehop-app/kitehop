@@ -11,13 +11,16 @@ import (
 )
 
 // Only Linux selects this backend. Build it on macOS too for permission tests.
-type fileStore struct{ dir string }
+type fileStore struct {
+	dir      string
+	syncFile func(*os.File) error
+}
 
 func openFiles(dir string) (Store, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
-	s := fileStore{dir}
+	s := fileStore{dir: dir, syncFile: (*os.File).Sync}
 	if err := s.checkDir(); err != nil {
 		return nil, err
 	}
@@ -31,7 +34,8 @@ func (s fileStore) checkDir() error {
 	if err != nil {
 		return err
 	}
-	if info.Mode() != os.ModeDir|0o700 || info.Sys().(*syscall.Stat_t).Uid != uint32(os.Geteuid()) {
+	// Directories may inherit setgid from their parent without granting group access.
+	if info.Mode()&^os.ModeSetgid != os.ModeDir|0o700 || info.Sys().(*syscall.Stat_t).Uid != uint32(os.Geteuid()) {
 		return errors.New("keystore: expected a private, user-owned directory (0700)")
 	}
 	return nil
@@ -50,18 +54,21 @@ func (s fileStore) Set(name string, value []byte) error {
 	if err != nil {
 		return err
 	}
-	defer os.Remove(f.Name())
 	_, err = f.Write(value)
 	if err == nil {
-		err = f.Sync()
+		err = s.syncFile(f)
 	}
 	if closeErr := f.Close(); err == nil {
 		err = closeErr
 	}
+	if err == nil {
+		err = os.Rename(f.Name(), filepath.Join(s.dir, keyID(name)))
+	}
 	if err != nil {
+		os.Remove(f.Name())
 		return err
 	}
-	return os.Rename(f.Name(), filepath.Join(s.dir, keyID(name)))
+	return s.syncDir()
 }
 
 func (s fileStore) Get(name string) ([]byte, error) {
@@ -101,5 +108,17 @@ func (s fileStore) Delete(name string) error {
 	if errors.Is(err, os.ErrNotExist) {
 		return ErrNotFound
 	}
-	return err
+	if err != nil {
+		return err
+	}
+	return s.syncDir()
+}
+
+func (s fileStore) syncDir() error {
+	dir, err := os.OpenFile(s.dir, os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	return s.syncFile(dir)
 }

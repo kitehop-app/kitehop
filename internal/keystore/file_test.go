@@ -44,7 +44,11 @@ func TestFilePermissionsAndPersistence(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if info.Mode() != mode {
+		got := info.Mode()
+		if path == dir {
+			got &^= os.ModeSetgid
+		}
+		if got != mode {
 			t.Errorf("%s: want mode %v, got %v", path, mode, info.Mode())
 		}
 	}
@@ -57,6 +61,92 @@ func TestFilePermissionsAndPersistence(t *testing.T) {
 	}
 	if _, err := reopened.Get("../key\nwith special characters"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("different name: want ErrNotFound, got %v", err)
+	}
+}
+
+func TestFileStoreSetgidDirectory(t *testing.T) {
+	for _, mode := range []os.FileMode{0o700, 0o750, os.ModeSticky | 0o700, os.ModeSetuid | 0o700} {
+		dir := t.TempDir()
+		if err := os.Chmod(dir, os.ModeSetgid|mode); err != nil {
+			t.Fatal(err)
+		}
+		info, err := os.Stat(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Mode() != os.ModeDir|os.ModeSetgid|mode {
+			t.Fatalf("could not set directory mode: got %v", info.Mode())
+		}
+		s, err := openFiles(dir)
+		if mode == 0o700 {
+			if err != nil {
+				t.Fatal(err)
+			}
+			testStore(t, s)
+		} else if err == nil {
+			t.Errorf("accepted directory with mode %v", info.Mode())
+		}
+	}
+}
+
+func TestFileStoreDirectorySync(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "keys")
+	store, err := openFiles(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := store.(fileStore)
+	path := filepath.Join(dir, keyID("key"))
+	syncErr := errors.New("directory sync failed")
+	var temp string
+	s.syncFile = func(f *os.File) error {
+		if f.Name() != dir {
+			temp = f.Name()
+			return f.Sync()
+		}
+		if got, err := os.ReadFile(path); err != nil || string(got) != "value" {
+			t.Fatalf("directory sync before rename: %v", err)
+		}
+		// Another writer can reuse the temporary name as soon as rename succeeds.
+		if err := os.WriteFile(temp, []byte("other"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return syncErr
+	}
+	if err := s.Set("key", []byte("value")); !errors.Is(err, syncErr) {
+		t.Fatalf("Set: expected directory sync error, got %v", err)
+	}
+	if got, err := os.ReadFile(temp); err != nil || string(got) != "other" {
+		t.Fatalf("Set removed a reused temporary name: %v", err)
+	}
+	s.syncFile = func(f *os.File) error {
+		if f.Name() != dir {
+			t.Fatalf("Delete synced %s instead of the directory", f.Name())
+		}
+		if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("directory sync before unlink: %v", err)
+		}
+		return syncErr
+	}
+	if err := s.Delete("key"); !errors.Is(err, syncErr) {
+		t.Fatalf("Delete: expected directory sync error, got %v", err)
+	}
+}
+
+func TestFileStoreRenameFailure(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "keys")
+	s, err := openFiles(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(dir, keyID("key")), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Set("key", nil); err == nil {
+		t.Fatal("expected rename to fail")
+	}
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 1 || entries[0].Name() != keyID("key") {
+		t.Fatalf("unexpected files after failed rename: %v, %v", entries, err)
 	}
 }
 

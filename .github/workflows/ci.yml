@@ -39,6 +39,13 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends dbus gnome-keyring
+      - name: Test file fallback without Secret Service
+        if: runner.os == 'Linux'
+        env:
+          KITEHOP_REQUIRE_KEYRING: '0'
+        run: |
+          dbus-run-session --config-file=internal/keystore/testdata/no-services.conf -- \
+            go test -count=1 -v -run '^TestOpenWithoutSecretService$' ./internal/keystore
       - name: Test with a private Secret Service session
         if: runner.os == 'Linux'
         shell: dbus-run-session -- bash -eo pipefail {0}
