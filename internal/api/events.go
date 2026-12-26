@@ -30,13 +30,13 @@ type Event struct {
 type events struct {
 	mu           sync.Mutex
 	listeners    map[chan Event]bool
-	found        map[[2]string][]string
+	found        []discovery.Event
 	offlineSince time.Time
 }
 
 func (e *events) start(n *node.Node, stopped func()) {
 	e.listeners = make(map[chan Event]bool)
-	e.found = make(map[[2]string][]string)
+
 	e.devices(n)
 	go func() {
 		defer stopped()
@@ -97,35 +97,43 @@ func (e *events) discovered(d discovery.Event) {
 	if d.Kind == discovery.Published {
 		return
 	}
-	k := [2]string{d.Instance, d.Host}
 	e.mu.Lock()
-	delete(e.found, k)
-	if d.Kind != discovery.Lost && len(e.found) < wire.MaxCandidates {
-		for _, a := range d.Addresses {
-			if len(e.found[k]) == 16 {
-				break
-			}
-			if a.IsValid() && a.Port() > 0 {
-				e.found[k] = append(e.found[k], a.String())
-			}
+	e.found = slices.DeleteFunc(e.found, func(old discovery.Event) bool {
+		return old.Instance == d.Instance && old.Host == d.Host
+	})
+	if d.Kind != discovery.Lost && len(d.Addresses) > 0 {
+		if len(e.found) == wire.MaxCandidates {
+			e.found = slices.Delete(e.found, 0, 1)
 		}
+		d.Addresses = slices.Clone(d.Addresses[:min(16, len(d.Addresses))])
+		e.found = append(e.found, d)
 	}
 	e.mu.Unlock()
 	e.notify(Event{Type: "addresses"})
 }
 
+// Prefer newly discovered devices and count each distinct address once.
 func (e *events) candidates() []string {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	var result []string
-	for _, addrs := range e.found {
-		result = append(result, addrs...)
-		if len(result) >= wire.MaxCandidates {
-			break
+	seen := make(map[string]bool)
+	for _, d := range slices.Backward(e.found) {
+		for _, addr := range d.Addresses {
+			if !addr.IsValid() || addr.Port() == 0 {
+				continue
+			}
+			key := addr.String()
+			if !seen[key] {
+				seen[key] = true
+				result = append(result, key)
+				if len(result) == wire.MaxCandidates {
+					return result
+				}
+			}
 		}
 	}
-	slices.Sort(result)
-	return slices.Compact(result)
+	return result
 }
 
 func (e *events) subscribe() (<-chan Event, func()) {

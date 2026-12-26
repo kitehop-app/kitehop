@@ -6,15 +6,18 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/kitehop-app/kitehop/internal/discovery"
+	"github.com/kitehop-app/kitehop/internal/pair"
+	"github.com/kitehop-app/kitehop/internal/wire"
 )
 
 func TestDiscoveryAndSlowSubscriber(t *testing.T) {
-	e := events{listeners: make(map[chan Event]bool), found: make(map[[2]string][]string)}
+	e := events{listeners: make(map[chan Event]bool)}
 	slow, off := e.subscribe()
 	defer off()
 	fast, stop := e.subscribe()
@@ -75,5 +78,40 @@ func TestPromptIsSingleUseAndCanceledWithAttempt(t *testing.T) {
 	next := <-d.events
 	if post(old.Prompt) != 409 || post(next.Prompt) != 200 || post(next.Prompt) != 409 || <-answers != "y" {
 		t.Fatal("answer not bound to its prompt")
+	}
+}
+
+func TestNewCandidatesBeforeOldDuplicates(t *testing.T) {
+	var e events
+	ip := netip.MustParseAddr("192.0.2.1")
+	old := netip.AddrPortFrom(ip, 1)
+	for i := range wire.MaxCandidates {
+		e.discovered(discovery.Event{Kind: discovery.Found, Instance: strconv.Itoa(i),
+			Addresses: []netip.AddrPort{old, netip.AddrPortFrom(ip, uint16(i+2))}})
+	}
+	latest := netip.AddrPortFrom(ip, 45873)
+	e.discovered(discovery.Event{Kind: discovery.Found, Instance: "latest", Addresses: []netip.AddrPort{latest, latest}})
+	got := e.candidates()
+	if len(got) != wire.MaxCandidates || got[0] != latest.String() || got[1] != old.String() {
+		t.Fatalf("wrong candidate count or order: %d", len(got))
+	}
+	slices.Sort(got)
+	if len(slices.Compact(got)) != wire.MaxCandidates {
+		t.Fatal("duplicate candidate")
+	}
+}
+
+func TestJoinResultAtDeadline(t *testing.T) {
+	for _, tc := range []struct {
+		out  pair.Outcome
+		want Event
+	}{
+		{pair.Outcome{Status: pair.Joined, Name: "Desk"}, Event{Type: "joined", Name: "Desk"}},
+		{pair.Outcome{Status: pair.Waiting}, Event{Type: "error", Error: "pending"}},
+		{pair.Outcome{}, Event{Type: "error", Error: "expired"}},
+	} {
+		if got := joinResult(tc.out, context.Canceled, context.DeadlineExceeded); got != tc.want {
+			t.Fatalf("got %+v, want %+v", got, tc.want)
+		}
 	}
 }
