@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"maps"
 	"net/netip"
 	"slices"
 	"sync"
@@ -72,8 +73,19 @@ func (cfg Config) Run(ctx context.Context, notify func(Event)) error {
 		packets: make(chan packet, 32),
 	}
 	defer func() {
+		// The interface may have changed since the last scan. Withdraw only
+		// registrations still on the network where they were published.
+		if len(b.links) != 0 {
+			nets, _ := networks(cfg.Interface)
+			for _, n := range nets {
+				l := b.links[n.Name]
+				if l != nil && !l.last.IsZero() && n.Index == l.Index && slices.Equal(n.addrs, l.addrs) {
+					l.send(b.local.response(l.addrs, 0))
+				}
+			}
+		}
 		for _, l := range b.links {
-			l.close(b.local)
+			l.close()
 		}
 		b.readers.Wait()
 	}()
@@ -110,10 +122,8 @@ func (cfg Config) Run(ctx context.Context, notify func(Event)) error {
 
 func (b *browser) refresh(nets []network) {
 	for name, l := range b.links {
-		if !slices.ContainsFunc(nets, func(n network) bool {
-			return n.Name == name && n.Index == l.Index && slices.Equal(n.addrs, l.addrs)
-		}) {
-			l.close(b.local)
+		if !slices.ContainsFunc(nets, l.sameLink) {
+			l.close()
 			delete(b.links, name)
 		}
 	}
@@ -122,6 +132,9 @@ func (b *browser) refresh(nets []network) {
 		if l == nil {
 			l = &link{network: n, sockets: make(map[string]*socket)}
 			b.links[n.Name] = l
+		} else if !slices.Equal(n.addrs, l.addrs) {
+			l.network = n
+			l.pending = true // refresh the address RRsets with cache-flush
 		}
 		for _, family := range []string{"udp4", "udp6"} {
 			if l.sockets[family] != nil || !slices.ContainsFunc(n.addrs, func(p netip.Prefix) bool {
@@ -147,6 +160,10 @@ func (l *link) send(msg dns.Message) {
 		slog.Warn("discovery: packing message", "err", err)
 		return
 	}
+	l.write(buf)
+}
+
+func (l *link) write(buf []byte) {
 	for family, s := range l.sockets {
 		if _, err := s.WriteToUDPAddrPort(buf, s.group); err != nil {
 			slog.Warn("discovery: sending multicast", "interface", l.Name, "family", family, "err", err)
@@ -156,10 +173,7 @@ func (l *link) send(msg dns.Message) {
 	}
 }
 
-func (l *link) close(local registration) {
-	if !l.last.IsZero() {
-		l.send(local.response(l.addrs, 0))
-	}
+func (l *link) close() {
 	for _, s := range l.sockets {
 		s.stop()
 	}
@@ -170,7 +184,7 @@ func (b *browser) step(now time.Time, l *link) {
 		return
 	}
 	if !now.Before(l.nextAsk) {
-		l.send(l.browse(now))
+		l.write(l.browse(now, b.local))
 		l.nextAsk = now.Add(10 * time.Second)
 	}
 	if l.probes < 3 {
@@ -226,22 +240,23 @@ func (b *browser) receive(now time.Time, p packet) {
 	}
 	if m.Response {
 		l.receive(now, b.local, l.network, rrs)
-	} else if b.local.requested(m.Questions) {
+	} else if b.local.requested(m) {
 		l.pending = true
 	}
 }
 
 func (b *browser) report(now time.Time) {
 	current := make(map[key]Event)
-	for _, l := range b.links {
+	for _, name := range slices.Sorted(maps.Keys(b.links)) {
+		l := b.links[name]
 		for id, s := range l.services {
-			if !now.Before(s.ptr) || !now.Before(s.srv) || s.port == 0 || len(l.hosts[s.host]) == 0 {
+			if !l.resolved(now, s) {
 				continue
 			}
 			k := key{id, s.host}
 			e := current[k]
 			e.Instance, e.Host = id, s.host
-			if s.version != "" {
+			if e.Version == "" {
 				e.Version = s.version
 			}
 			for ip := range l.hosts[s.host] {

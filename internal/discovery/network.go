@@ -2,8 +2,10 @@ package discovery
 
 import (
 	"errors"
+	"maps"
 	"net"
 	"net/netip"
+	"runtime"
 	"slices"
 	"strings"
 
@@ -15,6 +17,28 @@ import (
 type network struct {
 	net.Interface
 	addrs []netip.Prefix
+}
+
+func (n network) subnets() map[netip.Prefix]bool {
+	result := make(map[netip.Prefix]bool)
+	for _, p := range n.addrs {
+		result[p.Masked()] = true
+	}
+	return result
+}
+
+func (n network) sameLink(next network) bool {
+	if n.Name != next.Name || n.Index != next.Index {
+		return false
+	}
+	if slices.Equal(n.addrs, next.addrs) {
+		return true
+	}
+	// Keep the socket's immutable on-link filter valid across temporary
+	// address rotation. Require a stable address and unchanged subnets.
+	return slices.ContainsFunc(n.addrs, func(p netip.Prefix) bool {
+		return slices.Contains(next.addrs, p)
+	}) && maps.Equal(n.subnets(), next.subnets())
 }
 
 func eligible(n net.Interface, only string) bool {
@@ -139,10 +163,19 @@ type packet struct {
 }
 
 func (s *socket) read(out chan<- packet) {
-	buf := make([]byte, 65536)
+	// One extra byte makes even a truncated datagram exceed the limit.
+	// Windows reports truncation as a socket error instead of a short read.
+	size := maxPacketSize + 1
+	if runtime.GOOS == "windows" {
+		size = 65536
+	}
+	buf := make([]byte, size)
 	control := make([]byte, 256)
 	for {
 		n, cn, _, from, err := s.ReadMsgUDPAddrPort(buf, control)
+		if n > maxPacketSize {
+			continue
+		}
 		p := packet{sock: s, err: err}
 		if err == nil {
 			// Linux can deliver packets from other joins on the same port.
@@ -150,7 +183,8 @@ func (s *socket) read(out chan<- packet) {
 			if from.Port() != 5353 || !s.nic.onLink(from.Addr().Unmap()) || !s.incoming(control[:cn]) {
 				continue
 			}
-			if p.msg.Unpack(buf[:n]) != nil || p.msg.OpCode != 0 || p.msg.RCode != dns.RCodeSuccess {
+			var ok bool
+			if p.msg, ok = parsePacket(buf[:n]); !ok {
 				continue
 			}
 		}

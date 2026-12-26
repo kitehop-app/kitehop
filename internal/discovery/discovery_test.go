@@ -12,17 +12,27 @@ import (
 	dns "golang.org/x/net/dns/dnsmessage"
 )
 
-func wire(t *testing.T, m dns.Message) dns.Message {
+func packed(t *testing.T, m dns.Message) []byte {
 	t.Helper()
 	buf, err := m.Pack()
 	if err != nil {
 		t.Fatal(err)
 	}
-	var decoded dns.Message
-	if err := decoded.Unpack(buf); err != nil {
-		t.Fatal(err)
+	return buf
+}
+
+func decoded(t *testing.T, buf []byte) dns.Message {
+	t.Helper()
+	m, ok := parsePacket(buf)
+	if !ok {
+		t.Fatal("packet rejected")
 	}
-	return decoded
+	return m
+}
+
+func wire(t *testing.T, m dns.Message) dns.Message {
+	t.Helper()
+	return decoded(t, packed(t, m))
 }
 
 func prefixes(addrs ...string) []netip.Prefix {
@@ -56,12 +66,13 @@ func TestRegistration(t *testing.T) {
 		}
 	}
 	probe := wire(t, r.probe(addrs))
-	if r.conflict(probe.Authorities) || len(probe.Authorities) != 4 || !r.requested(probe.Questions) {
+	if r.conflict(probe.Authorities) || len(probe.Authorities) != 4 || !r.requested(probe) {
 		t.Fatal("own probe should be recognizable and non-conflicting")
 	}
 	q := question(strings.ToUpper(serviceName), dns.TypePTR)
 	q.Class |= flush // QU bit in a question
-	if !r.requested([]dns.Question{q}) || r.requested([]dns.Question{question("_other._tcp.local.", dns.TypePTR)}) {
+	if !r.requested(dns.Message{Questions: []dns.Question{q}}) ||
+		r.requested(dns.Message{Questions: []dns.Question{question("_other._tcp.local.", dns.TypePTR)}}) {
 		t.Fatal("incorrect question filtering")
 	}
 }
@@ -109,7 +120,7 @@ func TestPeerLifecycle(t *testing.T) {
 	ptr.Answers = msg.Answers[:1]
 	send(a, ptr)
 	step(time.Second)
-	if len(events) > 0 || len(a.browse(now).Questions) < 2 {
+	if len(events) > 0 || len(decoded(t, a.browse(now, br.local)).Questions) < 2 {
 		t.Fatal("self or unresolved service reported, or no follow-up query")
 	}
 	// The SRV and TXT arrive later. Addresses in the additional section

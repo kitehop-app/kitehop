@@ -21,7 +21,31 @@ type registration struct {
 	port     uint16
 }
 
-func randomLabel() string { return strings.ToLower(rand.Text()) }
+// DNS case folding only affects ASCII. Preserve every other byte, including
+// non-UTF-8 labels, so folding cannot change the wire length of a name.
+func asciiLower(name string) string {
+	b := []byte(name)
+	for i, c := range b {
+		if 'A' <= c && c <= 'Z' {
+			b[i] = c + ('a' - 'A')
+		}
+	}
+	return string(b)
+}
+
+func validName(name string) bool {
+	if len(name) > 254 || !strings.HasSuffix(name, ".") {
+		return false
+	}
+	for label := range strings.SplitSeq(name[:len(name)-1], ".") {
+		if len(label) == 0 || len(label) > 63 {
+			return false
+		}
+	}
+	return true
+}
+
+func randomLabel() string { return asciiLower(rand.Text()) }
 
 func register(port uint16) registration {
 	// A separate random SRV target distinguishes even same-name, same-port
@@ -81,15 +105,26 @@ func (r registration) probe(addrs []netip.Prefix) dns.Message {
 	}
 }
 
-func (r registration) requested(questions []dns.Question) bool {
-	for _, q := range questions {
+func (r registration) requested(m dns.Message) bool {
+	// A known PTR suppresses the browse response, not an explicit request
+	// for missing SRV, TXT or address records (RFC 6762 §7.1).
+	known := false
+	for _, rr := range m.Answers {
+		ptr, ok := rr.Body.(*dns.PTRResource)
+		if ok && rr.Header.Class&^flush == dns.ClassINET && rr.Header.TTL >= ttl/2 &&
+			asciiLower(rr.Header.Name.String()) == serviceName && asciiLower(ptr.PTR.String()) == r.name() {
+			known = true
+			break
+		}
+	}
+	for _, q := range m.Questions {
 		if c := q.Class &^ flush; c != dns.ClassINET && c != dns.ClassANY {
 			continue
 		}
 		anyType := q.Type == dns.TypeALL
-		switch strings.ToLower(q.Name.String()) {
+		switch asciiLower(q.Name.String()) {
 		case serviceName:
-			if anyType || q.Type == dns.TypePTR {
+			if !known && (anyType || q.Type == dns.TypePTR) {
 				return true
 			}
 		case r.name():
@@ -108,8 +143,8 @@ func (r registration) requested(questions []dns.Question) bool {
 func (r registration) conflict(rrs []dns.Resource) bool {
 	for _, rr := range rrs {
 		srv, ok := rr.Body.(*dns.SRVResource)
-		if ok && rr.Header.TTL != 0 && strings.EqualFold(rr.Header.Name.String(), r.name()) &&
-			(srv.Port != r.port || !strings.EqualFold(srv.Target.String(), r.host)) {
+		if ok && rr.Header.TTL != 0 && asciiLower(rr.Header.Name.String()) == r.name() &&
+			(srv.Port != r.port || asciiLower(srv.Target.String()) != r.host) {
 			return true
 		}
 	}
