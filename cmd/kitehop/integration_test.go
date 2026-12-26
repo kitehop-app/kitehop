@@ -181,6 +181,26 @@ func TestOversizedPipeStopsReading(t *testing.T) {
 	}
 }
 
+func TestOversizedFileUsesRemainingSize(t *testing.T) {
+	f, err := os.CreateTemp(t.TempDir(), "text")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if err := f.Truncate(2*record.MaxTextSize + 10); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Seek(10, io.SeekStart); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readText(f); err == nil || !strings.Contains(err.Error(), "2097152") {
+		t.Fatal(err)
+	}
+	if pos, err := f.Seek(0, io.SeekCurrent); err != nil || pos != 10+record.MaxTextSize+1 {
+		t.Fatal(pos, err)
+	}
+}
+
 func TestCLI(t *testing.T) {
 	bin := filepath.Join(t.TempDir(), "kitehop.exe")
 	build := exec.CommandContext(t.Context(), "go", "build", "-tags", "kitehop_testkeys", "-o", bin, ".")
@@ -238,12 +258,26 @@ func TestCLI(t *testing.T) {
 		t.Fatal("explicit device name lost")
 	}
 	legacy.call(t, "", "stop")
-	addr := a.status(t).Address
+	initial := a.status(t)
+	addr := initial.Address
+	ctl := local(a.dir)
+	defer ctl.http.CloseIdleConnections()
+	if err := ctl.prepareAdd(t.Context(), api.Status{Pending: true}); err != problem("pending") || a.status(t).Grouped {
+		t.Fatal("setup replaced a pending pairing", err)
+	}
 	// A wrong code must terminate both commands without enabling confirmation.
 	old := a.start(t, "add")
 	old.expect(t, "Waiting")
 	if !a.status(t).Grouped || strings.Count(old.text(), "unencrypted") != 1 {
 		t.Fatal(old.text())
+	}
+	if err := ctl.prepareAdd(t.Context(), initial); err != nil {
+		t.Fatal("setup failed after concurrent add", err)
+	}
+	second := a.start(t, "add")
+	second.wait(t, 1)
+	if !strings.Contains(second.text(), "Pairing is already in progress") {
+		t.Fatal(second.text())
 	}
 	fresh := b.start(t, "join", addr)
 	fresh.expect(t, "Pairing code:")

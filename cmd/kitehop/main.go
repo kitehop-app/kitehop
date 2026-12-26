@@ -155,10 +155,7 @@ func execute(ctx context.Context, cmd command) error {
 		fmt.Fprintln(os.Stderr, problem("version"))
 	}
 	firstAdd := cmd.name == "add" && !st.Grouped
-	if firstAdd && st.Pending {
-		return problem("pending")
-	}
-	if st.Fallback && (cmd.name == "init" || cmd.name == "join" || firstAdd) {
+	if st.Fallback && (cmd.name == "init" || cmd.name == "join" || firstAdd && !st.Pending) {
 		fmt.Fprintln(os.Stderr, tr("Warning: Secret Service is unavailable. Keys are stored in unencrypted files accessible to your user.", "注意：Secret Service 不可用。密钥保存在仅当前用户可读的未加密文件中。"))
 	}
 	switch cmd.name {
@@ -183,7 +180,7 @@ func execute(ctx context.Context, cmd command) error {
 		}
 	case "add", "join":
 		if firstAdd {
-			if err := c.action(ctx, "POST", "/init", &api.Input{}); err != nil {
+			if err := c.prepareAdd(ctx, st); err != nil {
 				return err
 			}
 		}

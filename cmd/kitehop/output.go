@@ -1,7 +1,6 @@
 package main
 
 import (
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -111,7 +110,9 @@ func status(st api.Status, onlyDevices bool) {
 	}
 }
 
-func problem(code string) error {
+type problem string
+
+func (code problem) Error() string {
 	var text string
 	switch code {
 	case "ungrouped":
@@ -169,5 +170,5 @@ func problem(code string) error {
 	default:
 		text = tr("Can't reach the service. Run kitehop run in a terminal to check startup.", "无法连接后台服务。请在终端运行 kitehop run 查看启动情况。")
 	}
-	return errors.New(text)
+	return text
 }

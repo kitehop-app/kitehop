@@ -75,6 +75,19 @@ func (c *client) remove(ctx context.Context, st api.Status, target string) error
 	return nil
 }
 
+func (c *client) prepareAdd(ctx context.Context, st api.Status) error {
+	if st.Pending {
+		return problem("pending")
+	}
+	// Another command can finish setup after our status snapshot. In
+	// that case /add still decides whether a pairing window is available.
+	err := c.action(ctx, "POST", "/init", &api.Input{})
+	if err == problem("grouped") {
+		return nil
+	}
+	return err
+}
+
 func showJoinCommands(w io.Writer, addresses []netip.AddrPort) {
 	fmt.Fprintln(w, tr("Waiting. Run kitehop join on the new device.", "等待新设备。请在新设备运行 kitehop join。"))
 	if len(addresses) == 0 {
