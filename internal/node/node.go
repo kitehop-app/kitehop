@@ -44,6 +44,7 @@ type Node struct {
 	mu       sync.RWMutex
 	run      *runtime
 	manual   []string
+	saved    []string
 }
 
 // All tasks using a particular key and group stop together.
@@ -76,6 +77,14 @@ func Start(ctx context.Context, cfg Config) (*Node, error) {
 	if err != nil {
 		return nil, err
 	}
+	saved, err := h.Addresses(ctx)
+	if err == nil {
+		manual, err = link.ManualAddresses(append(manual, saved...))
+	}
+	if err != nil {
+		h.Close()
+		return nil, err
+	}
 	if cfg.Listen == "" {
 		cfg.Listen = ":45873"
 	}
@@ -86,7 +95,7 @@ func Start(ctx context.Context, cfg Config) (*Node, error) {
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	n := &Node{ctx: ctx, cancel: cancel, done: make(chan struct{}), l: l, h: h, ui: cfg.PairUI,
-		manual: manual, events: make(chan Event, 256)}
+		manual: manual, saved: saved, events: make(chan Event, 256)}
 	if !cfg.NoDiscovery {
 		n.browse = &discovery.Config{Port: uint16(l.Addr().(*net.TCPAddr).Port), Interface: cfg.Interface}
 	}
@@ -240,6 +249,50 @@ func (n *Node) SetManual(addresses []string) error {
 	if n.run == nil || n.ctx.Err() != nil {
 		return net.ErrClosed
 	}
+	n.setManual(manual)
+	return nil
+}
+
+func (n *Node) SavedAddresses() []string {
+	n.mu.RLock()
+	defer n.mu.RUnlock()
+	return slices.Clone(n.saved)
+}
+
+// Connect persists only explicit targets. Keep any transient address learned
+// while joining, but don't write discovered addresses to disk.
+func (n *Node) Connect(ctx context.Context, address string) error {
+	addr, err := link.Address(address)
+	if err != nil {
+		return err
+	}
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.run == nil || n.ctx.Err() != nil {
+		return net.ErrClosed
+	}
+	manual := n.manual
+	if !slices.Contains(manual, addr) {
+		if len(manual) >= wire.MaxCandidates {
+			return wire.Limit
+		}
+		manual = append(slices.Clone(manual), addr)
+	}
+	if !slices.Contains(n.saved, addr) {
+		if len(n.saved) >= wire.MaxCandidates {
+			return wire.Limit
+		}
+		saved := append(n.saved, addr)
+		if err := n.h.SaveAddresses(ctx, saved); err != nil {
+			return err
+		}
+		n.saved = saved
+	}
+	n.setManual(manual)
+	return nil
+}
+
+func (n *Node) setManual(manual []string) {
 	n.manual = manual
 	if updates := n.run.updates; updates != nil {
 		select {
@@ -248,5 +301,4 @@ func (n *Node) SetManual(addresses []string) error {
 		}
 		updates <- manual
 	}
-	return nil
 }
