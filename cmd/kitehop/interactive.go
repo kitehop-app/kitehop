@@ -5,10 +5,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
+	"net/netip"
 	"os"
 	"strings"
 
 	"github.com/kitehop-app/kitehop/internal/api"
+	"github.com/kitehop-app/kitehop/internal/discovery"
 )
 
 // Only read once the corresponding prompt arrives. The stream can end while
@@ -72,7 +75,23 @@ func (c *client) remove(ctx context.Context, st api.Status, target string) error
 	return nil
 }
 
-func (c *client) pair(ctx context.Context, cmd command) error {
+func showJoinCommands(w io.Writer, addresses []netip.AddrPort) {
+	fmt.Fprintln(w, tr("Waiting. Run kitehop join on the new device.", "等待新设备。请在新设备运行 kitehop join。"))
+	if len(addresses) == 0 {
+		return
+	}
+	fmt.Fprintln(w, tr("If discovery fails, try a command below on the new device.", "如果自动发现失败，请在新设备上试用下面的命令。"))
+	for _, addr := range addresses {
+		if addr.Addr().Is6() {
+			// Brackets are shell glob characters.
+			fmt.Fprintf(w, "  kitehop join \"%s\"\n", addr)
+		} else {
+			fmt.Fprintf(w, "  kitehop join %s\n", addr)
+		}
+	}
+}
+
+func (c *client) pair(ctx context.Context, cmd command, listen string) error {
 	body, err := c.request(ctx, "POST", "/"+cmd.name, &api.Input{Address: cmd.arg})
 	if err != nil {
 		return err
@@ -117,7 +136,7 @@ func (c *client) pair(ctx context.Context, cmd command) error {
 			switch ev.Type {
 			case "waiting":
 				if cmd.name == "add" {
-					fmt.Fprintln(os.Stderr, tr("Waiting. Run kitehop join on the new device.", "等待新设备。请在新设备运行 kitehop join。"))
+					showJoinCommands(os.Stderr, discovery.JoinAddresses(listen))
 				} else {
 					fmt.Fprintln(os.Stderr, tr("Looking for the old device…", "正在查找旧设备…"))
 				}

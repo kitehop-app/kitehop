@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -161,6 +162,16 @@ func (c computer) start(t *testing.T, args ...string) *process {
 	go func() { cmd.Wait(); close(p.done) }()
 	t.Cleanup(func() { in.Close(); cmd.Process.Kill(); <-p.done })
 	return p
+}
+
+func TestJoinCommands(t *testing.T) {
+	var out strings.Builder
+	showJoinCommands(&out, []netip.AddrPort{netip.MustParseAddrPort("192.0.2.5:49152"), netip.MustParseAddrPort("[fd00::3]:49152")})
+	for _, want := range []string{"kitehop join 192.0.2.5:49152\n", "kitehop join \"[fd00::3]:49152\"\n"} {
+		if !strings.Contains(out.String(), want) {
+			t.Fatal(out.String())
+		}
+	}
 }
 
 func TestCLI(t *testing.T) {

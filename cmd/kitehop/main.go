@@ -177,7 +177,7 @@ func execute(ctx context.Context, cmd command) error {
 			notice(tr("Address saved.", "地址已保存。"))
 		}
 	case "add", "join":
-		err = c.pair(ctx, cmd)
+		err = c.pair(ctx, cmd, st.Address)
 	case "send":
 		err = c.action(ctx, "POST", "/messages", &api.Input{Text: cmd.arg})
 		if err == nil {
