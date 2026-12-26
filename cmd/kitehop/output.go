@@ -1,0 +1,175 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"strconv"
+	"strings"
+	"unicode"
+
+	"github.com/kitehop-app/kitehop/internal/api"
+)
+
+var zh bool
+
+func chinese(locale string) bool {
+	return strings.HasPrefix(strings.ToLower(locale), "zh")
+}
+func useChinese() bool {
+	for _, key := range []string{"LC_ALL", "LC_MESSAGES", "LANG"} {
+		if v := os.Getenv(key); v != "" {
+			return chinese(v)
+		}
+	}
+	return systemChinese()
+}
+func tr(en, cn string) string {
+	if zh {
+		return cn
+	}
+	return en
+}
+
+func usage(w io.Writer) {
+	fmt.Fprintln(w, tr(`Usage: kitehop                       Show status (or send piped text)
+       kitehop init [--name NAME]     Create a group on the first device
+       kitehop add                    Add a device to this group
+       kitehop join [HOST[:PORT]]     Join from the new device
+       kitehop send [TEXT]            Send text or read stdin
+       kitehop log [-n COUNT] [-f]    Show history, optionally follow new messages
+       kitehop copy                   Write the latest text to stdout
+       kitehop delete ID              Delete by the ID shown in log
+       kitehop devices | remove NAME_OR_ID
+       kitehop connect HOST[:PORT]    Save a device address
+       kitehop run | stop | version`, `用法：kitehop                       查看状态，也可通过管道发送文字
+      kitehop init [--name 名称]     在第一台设备上建组
+      kitehop add                    添加设备
+      kitehop join [地址[:端口]]     在新设备上加入
+      kitehop send [文字]            发送文字，省略时从标准输入读取
+      kitehop log [-n 条数] [-f]     查看历史，-f 持续显示新消息
+      kitehop copy                   输出最新一条文字
+      kitehop delete 编号            用 log 显示的编号删除消息
+      kitehop devices | remove 名称或编号
+      kitehop connect 地址[:端口]    保存设备地址
+      kitehop run | stop | version`))
+}
+
+// Keep ordinary Unicode readable but never let remote text move the cursor,
+// reorder surrounding labels, or create fake log lines.
+func safe(text string) string {
+	var b strings.Builder
+	for _, r := range text {
+		if unicode.IsPrint(r) {
+			b.WriteRune(r)
+			continue
+		}
+		q := strconv.QuoteRune(r)
+		b.WriteString(q[1 : len(q)-1])
+	}
+	return b.String()
+}
+func short(id string) string { return id[:min(12, len(id))] }
+func notice(text string) {
+	if terminal(os.Stdout) {
+		fmt.Println(text)
+	}
+}
+func hint() {
+	fmt.Fprintln(os.Stderr, tr("No other device found. Check your firewall and Local Network permission on macOS, or try kitehop connect HOST:PORT.", "还没找到其他设备。请检查防火墙和 macOS 的“本地网络”权限，或试试 kitehop connect 地址:端口。"))
+}
+
+func status(st api.Status, onlyDevices bool) {
+	if !st.Grouped {
+		fmt.Printf(tr("%s · Not in a group\n", "%s · 尚未建组\n"), safe(st.Name))
+		if st.Pending {
+			fmt.Fprintln(os.Stderr, problem("pending"))
+		} else {
+			notice(tr("First device? Run kitehop init. Otherwise run kitehop add on the old device and kitehop join here.", "第一台设备请运行 kitehop init。已有设备？在旧设备运行 kitehop add，再在这里运行 kitehop join。"))
+		}
+		return
+	}
+	if !onlyDevices {
+		fmt.Printf(tr("%s · In a group\n", "%s · 已建组\n"), safe(st.Name))
+	}
+	for _, d := range st.Devices {
+		state := tr("offline", "离线")
+		switch {
+		case d.Removed:
+			state = tr("removed", "已移除")
+		case !d.Current:
+			state = tr("inactive", "未激活")
+		case d.Online:
+			state = tr("online", "在线")
+		}
+		if d.ID == st.ID {
+			state += tr(" · this device", " · 本机")
+		}
+		fmt.Printf("%s  %s  %s\n", short(d.ID), safe(d.Name), state)
+	}
+	if st.Offline {
+		hint()
+	}
+}
+
+func problem(code string) error {
+	var text string
+	switch code {
+	case "ungrouped":
+		text = tr("Run kitehop init on the first device or kitehop join on a new one.", "请在第一台设备运行 kitehop init，或在新设备运行 kitehop join。")
+	case "grouped":
+		text = tr("Already in a group. To add a device, run kitehop add.", "已建组。要添加设备，请运行 kitehop add。")
+	case "busy":
+		text = tr("Pairing is already in progress. Finish it or press Ctrl+C there first.", "已有配对正在进行，请先完成或在原窗口按 Ctrl+C 取消。")
+	case "pending":
+		text = tr("Pairing result unknown. Keep the old device online and run kitehop join again to check.", "配对结果待确认。请保持旧设备在线，重新运行 kitehop join 查询结果。")
+	case "mismatch":
+		text = tr("The digits did not match or pairing stopped. Do not confirm on the new device. Restart with kitehop add.", "数字不一致或配对中断。不要在新设备上确认。请重新运行 kitehop add。")
+	case "join":
+		text = tr("Not joined. Discard the digits. Run kitehop add on the old device, then kitehop join [address] here.", "未加入，请丢弃本次数字。在旧设备重新运行 kitehop add，再在这里运行 kitehop join [地址]。")
+	case "expired":
+		text = tr("Pairing expired. Run kitehop add and kitehop join again.", "配对已过期，请重新运行 kitehop add 和 kitehop join。")
+	case "membership":
+		text = tr("This change is not allowed. Check current members with kitehop devices.", "当前设备无法执行此操作。请用 kitehop devices 检查成员状态。")
+	case "device":
+		text = tr("Choose another active device by name or ID from kitehop devices.", "请用 kitehop devices 查看设备，选择其他有效设备的名称或编号。")
+	case "ambiguous":
+		text = tr("More than one match. Use a longer ID.", "匹配到多个结果，请使用更长的编号。")
+	case "not_found":
+		text = tr("Message not found. Check the ID in kitehop log.", "找不到消息，请用 kitehop log 核对编号。")
+	case "empty":
+		text = tr("No text to copy. Send some with kitehop send first.", "没有可复制的文字。请先用 kitehop send 发送文字。")
+	case "address":
+		text = tr("Enter a host or IP address, optionally with a port, e.g. 192.168.1.5:45873.", "请输入主机名或 IP 地址，可带端口，例如 192.168.1.5:45873。")
+	case "name":
+		text = tr("Use a nonempty device name up to 255 UTF-8 bytes.", "设备名不能为空，请使用不超过 255 字节的 UTF-8 文字。")
+	case "text":
+		text = tr("Send nonempty UTF-8 text up to 1 MiB.", "请发送非空的 UTF-8 文字，最大 1 MiB。")
+	case "limit":
+		text = tr("Group or address limit reached. Check kitehop devices before adding more.", "设备组或地址数量已达上限。请先用 kitehop devices 检查设备。")
+	case "directory":
+		text = tr("Use a private local data folder owned by your user (0700 on Unix). Check KITEHOP_DIR.", "请检查 KITEHOP_DIR，使用当前用户独占的本地目录（Unix 权限 0700）。")
+	case "socket":
+		text = tr("Can't open the local socket. Use a shorter local path for KITEHOP_DIR.", "无法打开本机套接字。请为 KITEHOP_DIR 选择较短的本地路径。")
+	case "keys":
+		text = tr("Unlock the system keyring or restore the original keys. Do not delete the data folder.", "请解锁系统凭据库或恢复原有密钥。不要删除数据目录。")
+	case "running":
+		text = tr("Already running. Run kitehop stop before kitehop run.", "服务已运行。请先运行 kitehop stop，再运行 kitehop run。")
+	case "port":
+		text = tr("Can't listen. Check KITEHOP_LISTEN or free TCP port 45873.", "无法监听。请检查 KITEHOP_LISTEN 或释放 TCP 端口 45873。")
+	case "storage":
+		text = tr("Check free disk space, data folder permissions and the system keyring, then retry.", "请检查磁盘空间、数据目录权限和系统凭据库，再重试。")
+	case "version":
+		text = tr("Service version differs. Run kitehop stop, then kitehop to restart.", "服务与命令行版本不一致。请运行 kitehop stop，再运行 kitehop 重启服务。")
+	case "input":
+		text = tr("Check the input and try again. See kitehop --help.", "请检查输入后重试。用 kitehop --help 查看用法。")
+	case "output":
+		text = tr("Can't write output. Check the destination.", "无法写入，请检查输出位置。")
+	case "cancel":
+		text = tr("Canceled.", "已取消。")
+	default:
+		text = tr("Can't reach the service. Run kitehop run in a terminal to check startup.", "无法连接后台服务。请在终端运行 kitehop run 查看启动情况。")
+	}
+	return errors.New(text)
+}

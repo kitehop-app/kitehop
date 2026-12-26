@@ -1,0 +1,231 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"syscall"
+	"time"
+
+	"github.com/kitehop-app/kitehop/internal/api"
+	"github.com/kitehop-app/kitehop/internal/home"
+	"github.com/kitehop-app/kitehop/internal/node"
+	"github.com/kitehop-app/kitehop/internal/store"
+)
+
+func socket(dir string) string { return filepath.Join(dir, "local", "api.sock") }
+
+// Clients also validate the private directory (including its DACL on Windows)
+// before sending anything to the socket. Never unlink paths without the lock.
+func serviceLock(dir string) (*os.File, error) {
+	return store.OpenLockFile(filepath.Join(dir, "local", "service.lock"))
+}
+
+func listen(dir string) (net.Listener, error) {
+	path := socket(dir)
+	info, err := os.Lstat(path)
+	if err == nil {
+		if info.Mode().Type() != os.ModeSocket {
+			return nil, problem("directory")
+		}
+		if err = os.Remove(path); err != nil {
+			return nil, problem("directory")
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return nil, problem("directory")
+	}
+	ln, err := net.Listen("unix", path)
+	if err != nil {
+		return nil, problem("socket")
+	}
+	if runtime.GOOS != "windows" {
+		if err = os.Chmod(path, 0600); err != nil {
+			ln.Close()
+			return nil, problem("directory")
+		}
+	}
+	return ln, nil
+}
+
+func run(ctx context.Context, dir string) error {
+	lock, err := serviceLock(dir)
+	if err != nil {
+		return problem("directory")
+	}
+	defer lock.Close()
+	ok, err := tryLock(lock)
+	if err != nil {
+		return problem("directory")
+	}
+	if !ok {
+		return problem("running")
+	}
+	keys, err := openKeys(dir)
+	if err != nil {
+		return problem("keys")
+	}
+	cfg := node.Config{Dir: dir, Keys: keys, Listen: os.Getenv("KITEHOP_LISTEN"), NoDiscovery: os.Getenv("KITEHOP_NO_DISCOVERY") == "1"}
+	// Close the HTTP listener and interrupt outstanding prompts before releasing
+	// the device, port and process lock, in that order.
+	s, err := api.Start(context.Background(), cfg, version)
+	if err != nil {
+		var addr *net.OpError
+		switch {
+		case errors.As(err, &addr):
+			return problem("port")
+		case errors.Is(err, home.ErrKey), errors.Is(err, store.ErrKeyMissing), errors.Is(err, store.ErrKeyMismatch):
+			return problem("keys")
+		case errors.Is(err, home.ErrBusy):
+			return problem("running")
+		default:
+			return problem("storage")
+		}
+	}
+	ln, err := listen(dir)
+	if err != nil {
+		s.Close()
+		return err
+	}
+	requests, cancel := context.WithCancel(ctx)
+	h := &http.Server{Handler: s, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: time.Minute,
+		BaseContext: func(net.Listener) context.Context { return requests }}
+	served := make(chan error, 1)
+	go func() { served <- h.Serve(ln) }()
+	fmt.Fprintf(os.Stderr, tr("KiteHop is running on %s. Press Ctrl+C to stop.\n", "KiteHop 正在运行，监听 %s。按 Ctrl+C 停止。\n"), safe(s.Addr()))
+	select {
+	case <-ctx.Done():
+	case <-s.Done():
+	case err = <-served:
+	}
+	cancel()
+	shutdown, stop := context.WithTimeout(context.Background(), 3*time.Second)
+	defer stop()
+	if h.Shutdown(shutdown) != nil {
+		h.Close()
+	}
+	if stopErr := s.Close(); stopErr != nil || err != nil {
+		return problem("service")
+	}
+	return nil
+}
+
+func launch() (<-chan error, error) {
+	path, err := os.Executable()
+	if err != nil {
+		return nil, err
+	}
+	cmd := exec.Command(path, "run")
+	detach(cmd)
+	// nil standard streams connect to the null device, not the command's
+	// terminal or pipes. In particular a caller waiting for EOF can finish.
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	exit := make(chan error, 1)
+	go func() { exit <- cmd.Wait() }()
+	return exit, nil
+}
+
+// Only a status probe is retried, never a command whose effect may already
+// have committed. Serialize cold starts separately from service ownership.
+func (c *client) ready(ctx context.Context, start bool) (api.Status, error) {
+	var st api.Status
+	lock, err := serviceLock(c.dir)
+	if err != nil {
+		return st, problem("directory")
+	}
+	defer lock.Close()
+	deadline, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	var gate *os.File
+	var exited <-chan error
+	var failed bool
+	for {
+		probe, stop := context.WithTimeout(deadline, 2*time.Second)
+		err = c.json(probe, "GET", "/status", nil, &st)
+		stop()
+		if err == nil {
+			return st, nil
+		}
+		if errors.Is(err, syscall.EINVAL) || errors.Is(err, syscall.ENAMETOOLONG) {
+			return st, problem("socket")
+		}
+		if failed {
+			return st, problem("service")
+		}
+		if gate == nil {
+			f, err := store.OpenLockFile(filepath.Join(c.dir, "local", "start.lock"))
+			if err != nil {
+				return st, problem("directory")
+			}
+			ok, err := tryLock(f)
+			if err != nil {
+				f.Close()
+				return st, problem("directory")
+			}
+			if ok {
+				gate = f
+				defer gate.Close()
+			} else {
+				f.Close()
+			}
+		}
+		if gate != nil && exited == nil {
+			free, err := tryLock(lock)
+			if err != nil {
+				return st, problem("directory")
+			}
+			if free {
+				lock.Close()
+				if !start {
+					return st, nil
+				}
+				exited, err = launch()
+				if err != nil {
+					return st, problem("service")
+				}
+			}
+		}
+		select {
+		case <-deadline.Done():
+			return st, problem("service")
+		case <-exited:
+			failed = true
+		case <-time.After(40 * time.Millisecond):
+		}
+	}
+}
+
+func (c *client) stop(ctx context.Context) error {
+	if err := c.action(ctx, "POST", "/stop", nil); err != nil {
+		return err
+	}
+	lock, err := serviceLock(c.dir)
+	if err != nil {
+		return problem("directory")
+	}
+	defer lock.Close()
+	end := time.After(10 * time.Second)
+	for {
+		free, err := tryLock(lock)
+		if err != nil {
+			return problem("directory")
+		}
+		if free {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-end:
+			return problem("service")
+		case <-time.After(25 * time.Millisecond):
+		}
+	}
+}

@@ -1,0 +1,135 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"time"
+
+	"github.com/kitehop-app/kitehop/internal/api"
+)
+
+type client struct {
+	dir  string
+	http http.Client
+}
+
+func local(dir string) *client {
+	t := &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return new(net.Dialer).DialContext(ctx, "unix", socket(dir))
+	}, ResponseHeaderTimeout: 20 * time.Second}
+	return &client{dir: dir, http: http.Client{Transport: t, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
+}
+
+func (c *client) request(ctx context.Context, method, path string, in *api.Input) (io.ReadCloser, error) {
+	var body io.Reader
+	if in != nil {
+		b, err := json.Marshal(in)
+		if err != nil {
+			return nil, problem("input")
+		}
+		body = bytes.NewReader(b)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, "http://localhost"+path, body)
+	if err != nil {
+		return nil, problem("input")
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode != http.StatusOK {
+		defer resp.Body.Close()
+		var out api.Result
+		if json.NewDecoder(resp.Body).Decode(&out) != nil {
+			return nil, problem("service")
+		}
+		return nil, problem(out.Error)
+	}
+	return resp.Body, nil
+}
+
+func (c *client) json(ctx context.Context, method, path string, in *api.Input, to any) error {
+	body, err := c.request(ctx, method, path, in)
+	if err != nil {
+		return err
+	}
+	defer body.Close()
+	if json.NewDecoder(body).Decode(to) != nil {
+		return problem("service")
+	}
+	return nil
+}
+
+func (c *client) action(ctx context.Context, method, path string, in *api.Input) error {
+	var out api.Result
+	if err := c.json(ctx, method, path, in, &out); err != nil {
+		return err
+	}
+	if out.Cleanup {
+		fmt.Fprintln(os.Stderr, tr("Deleted. Old encrypted data will be cleaned up in the background.", "已删除。后台会继续清理旧的加密数据。"))
+	}
+	return nil
+}
+
+func (c *client) log(ctx context.Context, cmd command) error {
+	path := "/messages?follow=" + fmt.Sprint(cmd.follow)
+	if cmd.name == "copy" {
+		path += "&limit=1&text=true"
+	} else if cmd.n >= 0 {
+		path += "&limit=" + fmt.Sprint(cmd.n)
+	}
+	body, err := c.request(ctx, "GET", path, nil)
+	if err != nil {
+		return err
+	}
+	defer body.Close()
+	dec := json.NewDecoder(body)
+	found := false
+	for {
+		var ev api.Event
+		if err := dec.Decode(&ev); err != nil {
+			if cmd.follow && errors.Is(err, io.EOF) {
+				return nil
+			}
+			return problem("service")
+		}
+		switch ev.Type {
+		case "message":
+			m := ev.Message
+			found = true
+			if cmd.name == "copy" {
+				text := m.Text
+				if terminal(os.Stdout) {
+					text = safe(text)
+				}
+				_, err = io.WriteString(os.Stdout, text)
+			} else {
+				text := m.Text
+				if text == "" {
+					text = m.File
+				}
+				_, err = fmt.Printf("%s  %s  %s\n", short(m.ID), time.UnixMilli(m.TimeMS).Format("2006-01-02 15:04:05"), safe(text))
+			}
+			if err != nil {
+				return problem("output")
+			}
+		case "network":
+			hint()
+		case "error":
+			return problem(ev.Error)
+		case "done":
+			if cmd.name == "copy" && !found {
+				return problem("empty")
+			}
+			return nil
+		}
+	}
+}
