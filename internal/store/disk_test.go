@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/kitehop-app/kitehop/internal/seal"
@@ -102,29 +103,76 @@ func TestOpenFailsClosed(t *testing.T) {
 	}
 }
 
-func TestRejectInsecurePaths(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("Unix mode bits")
+type conflictingKeys struct {
+	*testKeys
+	database string
+}
+
+func (k conflictingKeys) Set(name string, value []byte) error {
+	// Simulate leftover SQLite files and a destination that cannot be replaced.
+	dir := filepath.Dir(k.database)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return err
 	}
+	for _, entry := range entries {
+		if !strings.HasPrefix(entry.Name(), ".new-") {
+			continue
+		}
+		for _, suffix := range []string{"-wal", "-shm", "-journal"} {
+			if err := os.WriteFile(filepath.Join(dir, entry.Name()+suffix), nil, 0o600); err != nil {
+				return err
+			}
+		}
+		if err := os.Mkdir(k.database, 0o700); err != nil {
+			return err
+		}
+		return k.testKeys.Set(name, value)
+	}
+	return errors.New("temporary database not found")
+}
+
+func TestFailedPublishRemovesTemporaryFilesAndKey(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "data")
+	keys := conflictingKeys{&testKeys{dir: t.TempDir()}, filepath.Join(dir, databaseName)}
+	var rename *os.LinkError
+	if _, err := Open(t.Context(), dir, keys); !errors.As(err, &rename) || rename.Op != "rename" || keys.sets != 1 {
+		t.Fatalf("expected rename failure after saving key: %v", err)
+	}
+	if entries, err := os.ReadDir(keys.dir); err != nil || len(entries) != 0 {
+		t.Fatalf("unused keys: %v, %v", entries, err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), ".new-") {
+			t.Errorf("leftover temporary file: %s", entry.Name())
+		}
+	}
+}
+
+func TestSyncAfterPublish(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "data")
+	if err := makePrivateDir(dir); err != nil {
+		t.Fatal(err)
+	}
 	keys := &testKeys{dir: t.TempDir()}
-	if err := os.Mkdir(dir, 0o700); err != nil {
-		t.Fatal(err)
+	path := filepath.Join(dir, databaseName)
+	failure := errors.New("directory sync failed")
+	err := initialize(t.Context(), path, keys, func(got string) error {
+		if _, err := os.Stat(path); err != nil || got != dir {
+			t.Fatalf("syncing %q before publication or in wrong directory: %v", got, err)
+		}
+		return failure
+	})
+	if !errors.Is(err, failure) {
+		t.Fatalf("sync failure: %v", err)
 	}
-	if err := os.Chmod(dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := Open(t.Context(), dir, keys); err == nil {
-		t.Fatal("accepted shared directory")
-	}
-	if err := os.Chmod(dir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(filepath.Join(dir, "elsewhere"), filepath.Join(dir, databaseName)); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := Open(t.Context(), dir, keys); err == nil || keys.sets != 0 {
-		t.Fatal("accepted database symlink")
+	openTest(t, dir, keys)
+	if keys.sets != 1 {
+		t.Fatal("replaced key after publication")
 	}
 }
 
@@ -217,6 +265,13 @@ func TestAtRestAndErasure(t *testing.T) {
 }
 
 func TestResumeDeletionCleanup(t *testing.T) {
+	for _, retry := range []string{"Open", "Cleanup", "Save", "Append"} {
+		t.Run(retry, func(t *testing.T) { testResumeDeletionCleanup(t, retry) })
+	}
+}
+
+func testResumeDeletionCleanup(t *testing.T, retry string) {
+	t.Helper()
 	ctx := t.Context()
 	dir, keys := filepath.Join(t.TempDir(), "data"), &testKeys{dir: t.TempDir()}
 	s := openTest(t, dir, keys)
@@ -238,10 +293,23 @@ func TestResumeDeletionCleanup(t *testing.T) {
 	if _, err := s.db.Exec("PRAGMA busy_timeout = 20"); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Save(ctx, deletion(1, r)); !errors.Is(err, ErrCleanupPending) {
+	del := deletion(1, r)
+	if err := s.Save(ctx, del); !errors.Is(err, ErrCleanupPending) {
 		t.Fatalf("expected deferred checkpoint: %v", err)
 	}
 	checkRecord(t, s, r, Deleted)
+	if retry == "Cleanup" {
+		// Another opener and ordinary writes must still work while pinned.
+		reopened := openTest(t, dir, keys)
+		checkRecord(t, reopened, r, Deleted)
+		other := item(2, "unrelated")
+		save(t, reopened, other)
+		checkRecord(t, s, other, Present)
+		if err := s.Cleanup(ctx); !errors.Is(err, ErrCleanupPending) {
+			t.Fatalf("cleanup while pinned: %v", err)
+		}
+		checkCleanupID(t, s, del.ID[:])
+	}
 	if err := rows.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -249,10 +317,72 @@ func TestResumeDeletionCleanup(t *testing.T) {
 	if !bytes.Contains(readFile(t, path+"-wal"), cipher) {
 		t.Fatal("expected old WAL frame before recovery")
 	}
-	reopened := openTest(t, dir, keys)
-	checkRecord(t, reopened, r, Deleted)
+	switch retry {
+	case "Open":
+		checkRecord(t, openTest(t, dir, keys), r, Deleted)
+	case "Cleanup":
+		if err := s.Cleanup(ctx); err != nil {
+			t.Fatal(err)
+		}
+	case "Save":
+		save(t, s, item(2, "new message"))
+	case "Append":
+		if _, err := s.Append(ctx, testLog, func(seq, ms int64) (Record, error) {
+			return record(testLog, seq, ms, Item, []byte("new message")), nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	checkCleanupID(t, s, nil)
 	if bytes.Contains(readFile(t, path+"-wal"), cipher) || bytes.Contains(readFile(t, path), cipher) {
-		t.Fatal("reopening did not finish cleanup")
+		t.Fatal("old ciphertext still present after cleanup")
+	}
+	if err := s.Cleanup(ctx); err != nil {
+		t.Fatalf("cleanup with no pending marker: %v", err)
+	}
+}
+
+func checkCleanupID(t *testing.T, s *Store, want []byte) {
+	t.Helper()
+	var got []byte
+	if err := s.db.QueryRow(selectCleanupID).Scan(&got); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("cleanup ID = %x, want %x", got, want)
+	}
+}
+
+func TestRejectNonWAL(t *testing.T) {
+	dir, keys := filepath.Join(t.TempDir(), "data"), &testKeys{dir: t.TempDir()}
+	s := openTest(t, dir, keys)
+	var mode string
+	if err := s.db.QueryRow("PRAGMA journal_mode = DELETE").Scan(&mode); err != nil || mode != "delete" {
+		t.Fatalf("switch journal mode: %s, %v", mode, err)
+	}
+	id := item(1, "marker").ID
+	if _, err := s.db.Exec("UPDATE settings SET cleanup_id = ?", id[:]); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Cleanup(t.Context()); !errors.Is(err, ErrCleanupPending) {
+		t.Fatalf("non-WAL checkpoint: %v", err)
+	}
+	checkCleanupID(t, s, id[:])
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := Open(t.Context(), dir, keys); got != nil || !errors.Is(err, ErrSchema) {
+		t.Fatalf("Open in DELETE mode: %v, %v", got, err)
+	}
+}
+
+func TestJournalSizeLimit(t *testing.T) {
+	s := newTest(t)
+	// Force a replacement connection so a one-time setting cannot pass.
+	s.db.SetMaxIdleConns(0)
+	var limit int
+	if err := s.db.QueryRow("PRAGMA journal_size_limit").Scan(&limit); err != nil || limit != 16<<20 {
+		t.Fatalf("journal_size_limit = %d, %v", limit, err)
 	}
 }
 

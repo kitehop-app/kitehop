@@ -51,7 +51,7 @@ func Open(ctx context.Context, dir string, keys keystore.Store) (*Store, error) 
 	}
 	path := filepath.Join(dir, databaseName)
 	if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
-		if err := initialize(ctx, path, keys); err != nil {
+		if err := initialize(ctx, path, keys, syncDir); err != nil {
 			return nil, err
 		}
 	} else if err != nil {
@@ -107,7 +107,7 @@ func connect(path string) (*sql.DB, error) {
 	// Apply connection-local settings even when database/sql replaces a connection.
 	u := url.URL{Scheme: "file", Path: path, RawQuery: "mode=rw&_txlock=immediate" +
 		"&_pragma=busy_timeout(15000)&_pragma=secure_delete(ON)&_pragma=synchronous(FULL)" +
-		"&_pragma=temp_store(MEMORY)&_pragma=trusted_schema(OFF)"}
+		"&_pragma=temp_store(MEMORY)&_pragma=trusted_schema(OFF)&_pragma=journal_size_limit(16777216)"}
 	db, err := sql.Open("sqlite", u.String())
 	if err != nil {
 		return nil, err
@@ -119,7 +119,7 @@ func connect(path string) (*sql.DB, error) {
 // Only initialization needs a separate lock: the database cannot serialize
 // creation of its own credential before it exists. Closing releases the lock
 // even if the process dies. Publish only a closed, complete database.
-func initialize(ctx context.Context, path string, keys keystore.Store) error {
+func initialize(ctx context.Context, path string, keys keystore.Store, syncDir func(string) error) error {
 	lock, err := os.OpenFile(path+".lock", os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return err
@@ -146,7 +146,12 @@ func initialize(ctx context.Context, path string, keys keystore.Store) error {
 		return err
 	}
 	tmp := f.Name()
-	defer os.Remove(tmp)
+	defer func() {
+		for _, suffix := range sidecars {
+			os.Remove(tmp + suffix)
+		}
+		os.Remove(tmp)
+	}()
 	if err := f.Close(); err != nil {
 		return err
 	}
@@ -179,7 +184,12 @@ func initialize(ctx context.Context, path string, keys keystore.Store) error {
 	if err := keys.Set(name, key); err != nil {
 		return fmt.Errorf("store: saving storage key: %w", err)
 	}
-	return os.Rename(tmp, path)
+	if err := os.Rename(tmp, path); err != nil {
+		_ = keys.Delete(name)
+		return err
+	}
+	// Once published, the database needs its key even if syncing fails.
+	return syncDir(filepath.Dir(path))
 }
 
 func keyName(id []byte) string { return "store/" + hex.EncodeToString(id) }
@@ -191,6 +201,13 @@ func unlock(ctx context.Context, db *sql.DB, keys keystore.Store) (*seal.Box, er
 	}
 	if version < 1 || version > schemaVersion {
 		return nil, fmt.Errorf("%w: version %d", ErrSchema, version)
+	}
+	var mode string
+	if err := db.QueryRowContext(ctx, "PRAGMA journal_mode").Scan(&mode); err != nil {
+		return nil, err
+	}
+	if mode != "wal" {
+		return nil, fmt.Errorf("%w: expected WAL mode, got %q", ErrSchema, mode)
 	}
 	var id, check, cleanupID []byte
 	if err := db.QueryRowContext(ctx, "SELECT key_id, key_check, cleanup_id FROM settings WHERE singleton = 1").Scan(&id, &check, &cleanupID); err != nil {
@@ -218,8 +235,6 @@ func unlock(ctx context.Context, db *sql.DB, keys keystore.Store) (*seal.Box, er
 			return nil, err
 		}
 	}
-	if err := finishCleanup(ctx, db, cleanupID); err != nil {
-		return nil, err
-	}
+	retryCleanup(ctx, db, cleanupID)
 	return box, nil
 }

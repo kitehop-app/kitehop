@@ -28,14 +28,15 @@ CREATE TABLE records (
     time_ms INTEGER NOT NULL,
     payload BLOB,
     deleted INTEGER NOT NULL CHECK(deleted IN (0, 1)),
-    target_tag BLOB,
+    target_id BLOB CHECK(length(target_id) = 32),
     CHECK((kind IN (1, 2) AND log_id IS NULL AND seq IS NULL AND payload IS NOT NULL)
        OR (kind >= 3 AND log_id IS NOT NULL AND length(log_id) = 16 AND seq IS NOT NULL AND seq > 0)),
     CHECK(deleted = 0 OR (kind = 3 AND payload IS NULL)),
-    CHECK((target_tag IS NOT NULL) = (kind = 4 AND payload IS NOT NULL))
+    CHECK((target_id IS NOT NULL) = (kind = 4 AND payload IS NOT NULL))
 ) STRICT;
 CREATE INDEX log_order ON records(log_id, seq, id) WHERE log_id IS NOT NULL;
-CREATE INDEX delete_targets ON records(target_tag) WHERE target_tag IS NOT NULL;
+CREATE INDEX device_records ON records(id) WHERE log_id IS NULL;
+CREATE INDEX delete_targets ON records(target_id) WHERE target_id IS NOT NULL;
 CREATE INDEX missing_payload ON records(id) WHERE payload IS NULL AND deleted = 0;
 CREATE INDEX display_order ON records(time_ms, id) WHERE kind = 3 AND payload IS NOT NULL;
 PRAGMA user_version = 1;`

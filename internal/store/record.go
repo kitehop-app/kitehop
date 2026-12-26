@@ -66,22 +66,17 @@ func (r *Record) validate() error {
 
 const payloadPurpose = "record-payload"
 
-// Index the deletion without storing the target field of its payload in clear.
-func targetTag(id [32]byte) []byte {
-	tag := sha256.Sum256(id[:])
-	return tag[:]
-}
-
-func (s *Store) encrypt(r Record) (object, tag []byte) {
+func (s *Store) encrypt(r Record) (object, targetID []byte) {
 	if r.Payload == nil {
 		return nil, nil
 	}
 	p := r.Payload
 	if r.DeleteTarget != nil {
-		tag = targetTag(*r.DeleteTarget)
-		p = append(r.DeleteTarget[:], p...)
+		// Index the ID as metadata, but return the authenticated copy on reads.
+		targetID = r.DeleteTarget[:]
+		p = append(targetID, p...)
 	}
-	return s.box.Seal(payloadPurpose, r.ID[:], p), tag
+	return s.box.Seal(payloadPurpose, r.ID[:], p), targetID
 }
 
 func (s *Store) decrypt(r *Record, object []byte) error {

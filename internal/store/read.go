@@ -139,8 +139,10 @@ func (s *Store) Missing(ctx context.Context) ([][32]byte, error) {
 	return ids, nil
 }
 
+const selectDevices = selectRecords + "WHERE log_id IS NULL ORDER BY id"
+
 func (s *Store) Devices(ctx context.Context) ([]Record, error) {
-	rows, err := s.db.QueryContext(ctx, selectRecords+"WHERE log_id IS NULL ORDER BY id")
+	rows, err := s.db.QueryContext(ctx, selectDevices)
 	if err != nil {
 		return nil, err
 	}

@@ -14,7 +14,7 @@ import (
 var (
 	ErrSeqExhausted  = errors.New("store: log sequence exhausted")
 	ErrTimeExhausted = errors.New("store: message clock exhausted")
-	// ErrCleanupPending means the write committed. Reopen to retry cleanup, not the write.
+	// ErrCleanupPending means the deletion committed. Retry Cleanup, not the write.
 	ErrCleanupPending = errors.New("store: deletion committed; WAL cleanup pending")
 )
 
@@ -99,19 +99,49 @@ func (s *Store) write(ctx context.Context, run func(*batch) error) error {
 	if err := run(b); err != nil {
 		return err
 	}
+	var pending []byte
 	if b.cleanupID != nil {
 		if _, err := tx.ExecContext(ctx, "UPDATE settings SET cleanup_id = ?", b.cleanupID); err != nil {
 			return err
 		}
+	} else if err := tx.QueryRowContext(ctx, selectCleanupID).Scan(&pending); err != nil {
+		return err
 	}
 	if err := tx.Commit(); err != nil {
 		return err
 	}
-	return finishCleanup(ctx, s.db, b.cleanupID)
+	if b.cleanupID != nil {
+		return finishCleanup(ctx, s.db, b.cleanupID)
+	}
+	retryCleanup(ctx, s.db, pending)
+	return nil
+}
+
+const selectCleanupID = "SELECT cleanup_id FROM settings WHERE singleton = 1"
+
+// Cleanup retries the checkpoint for a committed deletion. It is safe to call
+// when nothing is pending. A pinned reader can still cause ErrCleanupPending.
+func (s *Store) Cleanup(ctx context.Context) error {
+	var id []byte
+	if err := s.db.QueryRowContext(ctx, selectCleanupID).Scan(&id); err != nil {
+		return err
+	}
+	return finishCleanup(ctx, s.db, id)
+}
+
+// Don't make Open or an unrelated write wait for the full busy timeout.
+// The marker stays set if a reader still prevents truncation.
+func retryCleanup(ctx context.Context, db *sql.DB, id []byte) {
+	if id == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
+	defer cancel()
+	_ = finishCleanup(ctx, db, id)
 }
 
 // secure_delete clears freed cells, but older WAL frames can still contain
-// ciphertext. A crash or pinned reader leaves the marker for the next Open.
+// ciphertext until a successful truncating checkpoint.
 func finishCleanup(ctx context.Context, db *sql.DB, id []byte) error {
 	if id == nil {
 		return nil
@@ -120,7 +150,8 @@ func finishCleanup(ctx context.Context, db *sql.DB, id []byte) error {
 	if err := db.QueryRowContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)").Scan(&busy, &frames, &copied); err != nil {
 		return fmt.Errorf("%w: %w", ErrCleanupPending, err)
 	}
-	if busy != 0 {
+	// Outside WAL mode SQLite reports (0, -1, -1), not a truncation.
+	if busy != 0 || frames != 0 || copied != 0 {
 		return ErrCleanupPending
 	}
 	// Never clear a newer deletion committed by another writer.
@@ -151,12 +182,12 @@ func (b *batch) put(ctx context.Context, r Record, advance bool) error {
 		if !missing || r.Payload == nil {
 			return nil
 		}
-		object, tag := b.s.encrypt(r)
-		_, err = b.ExecContext(ctx, `UPDATE records SET payload = ?, target_tag = ? WHERE id = ?`, object, tag, r.ID[:])
+		object, targetID := b.s.encrypt(r)
+		_, err = b.ExecContext(ctx, `UPDATE records SET payload = ?, target_id = ? WHERE id = ?`, object, targetID, r.ID[:])
 	case errors.Is(err, sql.ErrNoRows):
 		var deleted bool
 		if r.Kind == Item {
-			err = b.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM records WHERE target_tag = ?)", targetTag(r.ID)).Scan(&deleted)
+			err = b.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM records WHERE target_id = ?)", r.ID[:]).Scan(&deleted)
 			if err != nil {
 				return err
 			}
@@ -164,11 +195,11 @@ func (b *batch) put(ctx context.Context, r Record, advance bool) error {
 				r.Payload = nil
 			}
 		}
-		object, tag := b.s.encrypt(r)
+		object, targetID := b.s.encrypt(r)
 		_, err = b.ExecContext(ctx, `INSERT INTO records
-			(id, header, signature, payload_hash, log_id, seq, kind, author, time_ms, payload, deleted, target_tag)
+			(id, header, signature, payload_hash, log_id, seq, kind, author, time_ms, payload, deleted, target_id)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, r.ID[:], r.Header, r.Signature, r.PayloadHash[:],
-			logID, seq, r.Kind, r.Author[:], r.TimeMS, object, deleted, tag)
+			logID, seq, r.Kind, r.Author[:], r.TimeMS, object, deleted, targetID)
 		if err == nil && advance {
 			_, err = b.ExecContext(ctx, "UPDATE settings SET max_time = ? WHERE max_time IS NULL OR max_time < ?", r.TimeMS, r.TimeMS)
 		}

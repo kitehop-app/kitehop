@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -170,6 +171,40 @@ func TestLogsAndPayloadFill(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(tail, []Record{b, deleted}) {
 		t.Fatalf("tail returned stale content or wrong order: %v, %v", tail, err)
 	}
+}
+
+func TestDevicesQueryPlan(t *testing.T) {
+	s := newTest(t)
+	var id, parent, unused int
+	var detail string
+	if err := s.db.QueryRow("EXPLAIN QUERY PLAN "+selectDevices).Scan(&id, &parent, &unused, &detail); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(detail, "device_records") {
+		t.Fatalf("expected a scan of the device index: %s", detail)
+	}
+}
+
+func TestDeleteTargetMetadata(t *testing.T) {
+	s := newTest(t)
+	a, b := item(1, "first"), item(2, "second")
+	da, db := deletion(1, a), deletion(2, b)
+	save(t, s, da, absent(db))
+	checkRecord(t, s, db, Missing)
+	save(t, s, db)
+	for _, deletion := range []Record{da, db} {
+		var target, object []byte
+		if err := s.db.QueryRow("SELECT target_id, payload FROM records WHERE id = ?", deletion.ID[:]).Scan(&target, &object); err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(target, deletion.DeleteTarget[:]) || bytes.Contains(object, deletion.Payload) {
+			t.Fatal("expected a plaintext target ID and an encrypted payload")
+		}
+		checkRecord(t, s, deletion, Present)
+	}
+	save(t, s, a, b)
+	checkRecord(t, s, a, Deleted)
+	checkRecord(t, s, b, Deleted)
 }
 
 func TestPermanentDeletion(t *testing.T) {
