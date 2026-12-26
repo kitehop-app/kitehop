@@ -378,8 +378,27 @@ func TestRejectNonWAL(t *testing.T) {
 	}
 }
 
+func TestCleanupMarkerBusy(t *testing.T) {
+	s := newTest(t)
+	// In rollback mode an exclusive writer also blocks the marker read.
+	var mode string
+	if err := s.db.QueryRow("PRAGMA journal_mode = DELETE").Scan(&mode); err != nil || mode != "delete" {
+		t.Fatalf("journal mode: %s, %v", mode, err)
+	}
+	if _, err := s.db.Exec("BEGIN EXCLUSIVE"); err != nil {
+		t.Fatal(err)
+	}
+	defer s.db.Exec("ROLLBACK")
+	if err := s.Cleanup(t.Context()); !errors.Is(err, ErrCleanupPending) {
+		t.Fatalf("locked marker: %v", err)
+	}
+}
+
 func TestConnectionSettings(t *testing.T) {
 	s := newTest(t)
+	if got := s.cleanupDB.Stats().MaxOpenConnections; got != 1 {
+		t.Fatalf("cleanup connection limit = %d", got)
+	}
 	// Force replacement connections so one-time settings cannot pass.
 	s.db.SetMaxIdleConns(0)
 	s.cleanupDB.SetMaxIdleConns(0)

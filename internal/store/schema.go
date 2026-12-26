@@ -6,7 +6,14 @@ import (
 	"errors"
 )
 
-const schemaVersion = 1
+const schemaVersion = 2
+
+const schemaV2 = `
+CREATE TABLE local_state (
+    name TEXT PRIMARY KEY,
+    object BLOB NOT NULL
+) STRICT;
+PRAGMA user_version = 2;`
 
 const schemaV1 = `
 CREATE TABLE settings (
@@ -75,6 +82,11 @@ func migrate(ctx context.Context, db *sql.DB, from int, id, check []byte) error 
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, "INSERT INTO settings(singleton, key_id, key_check) VALUES(1, ?, ?)", id, check); err != nil {
+			return err
+		}
+		fallthrough
+	case 1:
+		if _, err := tx.ExecContext(ctx, schemaV2); err != nil {
 			return err
 		}
 	default:

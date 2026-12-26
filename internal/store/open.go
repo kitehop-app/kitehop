@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"sync"
 
 	"github.com/kitehop-app/kitehop/internal/keystore"
 	"github.com/kitehop-app/kitehop/internal/seal"
@@ -33,6 +34,9 @@ type Store struct {
 	db        *sql.DB
 	cleanupDB *sql.DB
 	box       *seal.Box
+
+	inventoryMu sync.Mutex
+	inventory   Inventory
 }
 
 // Open needs a dedicated private directory. The caller selects the credential
@@ -45,10 +49,7 @@ func Open(ctx context.Context, dir string, keys keystore.Store) (*Store, error) 
 	if err != nil {
 		return nil, err
 	}
-	if err := makePrivateDir(dir); err != nil {
-		return nil, err
-	}
-	if err := checkPath(dir, os.ModeDir|0o700); err != nil {
+	if err := prepareDir(dir); err != nil {
 		return nil, err
 	}
 	path := filepath.Join(dir, databaseName)
@@ -79,6 +80,7 @@ func Open(ctx context.Context, dir string, keys keystore.Store) (*Store, error) 
 		db.Close()
 		return nil, err
 	}
+	cleanupDB.SetMaxOpenConns(1)
 	s := &Store{db: db, cleanupDB: cleanupDB}
 	if err := s.unlock(ctx, keys); err != nil {
 		s.Close()
@@ -90,6 +92,36 @@ func Open(ctx context.Context, dir string, keys keystore.Store) (*Store, error) 
 func (s *Store) Close() error { return errors.Join(s.cleanupDB.Close(), s.db.Close()) }
 
 var sidecars = []string{"-wal", "-shm", "-journal"}
+
+func prepareDir(dir string) error {
+	if err := makePrivateDir(dir); err != nil {
+		return err
+	}
+	return checkPath(dir, os.ModeDir|0o700)
+}
+
+// OpenLockFile prepares a private directory and opens a private regular file.
+// The caller acquires the lock and closes the file to release it.
+func OpenLockFile(path string) (*os.File, error) {
+	if err := prepareDir(filepath.Dir(path)); err != nil {
+		return nil, err
+	}
+	// Never create a file through a dangling link. Check existing paths before opening them.
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0o600)
+	if err != nil && !errors.Is(err, os.ErrExist) {
+		return nil, err
+	}
+	if err := checkPath(path, 0o600); err != nil {
+		if f != nil {
+			f.Close()
+		}
+		return nil, err
+	}
+	if f == nil {
+		return os.OpenFile(path, os.O_RDWR, 0)
+	}
+	return f, nil
+}
 
 func checkPath(path string, want os.FileMode) error {
 	info, err := os.Lstat(path)
@@ -126,14 +158,11 @@ func connect(path string, timeoutMS int) (*sql.DB, error) {
 // creation of its own credential before it exists. Closing releases the lock
 // even if the process dies. Publish only a closed, complete database.
 func initialize(ctx context.Context, path string, keys keystore.Store, syncDir func(string) error) error {
-	lock, err := os.OpenFile(path+".lock", os.O_CREATE|os.O_RDWR, 0o600)
+	lock, err := OpenLockFile(path + ".lock")
 	if err != nil {
 		return err
 	}
 	defer lock.Close()
-	if err := checkPath(lock.Name(), 0o600); err != nil {
-		return err
-	}
 	if err := lockFile(lock); err != nil {
 		return err
 	}

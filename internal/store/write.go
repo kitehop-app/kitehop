@@ -9,6 +9,9 @@ import (
 	"fmt"
 	"math"
 	"time"
+
+	"modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 )
 
 var (
@@ -32,7 +35,37 @@ func (s *Store) Save(ctx context.Context, records ...Record) error {
 	})
 }
 
-// NewLogID is called once per writing process on its first local message.
+// Change describes a single committed message write. Deleted is true only
+// when an item enters the deleted state (including a late arrival).
+type Change struct {
+	Inserted, Filled, Deleted, Gap bool
+}
+
+// SaveMessage reports changes from inside the same transaction as the write.
+func (s *Store) SaveMessage(ctx context.Context, r Record) (Change, error) {
+	if r.Kind < Item {
+		return Change{}, ErrInvalidRecord
+	}
+	var change Change
+	err := s.write(ctx, func(b *batch) error {
+		b.change = &change
+		if err := b.put(ctx, r, canAdvance(r.TimeMS, time.Now().UnixMilli())); err != nil {
+			return err
+		}
+		if !change.Inserted || r.Seq == 1 {
+			return nil
+		}
+		// Only an extension beyond the previous tail can expose a new gap.
+		return b.QueryRowContext(ctx, `SELECT NOT EXISTS(SELECT 1 FROM records
+			WHERE log_id = ? AND seq >= ? AND id != ?)`, r.LogID[:], r.Seq-1, r.ID[:]).Scan(&change.Gap)
+	})
+	if err != nil && !errors.Is(err, ErrCleanupPending) {
+		return Change{}, err
+	}
+	return change, err
+}
+
+// NewLogID starts an independent sequence of local messages.
 func NewLogID() (id [16]byte) {
 	rand.Read(id[:])
 	return id
@@ -41,8 +74,16 @@ func NewLogID() (id [16]byte) {
 // Append reserves the sequence and time while build signs the local message.
 // build must not reenter the store. Only a committed message consumes a number.
 func (s *Store) Append(ctx context.Context, logID [16]byte, build func(seq, timeMS int64) (Record, error)) ([32]byte, error) {
+	id, _, err := s.AppendMessage(ctx, logID, build)
+	return id, err
+}
+
+// AppendMessage is Append with the committed change for notification.
+func (s *Store) AppendMessage(ctx context.Context, logID [16]byte, build func(seq, timeMS int64) (Record, error)) ([32]byte, Change, error) {
 	var id [32]byte
+	var change Change
 	err := s.write(ctx, func(b *batch) error {
+		b.change = &change
 		var seq int64
 		var seen sql.NullInt64
 		err := b.QueryRowContext(ctx, `SELECT coalesce((SELECT max(seq) FROM records WHERE log_id = ?), 0), max_time
@@ -54,12 +95,9 @@ func (s *Store) Append(ctx context.Context, logID [16]byte, build func(seq, time
 			return ErrSeqExhausted
 		}
 		seq++
-		ms := time.Now().UnixMilli()
-		if seen.Valid && seen.Int64 >= ms {
-			if seen.Int64 == math.MaxInt64 {
-				return ErrTimeExhausted
-			}
-			ms = seen.Int64 + 1
+		ms, err := nextTime(seen)
+		if err != nil {
+			return err
 		}
 		r, err := build(seq, ms)
 		if err != nil {
@@ -72,9 +110,20 @@ func (s *Store) Append(ctx context.Context, logID [16]byte, build func(seq, time
 		return b.put(ctx, r, true)
 	})
 	if err != nil && !errors.Is(err, ErrCleanupPending) {
-		return [32]byte{}, err
+		return [32]byte{}, Change{}, err
 	}
-	return id, err
+	return id, change, err
+}
+
+func nextTime(seen sql.NullInt64) (int64, error) {
+	ms := time.Now().UnixMilli()
+	if !seen.Valid || seen.Int64 < ms {
+		return ms, nil
+	}
+	if seen.Int64 == math.MaxInt64 {
+		return 0, ErrTimeExhausted
+	}
+	return seen.Int64 + 1, nil
 }
 
 func canAdvance(ms, now int64) bool {
@@ -86,6 +135,7 @@ type batch struct {
 	*sql.Tx
 	s         *Store
 	cleanupID []byte
+	change    *Change
 }
 
 func (s *Store) write(ctx context.Context, run func(*batch) error) error {
@@ -118,6 +168,13 @@ const selectCleanupID = "SELECT cleanup_id FROM settings WHERE singleton = 1"
 func (s *Store) Cleanup(ctx context.Context) error {
 	var id []byte
 	if err := s.cleanupDB.QueryRowContext(ctx, selectCleanupID).Scan(&id); err != nil {
+		var e *sqlite.Error
+		if errors.As(err, &e) {
+			switch e.Code() & 0xff { // Include extended busy and locked codes.
+			case sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED:
+				return fmt.Errorf("%w: %w", ErrCleanupPending, err)
+			}
+		}
 		return err
 	}
 	return s.finishCleanup(ctx, id)
@@ -165,6 +222,9 @@ func (b *batch) put(ctx context.Context, r Record, advance bool) error {
 		if !missing || r.Payload == nil {
 			return nil
 		}
+		if b.change != nil {
+			b.change.Filled = true
+		}
 		object, targetID := b.s.encrypt(r)
 		_, err = b.ExecContext(ctx, `UPDATE records SET payload = ?, target_id = ? WHERE id = ?`, object, targetID, r.ID[:])
 	case errors.Is(err, sql.ErrNoRows):
@@ -177,6 +237,9 @@ func (b *batch) put(ctx context.Context, r Record, advance bool) error {
 			if deleted {
 				r.Payload = nil
 			}
+		}
+		if b.change != nil {
+			b.change.Inserted, b.change.Deleted = true, deleted
 		}
 		object, targetID := b.s.encrypt(r)
 		_, err = b.ExecContext(ctx, `INSERT INTO records
@@ -197,6 +260,9 @@ func (b *batch) put(ctx context.Context, r Record, advance bool) error {
 	}
 	n, err := res.RowsAffected()
 	if n > 0 {
+		if b.change != nil {
+			b.change.Deleted = true
+		}
 		b.cleanupID = r.ID[:]
 	}
 	return err
