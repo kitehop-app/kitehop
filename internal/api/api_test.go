@@ -26,10 +26,10 @@ func (k testKeys) Set(name string, b []byte) error { k[name] = bytes.Clone(b); r
 func (k testKeys) Delete(name string) error        { delete(k, name); return nil }
 func (testKeys) IsFallback() bool                  { return false }
 
-func testServer(t *testing.T) *Server {
+func testServer(t *testing.T, ctx context.Context) *Server {
 	t.Helper()
 	cfg := node.Config{Dir: t.TempDir(), Keys: make(testKeys), Listen: "127.0.0.1:0", NoDiscovery: true}
-	s, err := Start(t.Context(), cfg, "test")
+	s, err := Start(ctx, cfg, "test")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +68,7 @@ func nextEvent(t *testing.T, dec *json.Decoder, want string) Event {
 }
 
 func TestMessageTailAndDeletion(t *testing.T) {
-	s := testServer(t)
+	s := testServer(t, t.Context())
 	call(t, s, "POST", "/init", Input{Name: "Desk"})
 	for _, text := range []string{"first", "second", "third"} {
 		call(t, s, "POST", "/messages", Input{Text: text})
@@ -95,7 +95,7 @@ func TestMessageTailAndDeletion(t *testing.T) {
 }
 
 func TestJoinNoticesNewAddressAfterStaleTarget(t *testing.T) {
-	old, fresh := testServer(t), testServer(t)
+	old, fresh := testServer(t, t.Context()), testServer(t, t.Context())
 	call(t, old, "POST", "/init", Input{Name: "Desk"})
 	stale, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
 	if err != nil {
@@ -105,25 +105,8 @@ func TestJoinNoticesNewAddressAfterStaleTarget(t *testing.T) {
 	call(t, fresh, "POST", "/connect", Input{Address: stale.Addr().String()})
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	start := func(s *Server, path string) *json.Decoder {
-		t.Helper()
-		host := httptest.NewServer(s)
-		t.Cleanup(host.Close)
-		req, err := http.NewRequestWithContext(ctx, "POST", host.URL+path, bytes.NewBufferString("{}"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		res, err := host.Client().Do(req)
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { res.Body.Close() })
-		dec := json.NewDecoder(res.Body)
-		nextEvent(t, dec, "waiting")
-		return dec
-	}
-	add := start(old, "/add")
-	join := start(fresh, "/join")
+	add := openStream(t, ctx, old, "/add")
+	join := openStream(t, ctx, fresh, "/join")
 	// Supply the correct address while the first handshake is pending.
 	deadline, _ := ctx.Deadline()
 	if err := stale.SetDeadline(deadline); err != nil {
@@ -147,5 +130,65 @@ func TestJoinNoticesNewAddressAfterStaleTarget(t *testing.T) {
 	nextEvent(t, join, "joined")
 	if _, ok := fresh.n.Group(); !ok {
 		t.Fatal("pairing not saved")
+	}
+}
+
+func openStream(t *testing.T, ctx context.Context, s *Server, path string) *json.Decoder {
+	t.Helper()
+	host := httptest.NewServer(s)
+	t.Cleanup(host.Close)
+	req, err := http.NewRequestWithContext(ctx, "POST", host.URL+path, bytes.NewBufferString("{}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := host.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { res.Body.Close() })
+	dec := json.NewDecoder(res.Body)
+	nextEvent(t, dec, "waiting")
+	return dec
+}
+
+func TestCancelDuringMatch(t *testing.T) {
+	parent, stop := context.WithCancel(t.Context())
+	defer stop()
+	old, fresh := testServer(t, parent), testServer(t, t.Context())
+	call(t, old, "POST", "/init", Input{Name: "Desk"})
+	call(t, fresh, "POST", "/connect", Input{Address: old.Addr()})
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	add := openStream(t, ctx, old, "/add")
+	join := openStream(t, ctx, fresh, "/join")
+	code := nextEvent(t, join, "code").Code
+	prompt := nextEvent(t, add, "digits").Prompt
+	call(t, old, "POST", "/answer", Input{Prompt: prompt, Answer: code})
+	nextEvent(t, add, "matched")
+	// Keep both streams open, but withhold the display acknowledgment.
+	stop()
+	select {
+	case <-old.Done():
+	case <-time.After(time.Second):
+		t.Fatal("service still waiting for a display acknowledgment")
+	}
+	if e := nextEvent(t, join, "error"); e.Error != "join" {
+		t.Fatal(e.Error)
+	}
+	if _, ok := fresh.n.Group(); ok {
+		t.Fatal("canceled pairing committed")
+	}
+}
+
+func TestNewDeviceInputs(t *testing.T) {
+	s := testServer(t, t.Context())
+	var st Status
+	if err := call(t, s, "GET", "/status", Input{}).Decode(&st); err != nil || st.Saved == nil || len(st.Saved) != 0 {
+		t.Fatal("expected an empty address list", err)
+	}
+	w := httptest.NewRecorder()
+	s.ServeHTTP(w, httptest.NewRequest("POST", "/join", bytes.NewBufferString(`{"name":"Laptop"}`)))
+	if w.Code != http.StatusBadRequest {
+		t.Fatal(w.Code)
 	}
 }

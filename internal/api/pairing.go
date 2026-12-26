@@ -24,6 +24,7 @@ type dialog struct {
 func (d *dialog) post(e Event) {
 	select {
 	case d.events <- e:
+	case <-d.s.done:
 	case <-d.ctx.Done():
 	}
 }
@@ -37,6 +38,8 @@ func (d *dialog) ask(ctx context.Context, kind string) (string, error) {
 	case d.events <- Event{Type: kind, Prompt: key}:
 	case <-ctx.Done():
 		return "", ctx.Err()
+	case <-d.s.done:
+		return "", context.Canceled
 	case <-d.ctx.Done():
 		return "", d.ctx.Err()
 	}
@@ -45,6 +48,8 @@ func (d *dialog) ask(ctx context.Context, kind string) (string, error) {
 		return v, nil
 	case <-ctx.Done():
 		return "", ctx.Err()
+	case <-d.s.done:
+		return "", context.Canceled
 	case <-d.ctx.Done():
 		return "", d.ctx.Err()
 	}
@@ -180,6 +185,10 @@ func (s *Server) join(w http.ResponseWriter, r *http.Request) {
 	if !read(w, r, &in) {
 		return
 	}
+	if in.Name != "" {
+		fail(w, "input")
+		return
+	}
 	if in.Address != "" && !validAddress(in.Address) {
 		fail(w, "address")
 		return
@@ -193,36 +202,46 @@ func (s *Server) join(w http.ResponseWriter, r *http.Request) {
 		fail(w, "grouped")
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Minute)
+	// The operation may time out just after persisting a decision. Keep
+	// the response stream alive until enrollment reports that outcome.
+	ctx, cancel := context.WithCancel(r.Context())
 	d := &dialog{s, ctx, make(chan Event)}
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
+		attempt, stop := context.WithTimeout(ctx, 5*time.Minute)
+		defer stop()
 		u := &newUI{dialog: d}
-		err := u.enroll(in.Address)
-		switch {
-		case u.out.Status == pair.Joined && err == nil:
-			d.post(Event{Type: "joined", Name: u.out.Name})
-		case u.out.Status == pair.Waiting:
-			d.post(Event{Type: "error", Error: "pending"})
-		case errors.Is(err, home.ErrBusy):
-			d.post(Event{Type: "error", Error: "busy"})
-		default:
-			d.post(Event{Type: "error", Error: "join"})
-		}
+		err := u.enroll(attempt, in.Address)
+		d.post(joinResult(u.out, err, attempt.Err()))
 	}()
 	d.serve(w)
 	cancel()
 	<-done
 }
 
-func (u *newUI) enroll(address string) error {
+func joinResult(out pair.Outcome, err, cause error) Event {
+	switch {
+	case out.Status == pair.Joined:
+		return Event{Type: "joined", Name: out.Name}
+	case out.Status == pair.Waiting:
+		return Event{Type: "error", Error: "pending"}
+	case errors.Is(cause, context.DeadlineExceeded):
+		return Event{Type: "error", Error: "expired"}
+	case errors.Is(err, home.ErrBusy):
+		return Event{Type: "error", Error: "busy"}
+	default:
+		return Event{Type: "error", Error: "join"}
+	}
+}
+
+func (u *newUI) enroll(ctx context.Context, address string) error {
 	n := u.s.n
 	if _, pending := n.Pending(); pending {
-		return n.Query(u.ctx, u)
+		return n.Query(ctx, u)
 	}
 	if address != "" {
-		return n.Join(u.ctx, address, u.s.hostname, u)
+		return n.Join(ctx, address, u.s.hostname, u)
 	}
 	ch, unsubscribe := u.s.events.subscribe()
 	defer unsubscribe()
@@ -238,15 +257,15 @@ func (u *newUI) enroll(address string) error {
 				continue
 			}
 			tried[addr] = true
-			err := n.Join(u.ctx, addr, u.s.hostname, u)
+			err := n.Join(ctx, addr, u.s.hostname, u)
 			// Never retry a handshake once the user has seen digits.
-			if err == nil || u.shown || u.ctx.Err() != nil || errors.Is(err, home.ErrBusy) || errors.Is(err, home.ErrState) {
+			if err == nil || u.shown || ctx.Err() != nil || errors.Is(err, home.ErrBusy) || errors.Is(err, home.ErrState) {
 				return err
 			}
 		}
 		select {
-		case <-u.ctx.Done():
-			return u.ctx.Err()
+		case <-ctx.Done():
+			return ctx.Err()
 		case <-ch:
 		}
 	}

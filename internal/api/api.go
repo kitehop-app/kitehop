@@ -26,7 +26,7 @@ type Server struct {
 	n                 *node.Node
 	version, hostname string
 	fallback          bool
-	done              chan struct{}
+	done              <-chan struct{}
 	stop              func()
 	events            events
 	old               oldUI
@@ -35,8 +35,10 @@ type Server struct {
 }
 
 func Start(ctx context.Context, cfg node.Config, version string) (*Server, error) {
-	s := &Server{version: version, done: make(chan struct{})}
-	s.stop = sync.OnceFunc(func() { close(s.done) })
+	// Pairing callbacks can outlive an HTTP request. Signal shutdown before
+	// waiting for the node, which itself waits for those callbacks.
+	ctx, stop := context.WithCancel(ctx)
+	s := &Server{version: version, done: ctx.Done(), stop: stop}
 	s.hostname, _ = os.Hostname()
 	if record.CheckDeviceName(s.hostname) != nil {
 		s.hostname = "KiteHop"
@@ -45,6 +47,7 @@ func Start(ctx context.Context, cfg node.Config, version string) (*Server, error
 	cfg.PairUI = &s.old
 	n, err := node.Start(ctx, cfg)
 	if err != nil {
+		stop()
 		return nil, err
 	}
 	s.n = n
@@ -106,6 +109,9 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 	_, pending := s.n.Pending()
 	st := Status{Version: s.version, ID: id(s.n.ID()), Name: s.hostname, Address: s.n.Addr(), Grouped: grouped,
 		Pending: pending, Fallback: s.fallback, Saved: s.n.SavedAddresses(), Devices: []Device{}}
+	if st.Saved == nil {
+		st.Saved = []string{}
+	}
 	for _, d := range s.n.Devices() {
 		dev := Device{id(d.ID), d.Name, d.Online, d.Current, d.Removed}
 		if dev.ID == st.ID {
