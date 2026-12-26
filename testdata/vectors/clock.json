@@ -1,0 +1,39 @@
+{
+  "cases": [
+    {
+      "now_ms": "0",
+      "time_ms": "600000",
+      "advances": true
+    },
+    {
+      "now_ms": "0",
+      "time_ms": "600001",
+      "advances": false
+    },
+    {
+      "now_ms": "-1",
+      "time_ms": "599999",
+      "advances": true
+    },
+    {
+      "now_ms": "-1",
+      "time_ms": "600000",
+      "advances": false
+    },
+    {
+      "now_ms": "9223372036854775806",
+      "time_ms": "9223372036854775807",
+      "advances": true
+    },
+    {
+      "now_ms": "-9223372036854775808",
+      "time_ms": "9223372036854775807",
+      "advances": false
+    },
+    {
+      "now_ms": "9223372036854775807",
+      "time_ms": "-9223372036854775808",
+      "advances": true
+    }
+  ]
+}
