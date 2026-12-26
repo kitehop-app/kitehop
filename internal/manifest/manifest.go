@@ -25,6 +25,7 @@ var (
 	ErrMalformed = errors.New("manifest: malformed")
 	ErrHash      = errors.New("manifest: hash mismatch")
 	ErrBlock     = errors.New("manifest: invalid block")
+	ErrReader    = errors.New("manifest: invalid reader")
 )
 
 // Hash is a SHA-256 digest.
@@ -43,21 +44,29 @@ type BlockFunc func(index uint32, block []byte) error
 // Build reads a source once, in BlockSize chunks. It retains digests only, so
 // callers can persist each block through f without retaining the whole file.
 func Build(r io.Reader, f BlockFunc) (Manifest, error) {
+	return build(r, f, MaxSize)
+}
+
+func build(r io.Reader, f BlockFunc, limit uint64) (Manifest, error) {
 	if r == nil {
 		return Manifest{}, ErrMalformed
 	}
 	buf := make([]byte, BlockSize)
 	var m Manifest
 	for {
-		n, err := readBlock(r, buf)
+		block := buf
+		if remaining := limit - m.size; remaining < uint64(len(block)) {
+			block = buf[:int(remaining+1)]
+		}
+		n, err := readBlock(r, block)
 		if err != nil && err != io.EOF {
 			return Manifest{}, err
 		}
 		if n != 0 {
-			if uint64(n) > MaxSize-m.size {
+			if uint64(n) > limit-m.size {
 				return Manifest{}, ErrLimit
 			}
-			block := buf[:n:n]
+			block = block[:n:n]
 			m.blocks = append(m.blocks, sha256.Sum256(block))
 			m.size += uint64(n)
 			if f != nil {
@@ -76,6 +85,9 @@ func readBlock(r io.Reader, buf []byte) (int, error) {
 	var n, empty int
 	for n < len(buf) {
 		read, err := r.Read(buf[n:])
+		if read < 0 || read > len(buf)-n {
+			return n, ErrReader
+		}
 		if read > 0 {
 			n += read
 			empty = 0
