@@ -35,12 +35,7 @@ func dialClient(t *testing.T, a, b *node) *client {
 	m, err := link.New(t.Context(), cfg)
 	check(t, err)
 	ctx, cancel := context.WithCancel(t.Context())
-	id := b.key.ID()
-	result := make(chan error, 1)
-	go func() {
-		defer close(result)
-		result <- m.Dial(ctx, wire.Sync, b.address, &id)
-	}()
+	result := dial(t, ctx, m, b)
 	t.Cleanup(func() { cancel(); <-result })
 	select {
 	case s := <-entered:

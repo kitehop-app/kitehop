@@ -38,13 +38,12 @@ var group = [16]byte{7}
 
 type node struct {
 	*Syncer
-	key     *record.Key
-	root    ID
-	dir     string
-	keys    keys
-	address string
-	stop    func()
-	errs    chan error
+	key  *record.Key
+	root ID
+	dir  string
+	keys keys
+	stop func()
+	errs chan error
 }
 
 func check(t testing.TB, err error) {
@@ -85,9 +84,15 @@ func nodes(t testing.TB, count int) []*node {
 	return all
 }
 
+func launch(run func() error) <-chan error {
+	done := make(chan error, 1)
+	go func() { defer close(done); done <- run() }()
+	return done
+}
+
 func (n *node) open(t testing.TB) {
 	t.Helper()
-	ctx, stop := context.WithCancel(t.Context())
+	ctx := t.Context()
 	db, err := store.Open(ctx, n.dir, n.keys)
 	check(t, err)
 	errs := make(chan error, 32)
@@ -99,15 +104,8 @@ func (n *node) open(t testing.TB) {
 			}
 		}})
 	check(t, err)
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	check(t, err)
-	n.Syncer, n.address, n.errs = s, l.Addr().String(), errs
-	done := launch(func() error { return s.Links.Serve(ctx, l) })
+	n.Syncer, n.errs = s, errs
 	n.stop = sync.OnceFunc(func() {
-		stop()
-		if err := <-done; !errors.Is(err, context.Canceled) {
-			t.Errorf("serve: %v", err)
-		}
 		s.Close()
 		if err := db.Close(); err != nil {
 			t.Error(err)
@@ -116,14 +114,32 @@ func (n *node) open(t testing.TB) {
 	t.Cleanup(n.stop)
 }
 
+// Give each edge its own listener so a partition cancels and joins both
+// ends before a one-shot dial can race the old connection in reverse.
+func dial(t testing.TB, ctx context.Context, client *link.Manager, b *node) <-chan error {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	check(t, err)
+	server, id := b.Links, b.key.ID()
+	ctx, cancel := context.WithCancel(ctx)
+	served := launch(func() error { return server.Serve(ctx, l) })
+	return launch(func() error {
+		err := client.Dial(ctx, wire.Sync, l.Addr().String(), &id)
+		cancel()
+		if e := <-served; !errors.Is(e, context.Canceled) {
+			t.Errorf("serve: %v", e)
+		}
+		return err
+	})
+}
+
 func connect(t testing.TB, a, b *node) func() {
 	t.Helper()
 	ctx, cancel := context.WithCancel(t.Context())
-	id, address, m := b.key.ID(), b.address, a.Links
-	done := launch(func() error { return m.Dial(ctx, wire.Sync, address, &id) })
+	done := dial(t, ctx, a.Links, b)
 	stop := sync.OnceFunc(func() {
 		cancel()
-		if err := <-done; errors.Is(err, wire.Protocol) || errors.Is(err, wire.Record) || errors.Is(err, wire.Timeout) {
+		if err := <-done; errors.Is(err, wire.Protocol) || errors.Is(err, wire.Record) || errors.Is(err, wire.Timeout) || errors.Is(err, link.ErrDuplicate) {
 			t.Error(err)
 		}
 	})
