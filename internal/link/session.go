@@ -220,7 +220,7 @@ func (c *connection) serve() error {
 	}
 	in := make(chan input)
 	finished := make(chan error, 1)
-	c.wg.Go(func() { c.readLoop(in) })
+	c.startReader(func() { c.readLoop(in) })
 	c.wg.Go(func() { finished <- handler(c.ctx, s) })
 	x := &exchange{connection: c, limits: c.manager.cfg.Timeouts, wait: make(map[int]time.Time), reported: make(map[ID]bool)}
 	if c.purpose.Grouped() {

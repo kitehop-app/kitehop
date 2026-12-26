@@ -44,8 +44,8 @@ func (m *Manager) Devices() []Device {
 	for _, id := range sortedIDs(byID) {
 		dev := byID[id]
 		dev.ID, dev.Current, dev.Removed, dev.Reachable = id, d.Current[id], d.Removed[id], d.Reachable[id]
-		c := m.active[slot{id, wire.Sync}]
-		dev.Online = c != nil && c.online && c.ctx.Err() == nil
+		c := m.live(slot{id, wire.Sync})
+		dev.Online = c != nil && c.online
 		dev.Confirmations = sortedIDs(m.confirmed[id])
 		devices = append(devices, dev)
 	}

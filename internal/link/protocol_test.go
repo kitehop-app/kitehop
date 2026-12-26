@@ -12,6 +12,7 @@ import (
 	"math/big"
 	"net"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/kitehop-app/kitehop/internal/record"
@@ -66,10 +67,11 @@ func (e *endpoint) groupProof() {
 		e.Fatal(err)
 	}
 	proof := record.GroupProof(group, [32]byte(exporter), e.local.id)
-	e.write(&pb.Packet{Body: &pb.Packet_GroupProof{GroupProof: proof[:]}})
+	// Read the server's first flight before writing on unbuffered transports.
 	if len(e.read().GetGroupProof()) != 32 {
 		e.Fatal("missing group proof")
 	}
+	e.write(&pb.Packet{Body: &pb.Packet_GroupProof{GroupProof: proof[:]}})
 }
 func (e *endpoint) align() {
 	e.Helper()
@@ -93,10 +95,10 @@ func (e *endpoint) align() {
 func (e *endpoint) authorize() {
 	e.Helper()
 	e.groupProof()
-	e.write(signal(pb.Signal_SIGNAL_MEMBER_OK))
 	if e.read().GetSignal() != pb.Signal_SIGNAL_MEMBER_OK {
 		e.Fatal("missing membership acknowledgment")
 	}
+	e.write(signal(pb.Signal_SIGNAL_MEMBER_OK))
 	e.align()
 }
 
@@ -216,6 +218,70 @@ func TestResultCloseBeforeDevices(t *testing.T) {
 	}
 }
 
+func TestErrorHalfClose(t *testing.T) {
+	for _, limit := range []string{"bytes", "time"} {
+		t.Run(limit, func(t *testing.T) {
+			a, b := peers(t)
+			synctest.Test(t, func(t *testing.T) {
+				left, right := net.Pipe()
+				defer left.Close()
+				defer right.Close()
+				entered := make(chan *Session, 1)
+				fail := make(chan struct{})
+				b.cfg.Handlers.Result = func(ctx context.Context, s *Session) error {
+					entered <- s
+					<-fail
+					return wire.Protocol
+				}
+				done := make(chan error, 1)
+				go func() { done <- b.run(t.Context(), right, "", nil, nil) }()
+				client := tls.Client(left, a.tlsConfig(wire.Result))
+				if err := client.HandshakeContext(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+				s := <-entered
+				e := endpoint{t, client, wire.New(client, wire.Result, 0), a}
+				start := time.Now()
+				if limit == "bytes" {
+					// Fail while an earlier packet is still blocked on the pipe.
+					sent := make(chan error, 1)
+					r := &pb.PairResult{Status: pb.PairStatus_PAIR_INVALID.Enum()}
+					go func() { sent <- s.Send(&pb.Packet{Body: &pb.Packet_PairResult{PairResult: r}}) }()
+					synctest.Wait()
+					close(fail)
+					<-s.c.ctx.Done()
+					if e.read().GetPairResult() == nil || <-sent != nil {
+						t.Fatal("interrupted preceding packet")
+					}
+				} else {
+					close(fail)
+					// Leave less than a full drain interval for shutdown.
+					time.Sleep(wire.CloseTimeout - 10*time.Millisecond)
+				}
+				e.wantError(wire.Protocol)
+				if _, err := e.stream.Read(false); err != io.EOF {
+					t.Fatal("missing close_notify:", err)
+				}
+				if _, err := client.Write([]byte{1}); err != nil {
+					t.Fatal("no drain after error:", err)
+				}
+				if limit == "bytes" {
+					if _, err := client.Write(make([]byte, wire.MaxDrainBytes-1)); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err := <-done; err != wire.Protocol {
+					t.Fatal(err)
+				}
+				elapsed := time.Since(start)
+				if limit == "bytes" && elapsed != 0 || limit == "time" && elapsed != wire.CloseTimeout {
+					t.Fatalf("shutdown took %v", elapsed)
+				}
+			})
+		})
+	}
+}
+
 func TestShutdownCancelsBeforeUnregister(t *testing.T) {
 	a, b := peers(t)
 	b.cfg.Timeouts.Progress = 250 * time.Millisecond
@@ -325,8 +391,31 @@ func TestMalformedTLSFrames(t *testing.T) {
 func TestSlowInFlightPacketAndRepeatedCheck(t *testing.T) {
 	a, b := peers(t)
 	b.cfg.Timeouts.Progress = 200 * time.Millisecond
+	// Each frame must arrive on time even though the whole transfer lasts
+	// longer than the response deadline. Real sleeps can stall a single frame.
+	synctest.Test(t, func(t *testing.T) {
+		left, right := net.Pipe()
+		defer left.Close()
+		defer right.Close()
+		go b.run(t.Context(), right, "", nil, nil)
+		client := tls.Client(left, a.tlsConfig(wire.File))
+		if err := client.HandshakeContext(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		e := &endpoint{t, client, wire.New(client, wire.File, 3*time.Second), a}
+		checkInFlightPacket(t, e, b, 35*time.Millisecond)
+	})
+}
+
+func TestInFlightPacketAndRepeatedCheckTCP(t *testing.T) {
+	a, b := peers(t)
+	b.cfg.Timeouts.Progress = 200 * time.Millisecond
 	b.listen(t)
-	e := rawClient(t, a, b, wire.File)
+	checkInFlightPacket(t, rawClient(t, a, b, wire.File), b, 0)
+}
+
+func checkInFlightPacket(t *testing.T, e *endpoint, b *node, interval time.Duration) {
+	t.Helper()
 	e.authorize()
 	s := await(t, b.entered)
 	p := &pb.Packet{Body: &pb.Packet_FileBlock{FileBlock: bytes.Repeat([]byte{23}, 10*wire.MaxFragment)}}
@@ -355,9 +444,11 @@ func TestSlowInFlightPacketAndRepeatedCheck(t *testing.T) {
 			}
 			s.CheckDevices()
 		}
-		time.Sleep(35 * time.Millisecond)
+		if len(data) > 0 {
+			time.Sleep(interval)
+		}
 	}
-	if time.Since(start) <= b.cfg.Timeouts.Progress {
+	if interval > 0 && time.Since(start) <= b.cfg.Timeouts.Progress {
 		t.Fatal("transfer too fast")
 	}
 	if got := await(t, s.events); !proto.Equal(got.Packet, p) {

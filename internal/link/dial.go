@@ -41,7 +41,7 @@ func Address(address string) (string, error) {
 func (m *Manager) claimDial(key slot, automatic bool) (release func(), wait <-chan struct{}) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if old := m.active[key]; old != nil && (automatic || old.client) {
+	if old := m.live(key); old != nil && (automatic || old.client) {
 		return nil, nil
 	}
 	if busy := m.dialing[key]; busy != nil {
@@ -321,7 +321,7 @@ func (d Dialer) Run(ctx context.Context, events <-chan discovery.Event) error {
 			}
 			t.next = time.Now().Add(t.backoff)
 			t.backoff = min(d.MaxBackoff, 2*t.backoff)
-			if r.err != nil && !errors.Is(r.err, ErrDuplicate) && d.OnError != nil {
+			if r.err != nil && ctx.Err() == nil && !errors.Is(r.err, ErrDuplicate) && d.OnError != nil {
 				d.OnError(r.addr, r.err)
 			}
 		case addresses, ok := <-d.ManualUpdates:

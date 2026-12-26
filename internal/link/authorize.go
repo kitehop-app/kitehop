@@ -6,9 +6,7 @@ import (
 	"io"
 	"net"
 	"runtime"
-	"sync/atomic"
 	"syscall"
-	"time"
 
 	"github.com/kitehop-app/kitehop/internal/record"
 	"github.com/kitehop-app/kitehop/internal/wire"
@@ -55,36 +53,11 @@ func (c *connection) receiveDevices(first *pb.Packet, kind batchKind) error {
 }
 
 func (c *connection) notifyRemoval(d *devices) error {
-	var draining atomic.Bool
-	done := make(chan struct{})
-	c.wg.Go(func() {
-		defer close(done)
-		var buf [16384]byte
-		for left := wire.MaxDrainBytes; left > 0; {
-			n, err := c.conn.Read(buf[:min(left, len(buf))])
-			if err != nil {
-				return
-			}
-			if draining.Load() {
-				left -= n
-			}
-		}
-	})
+	// Both peers can have notices larger than their TCP buffers.
+	c.startReader(func() { io.Copy(io.Discard, c.conn) })
 	err := c.writeDevices(d.proof(c.manager.cfg.RootID, c.peer, true))
 	if err == nil {
-		timer := c.closeTimer()
-		err = c.conn.CloseWrite()
-		timer.Stop()
-		if tcp, ok := c.conn.NetConn().(*net.TCPConn); ok && err == nil {
-			err = tcp.CloseWrite()
-		}
-	}
-	if err == nil {
-		draining.Store(true)
-		err = c.conn.SetReadDeadline(time.Now().Add(c.manager.cfg.Timeouts.Drain))
-		if err == nil {
-			<-done
-		}
+		err = c.closeWriteAndDrain(0)
 	}
 	// The peer may finish its bounded drain before we finish writing.
 	if errors.Is(err, io.EOF) || errors.Is(err, net.ErrClosed) || errors.Is(err, syscall.EPIPE) ||

@@ -391,6 +391,34 @@ func TestSimultaneousDial(t *testing.T) {
 	}
 }
 
+func TestClosingConnectionDoesNotWinRedial(t *testing.T) {
+	a, b := peers(t)
+	if bytes.Compare(a.id[:], b.id[:]) > 0 {
+		a, b = b, a
+	}
+	key := slot{a.id, wire.Sync}
+	ctx, stop := context.WithCancelCause(t.Context())
+	old := &connection{manager: b.Manager, slot: key, ctx: ctx, stop: stop}
+	if err := old.register(); err != nil {
+		t.Fatal(err)
+	}
+	stop(wire.Protocol) // still registered while draining
+	release, _ := b.claimDial(key, true)
+	if release == nil {
+		t.Fatal("closing connection blocked redial")
+	}
+	defer release()
+	next := &connection{manager: b.Manager, slot: key, ctx: t.Context(), client: true}
+	if err := next.register(); err != nil {
+		t.Fatal("closing connection won direction tie:", err)
+	}
+	defer next.unregister()
+	old.unregister()
+	if b.active[key] != next {
+		t.Fatal("old connection unregistered its replacement")
+	}
+}
+
 func TestReplaceWithoutClose(t *testing.T) {
 	a, b := peers(t)
 	b.listen(t)

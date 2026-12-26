@@ -186,18 +186,7 @@ func (m *Manager) ApplyDevices(ctx context.Context, records ...*pb.Record) error
 
 func (m *Manager) apply(ctx context.Context, source *connection, batch deviceBatch, kind batchKind) error {
 	m.mu.Lock()
-	err := m.applyLocked(ctx, source, batch, kind)
-	m.mu.Unlock()
-	if kind == full && err == wire.Membership {
-		// The source is paused. Report loss of its path without holding the
-		// manager lock; a concurrent writer makes the report best effort.
-		source.stream.Report(err)
-		source.revoke()
-	}
-	return err
-}
-
-func (m *Manager) applyLocked(ctx context.Context, source *connection, batch deviceBatch, kind batchKind) error {
+	defer m.mu.Unlock()
 	if m.cfg.Store == nil {
 		return wire.Membership
 	}

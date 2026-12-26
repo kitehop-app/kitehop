@@ -45,6 +45,7 @@ type exchange struct {
 	expectDevices                  bool
 	assembling                     time.Time
 	pausedPackets, pausedBytes     int
+	reportPackets, reportBytes     int
 }
 
 func (x *exchange) schedule() {
@@ -131,7 +132,7 @@ func (x *exchange) sent(p *pb.Packet) {
 	if p.GetFileRequest() != nil {
 		x.wait[fileResponse] = x.now().Add(x.limits.Progress)
 	}
-	if !x.purpose.Grouped() {
+	if !x.purpose.Grouped() && (x.client || p.GetPairResult() == nil && p.GetDevices() == nil) {
 		x.pairWait(x.client && p.GetPairNonce() != nil || !x.client && p.GetPairMatched() != nil)
 	}
 }
@@ -158,6 +159,8 @@ func (x *exchange) begin(request bool) {
 }
 
 func (x *exchange) finish() {
+	// Internal reports have no queued event to release their budget.
+	x.reportPackets, x.reportBytes = 0, 0
 	x.checkDue = time.Time{}
 	x.stage = running
 	x.shiftWaits(time.Since(x.startedPause))
@@ -209,6 +212,10 @@ func (x *exchange) devices(page *pb.DevicePage) error {
 	}
 	x.checkDue = time.Time{}
 	if err := x.manager.apply(x.ctx, x.connection, x.batch, full); err != nil {
+		// Never let a blocked packet finish after authorization is lost.
+		if err == wire.Membership && x.writing != nil && len(x.writing) == 0 {
+			x.revoke()
+		}
 		return err
 	}
 	x.batch = deviceBatch{}
@@ -281,7 +288,14 @@ func (x *exchange) receive(p *pb.Packet, size int) error {
 			delete(x.wait, key)
 		}
 	}
+	if x.stage != running && (x.pausedPackets+x.reportPackets >= wire.MaxPausedPackets || size > wire.MaxPausedBytes-x.pausedBytes-x.reportBytes) {
+		return wire.Limit
+	}
 	if key == int(pb.IdPurpose_IDS_REMOVALS_APPLIED) {
+		if x.stage != running {
+			x.reportPackets++
+			x.reportBytes += size
+		}
 		return x.confirm(p.GetIds())
 	}
 	if x.purpose.Grouped() && reserved(p) {
@@ -312,7 +326,11 @@ func (x *exchange) receive(p *pb.Packet, size int) error {
 		} else {
 			x.expectDevices = false
 		}
-		if x.client && !x.expectDevices && p.GetDevices() != nil {
+		if !x.client && (p.GetPairConfirm() != "" || p.GetPairQuery() != nil) {
+			// Only local work and writes remain. Each write has its own deadline.
+			delete(x.wait, human)
+			delete(x.wait, response)
+		} else if x.client && !x.expectDevices && p.GetDevices() != nil {
 			// The last page can be saved immediately. Negative results still
 			// need a clean EOF to rule out trailing pages.
 			delete(x.wait, response)
@@ -322,9 +340,6 @@ func (x *exchange) receive(p *pb.Packet, size int) error {
 	}
 	e := Event{Kind: Packet, Packet: p}
 	if x.stage != running {
-		if x.pausedPackets >= wire.MaxPausedPackets || size > wire.MaxPausedBytes-x.pausedBytes {
-			return wire.Limit
-		}
 		x.pausedPackets++
 		x.pausedBytes += size
 		e.pausedBytes = size

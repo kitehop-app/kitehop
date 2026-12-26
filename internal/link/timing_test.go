@@ -40,6 +40,32 @@ func TestHumanDeadlineAndResponse(t *testing.T) {
 	}
 }
 
+func TestServerStopsWaitingBeforePairReply(t *testing.T) {
+	for _, purpose := range []wire.Purpose{wire.Pair, wire.Result} {
+		x := exchange{connection: &connection{slot: slot{purpose: purpose}, started: time.Now()}, wait: make(map[int]time.Time)}
+		x.limits.defaults()
+		x.pairWait(purpose == wire.Pair)
+		request := &pb.Packet{Body: &pb.Packet_PairQuery{PairQuery: make([]byte, 32)}}
+		if purpose == wire.Pair {
+			request = &pb.Packet{Body: &pb.Packet_PairConfirm{PairConfirm: "test"}}
+		}
+		if err := x.receive(request, proto.Size(request)); err != nil || !x.deadline().IsZero() {
+			t.Fatalf("%s: wait after last request: %v, %v", purpose, x.deadline(), err)
+		}
+		result := &pb.PairResult{Status: pb.PairStatus_PAIR_COMMITTED.Enum(), GroupId: group[:]}
+		for _, p := range []*pb.Packet{
+			{Body: &pb.Packet_PairResult{PairResult: result}},
+			{Body: &pb.Packet_Devices{Devices: &pb.DevicePage{More: proto.Bool(true)}}},
+			{Body: &pb.Packet_Devices{Devices: &pb.DevicePage{More: proto.Bool(false)}}},
+		} {
+			x.sent(p)
+			if !x.deadline().IsZero() {
+				t.Fatalf("%s: reply armed response timeout: %v", purpose, x.deadline())
+			}
+		}
+	}
+}
+
 func TestFileWaitPausesForDeviceCheck(t *testing.T) {
 	a, b := peers(t)
 	b.cfg.Timeouts.Progress = 220 * time.Millisecond

@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
+	"io"
 	"net"
 	"sync"
 	"sync/atomic"
@@ -15,6 +16,7 @@ import (
 	"github.com/kitehop-app/kitehop/internal/record"
 	"github.com/kitehop-app/kitehop/internal/store"
 	"github.com/kitehop-app/kitehop/internal/wire"
+	pb "github.com/kitehop-app/kitehop/proto/kitehop/v1"
 )
 
 var (
@@ -175,6 +177,15 @@ type connection struct {
 	member   bool        // guarded by manager.mu
 	online   bool        // authorized sync, guarded by manager.mu
 	wg       sync.WaitGroup
+	readDone chan struct{}
+}
+
+func (c *connection) startReader(read func()) {
+	c.readDone = make(chan struct{})
+	c.wg.Go(func() {
+		defer close(c.readDone)
+		read()
+	})
 }
 
 // TLS replaces the write deadline during close_notify. Bound the entire
@@ -183,6 +194,43 @@ func (c *connection) closeTimer() *time.Timer {
 	return time.AfterFunc(min(wire.CloseTimeout, c.manager.cfg.Timeouts.Progress), func() {
 		c.conn.NetConn().Close()
 	})
+}
+
+// A zero code ends a removal notice already sent by the caller. For errors,
+// waiting for a packet boundary, close_notify and draining share one budget.
+func (c *connection) closeWriteAndDrain(code wire.Code) error {
+	timer := c.closeTimer()
+	defer timer.Stop()
+	drain := c.manager.cfg.Timeouts.Drain
+	if code != 0 {
+		drain = min(drain, 100*time.Millisecond)
+		if err := c.stream.Write(&pb.Packet{Body: &pb.Packet_Error{Error: pb.ErrorCode(code)}}); err != nil {
+			return err
+		}
+	}
+	// Take over reads without racing a frame deadline or parsing more input.
+	if c.readDone != nil {
+		if err := c.conn.SetReadDeadline(time.Now()); err != nil {
+			return err
+		}
+		<-c.readDone
+	}
+	if err := c.conn.CloseWrite(); err != nil {
+		return err
+	}
+	if tcp, ok := c.conn.NetConn().(*net.TCPConn); ok {
+		if err := tcp.CloseWrite(); err != nil {
+			return err
+		}
+	}
+	if code == 0 {
+		timer.Stop() // Removal notices have a separate drain interval.
+	}
+	if err := c.conn.SetReadDeadline(time.Now().Add(drain)); err != nil {
+		return err
+	}
+	io.CopyN(io.Discard, c.conn, wire.MaxDrainBytes)
+	return nil
 }
 
 func (m *Manager) run(parent context.Context, raw net.Conn, p wire.Purpose, cfg *tls.Config, release func()) (err error) {
@@ -216,10 +264,14 @@ func (m *Manager) run(parent context.Context, raw net.Conn, p wire.Purpose, cfg 
 			err = cause
 		} else {
 			stop(err)
-			timer := c.closeTimer()
-			c.stream.Report(err)
-			conn.Close()
-			timer.Stop()
+			var code wire.Code
+			if errors.As(err, &code) {
+				c.closeWriteAndDrain(code)
+			} else {
+				timer := c.closeTimer()
+				conn.Close()
+				timer.Stop()
+			}
 		}
 		raw.Close()
 		c.unregister()
@@ -259,6 +311,16 @@ func (m *Manager) run(parent context.Context, raw net.Conn, p wire.Purpose, cfg 
 	return c.serve()
 }
 
+// A closing connection stays registered during its drain, but cannot win
+// a new dial or a direction tie. The caller holds m.mu.
+func (m *Manager) live(key slot) *connection {
+	c := m.active[key]
+	if c != nil && c.ctx.Err() == nil {
+		return c
+	}
+	return nil
+}
+
 func (c *connection) register() error {
 	m := c.manager
 	m.mu.Lock()
@@ -268,7 +330,7 @@ func (c *connection) register() error {
 	}
 	if c.purpose.Grouped() {
 		c.member = m.state.Current[c.peer]
-		if old := m.active[c.slot]; old != nil {
+		if old := m.live(c.slot); old != nil {
 			preferClient := bytes.Compare(m.id[:], c.peer[:]) < 0
 			if old.client != c.client && c.client != preferClient {
 				return ErrDuplicate

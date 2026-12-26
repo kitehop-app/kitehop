@@ -167,6 +167,38 @@ func TestMultiFramePausesWaits(t *testing.T) {
 	}
 }
 
+func TestPausedConfirmationsShareLimits(t *testing.T) {
+	a, b := peers(t)
+	report := &pb.Packet{Body: &pb.Packet_Ids{Ids: &pb.IdPage{Purpose: pb.IdPurpose_IDS_REMOVALS_APPLIED.Enum(), More: proto.Bool(false)}}}
+	business := signal(pb.Signal_SIGNAL_END)
+	for _, byBytes := range []bool{false, true} {
+		x := exchange{connection: &connection{manager: a.Manager, slot: slot{b.id, wire.Sync}}, wait: make(map[int]time.Time), reported: make(map[ID]bool)}
+		x.begin(true)
+		n, size := wire.MaxPausedPackets, proto.Size(report)
+		if byBytes {
+			n, size = 2, wire.MaxPacket
+		}
+		for range n {
+			if err := x.receive(report, size); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, p := range []*pb.Packet{business, report} {
+			if err := x.receive(p, proto.Size(p)); err != wire.Limit {
+				t.Fatalf("bytes=%v: %v after reports: %v", byBytes, p, err)
+			}
+		}
+		if len(x.events) != 1 || x.events[0].Kind != AlignStart {
+			t.Fatal("confirmation reached handler")
+		}
+		x.finish()
+		x.begin(true)
+		if err := x.receive(business, proto.Size(business)); err != nil {
+			t.Fatal("confirmation budget leaked into next alignment:", err)
+		}
+	}
+}
+
 func TestPausedBytesExcludeAlignmentMarkers(t *testing.T) {
 	x := exchange{connection: &connection{slot: slot{purpose: wire.File}}}
 	p := &pb.Packet{Body: &pb.Packet_FileBlock{FileBlock: []byte{1}}}

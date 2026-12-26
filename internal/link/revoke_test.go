@@ -82,6 +82,11 @@ func (w *observedWrite) Write(p []byte) (int, error) {
 }
 
 func TestRevocationStopsEveryByte(t *testing.T) {
+	t.Run("local", func(t *testing.T) { blockedRevocation(t, false) })
+	t.Run("alignment", func(t *testing.T) { blockedRevocation(t, true) })
+}
+
+func blockedRevocation(t *testing.T, fromPeer bool) {
 	a, b := peers(t)
 	left, right := net.Pipe()
 	defer left.Close()
@@ -111,7 +116,16 @@ func TestRevocationStopsEveryByte(t *testing.T) {
 	await(t, w.started)
 	queued := make(chan error, 1)
 	go func() { queued <- c.writeDevices(a.snapshot().rows) }()
-	if err := a.ApplyDevices(t.Context(), remove(t, a.cfg.Key, b.cfg.Key)); err != nil {
+	removed := remove(t, a.cfg.Key, b.cfg.Key)
+	if fromPeer {
+		if err := b.ApplyDevices(t.Context(), removed); err != nil {
+			t.Fatal(err)
+		}
+		x.stage = pages
+		if err := x.devices(devicePages(b.snapshot().rows)[0].GetDevices()); err != wire.Membership {
+			t.Fatal(err)
+		}
+	} else if err := a.ApplyDevices(t.Context(), removed); err != nil {
 		t.Fatal(err)
 	}
 	// Inspect the transport, not a decoded packet: even a partial frame fails.
