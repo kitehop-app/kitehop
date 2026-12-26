@@ -67,8 +67,9 @@ func TestStoreChild(t *testing.T) {
 	barrier()
 	if role == "a" {
 		save(t, s, target)
-	} else {
-		save(t, s, deletion(1, target))
+	} else if err := s.Save(ctx, deletion(1, target)); err != nil && !errors.Is(err, ErrCleanupPending) {
+		// The other writer can win the lock after this deletion commits.
+		t.Fatal(err)
 	}
 	// Deliberately share a log to exercise sequence allocation under contention.
 	for i := range perProcess {
@@ -159,6 +160,7 @@ func TestConcurrentProcesses(t *testing.T) {
 		t.Fatalf("expected one storage key: %v, %v", entries, err)
 	}
 	s := openTest(t, dir, keys)
+	checkCleanupID(t, s, nil)
 	checkRecord(t, s, record([16]byte{3}, 1, 1, Item, []byte("concurrent fill")), Deleted)
 	want := make(map[string]bool)
 	for _, role := range []string{"a", "b"} {

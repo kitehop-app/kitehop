@@ -2,6 +2,7 @@ package store
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"errors"
 	"io/fs"
@@ -11,6 +12,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/kitehop-app/kitehop/internal/seal"
 )
@@ -265,7 +267,7 @@ func TestAtRestAndErasure(t *testing.T) {
 }
 
 func TestResumeDeletionCleanup(t *testing.T) {
-	for _, retry := range []string{"Open", "Cleanup", "Save", "Append"} {
+	for _, retry := range []string{"Open", "Cleanup"} {
 		t.Run(retry, func(t *testing.T) { testResumeDeletionCleanup(t, retry) })
 	}
 }
@@ -290,48 +292,48 @@ func testResumeDeletionCleanup(t *testing.T, retry string) {
 	if err := rows.Scan(&cipher); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.db.Exec("PRAGMA busy_timeout = 20"); err != nil {
-		t.Fatal(err)
-	}
 	del := deletion(1, r)
 	if err := s.Save(ctx, del); !errors.Is(err, ErrCleanupPending) {
 		t.Fatalf("expected deferred checkpoint: %v", err)
 	}
 	checkRecord(t, s, r, Deleted)
 	if retry == "Cleanup" {
-		// Another opener and ordinary writes must still work while pinned.
+		// Opening and writing must still work while a snapshot is pinned.
 		reopened := openTest(t, dir, keys)
 		checkRecord(t, reopened, r, Deleted)
 		other := item(2, "unrelated")
 		save(t, reopened, other)
 		checkRecord(t, s, other, Present)
-		if err := s.Cleanup(ctx); !errors.Is(err, ErrCleanupPending) {
-			t.Fatalf("cleanup while pinned: %v", err)
+		// Bound the test even if cleanup queues behind its own open rows.
+		guard, cancel := context.WithTimeout(ctx, 2*time.Second)
+		defer cancel()
+		for _, store := range []*Store{s, reader} {
+			if err := store.Cleanup(guard); !errors.Is(err, ErrCleanupPending) || guard.Err() != nil {
+				t.Fatalf("cleanup while pinned: %v (context: %v)", err, guard.Err())
+			}
 		}
 		checkCleanupID(t, s, del.ID[:])
 	}
 	if err := rows.Close(); err != nil {
 		t.Fatal(err)
 	}
+	// Once the reader exits a retry would succeed. Neither write should try.
+	save(t, s, item(3, "new message"))
+	checkCleanupID(t, s, del.ID[:])
+	if _, err := s.Append(ctx, testLog, func(seq, ms int64) (Record, error) {
+		return record(testLog, seq, ms, Item, []byte("local message")), nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	checkCleanupID(t, s, del.ID[:])
 	path := filepath.Join(dir, databaseName)
 	if !bytes.Contains(readFile(t, path+"-wal"), cipher) {
 		t.Fatal("expected old WAL frame before recovery")
 	}
-	switch retry {
-	case "Open":
+	if retry == "Open" {
 		checkRecord(t, openTest(t, dir, keys), r, Deleted)
-	case "Cleanup":
-		if err := s.Cleanup(ctx); err != nil {
-			t.Fatal(err)
-		}
-	case "Save":
-		save(t, s, item(2, "new message"))
-	case "Append":
-		if _, err := s.Append(ctx, testLog, func(seq, ms int64) (Record, error) {
-			return record(testLog, seq, ms, Item, []byte("new message")), nil
-		}); err != nil {
-			t.Fatal(err)
-		}
+	} else if err := s.Cleanup(ctx); err != nil {
+		t.Fatal(err)
 	}
 	checkCleanupID(t, s, nil)
 	if bytes.Contains(readFile(t, path+"-wal"), cipher) || bytes.Contains(readFile(t, path), cipher) {
@@ -376,13 +378,20 @@ func TestRejectNonWAL(t *testing.T) {
 	}
 }
 
-func TestJournalSizeLimit(t *testing.T) {
+func TestConnectionSettings(t *testing.T) {
 	s := newTest(t)
-	// Force a replacement connection so a one-time setting cannot pass.
+	// Force replacement connections so one-time settings cannot pass.
 	s.db.SetMaxIdleConns(0)
-	var limit int
+	s.cleanupDB.SetMaxIdleConns(0)
+	var limit, timeout int
 	if err := s.db.QueryRow("PRAGMA journal_size_limit").Scan(&limit); err != nil || limit != 16<<20 {
 		t.Fatalf("journal_size_limit = %d, %v", limit, err)
+	}
+	if err := s.db.QueryRow("PRAGMA busy_timeout").Scan(&timeout); err != nil || timeout != 15000 {
+		t.Fatalf("write busy_timeout = %d, %v", timeout, err)
+	}
+	if err := s.cleanupDB.QueryRow("PRAGMA busy_timeout").Scan(&timeout); err != nil || timeout != 0 {
+		t.Fatalf("cleanup busy_timeout = %d, %v", timeout, err)
 	}
 }
 

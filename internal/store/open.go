@@ -18,8 +18,9 @@ import (
 )
 
 const (
-	databaseName = "store.db"
-	keyPurpose   = "storage-key-check"
+	databaseName  = "store.db"
+	keyPurpose    = "storage-key-check"
+	busyTimeoutMS = 15000
 )
 
 var (
@@ -29,8 +30,9 @@ var (
 )
 
 type Store struct {
-	db  *sql.DB
-	box *seal.Box
+	db        *sql.DB
+	cleanupDB *sql.DB
+	box       *seal.Box
 }
 
 // Open needs a dedicated private directory. The caller selects the credential
@@ -65,19 +67,27 @@ func Open(ctx context.Context, dir string, keys keystore.Store) (*Store, error) 
 			return nil, err
 		}
 	}
-	db, err := connect(path)
+	db, err := connect(path, busyTimeoutMS)
 	if err != nil {
 		return nil, err
 	}
-	box, err := unlock(ctx, db, keys)
+	db.SetMaxOpenConns(1)
+	// Cleanup must not queue behind a reader using the only connection, or
+	// wait on SQLite locks. A separate, lazy pool leaves normal writes alone.
+	cleanupDB, err := connect(path, 0)
 	if err != nil {
 		db.Close()
 		return nil, err
 	}
-	return &Store{db: db, box: box}, nil
+	s := &Store{db: db, cleanupDB: cleanupDB}
+	if err := s.unlock(ctx, keys); err != nil {
+		s.Close()
+		return nil, err
+	}
+	return s, nil
 }
 
-func (s *Store) Close() error { return s.db.Close() }
+func (s *Store) Close() error { return errors.Join(s.cleanupDB.Close(), s.db.Close()) }
 
 var sidecars = []string{"-wal", "-shm", "-journal"}
 
@@ -87,33 +97,29 @@ func checkPath(path string, want os.FileMode) error {
 		return err
 	}
 	if info.Mode().Type() != want.Type() {
-		return fmt.Errorf("store: unexpected file type: %s", path)
+		return fmt.Errorf("store: unsupported path type at %s: SQLite WAL requires local locking and shared memory; use regular files in a local directory, not links or synced folders such as OneDrive", path)
 	}
 	ok, err := privateMode(path, info, want)
 	if err != nil {
 		return err
 	}
 	if !ok {
-		return fmt.Errorf("store: expected a private, user-owned path (%04o): %s", want.Perm(), path)
+		return fmt.Errorf("store: expected a trusted owner and private permissions (%04o): %s", want.Perm(), path)
 	}
 	return nil
 }
 
-func connect(path string) (*sql.DB, error) {
+func connect(path string, timeoutMS int) (*sql.DB, error) {
 	path = filepath.ToSlash(path)
 	if path[0] != '/' { // Windows drive letter.
 		path = "/" + path
 	}
 	// Apply connection-local settings even when database/sql replaces a connection.
 	u := url.URL{Scheme: "file", Path: path, RawQuery: "mode=rw&_txlock=immediate" +
-		"&_pragma=busy_timeout(15000)&_pragma=secure_delete(ON)&_pragma=synchronous(FULL)" +
+		fmt.Sprintf("&_pragma=busy_timeout(%d)", timeoutMS) +
+		"&_pragma=secure_delete(ON)&_pragma=synchronous(FULL)" +
 		"&_pragma=temp_store(MEMORY)&_pragma=trusted_schema(OFF)&_pragma=journal_size_limit(16777216)"}
-	db, err := sql.Open("sqlite", u.String())
-	if err != nil {
-		return nil, err
-	}
-	db.SetMaxOpenConns(1)
-	return db, nil
+	return sql.Open("sqlite", u.String())
 }
 
 // Only initialization needs a separate lock: the database cannot serialize
@@ -170,7 +176,7 @@ func initialize(ctx context.Context, path string, keys keystore.Store, syncDir f
 	if err != nil {
 		return err
 	}
-	db, err := connect(tmp)
+	db, err := connect(tmp, busyTimeoutMS)
 	if err != nil {
 		return err
 	}
@@ -194,47 +200,48 @@ func initialize(ctx context.Context, path string, keys keystore.Store, syncDir f
 
 func keyName(id []byte) string { return "store/" + hex.EncodeToString(id) }
 
-func unlock(ctx context.Context, db *sql.DB, keys keystore.Store) (*seal.Box, error) {
+func (s *Store) unlock(ctx context.Context, keys keystore.Store) error {
 	var version int
-	if err := db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
-		return nil, err
+	if err := s.db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
+		return err
 	}
 	if version < 1 || version > schemaVersion {
-		return nil, fmt.Errorf("%w: version %d", ErrSchema, version)
+		return fmt.Errorf("%w: version %d", ErrSchema, version)
 	}
 	var mode string
-	if err := db.QueryRowContext(ctx, "PRAGMA journal_mode").Scan(&mode); err != nil {
-		return nil, err
+	if err := s.db.QueryRowContext(ctx, "PRAGMA journal_mode").Scan(&mode); err != nil {
+		return err
 	}
 	if mode != "wal" {
-		return nil, fmt.Errorf("%w: expected WAL mode, got %q", ErrSchema, mode)
+		return fmt.Errorf("%w: expected WAL mode, got %q", ErrSchema, mode)
 	}
 	var id, check, cleanupID []byte
-	if err := db.QueryRowContext(ctx, "SELECT key_id, key_check, cleanup_id FROM settings WHERE singleton = 1").Scan(&id, &check, &cleanupID); err != nil {
-		return nil, fmt.Errorf("%w: key check: %w", ErrSchema, err)
+	if err := s.db.QueryRowContext(ctx, "SELECT key_id, key_check, cleanup_id FROM settings WHERE singleton = 1").Scan(&id, &check, &cleanupID); err != nil {
+		return fmt.Errorf("%w: key check: %w", ErrSchema, err)
 	}
 	if len(id) != 16 {
-		return nil, ErrSchema
+		return ErrSchema
 	}
 	key, err := keys.Get(keyName(id))
 	if errors.Is(err, keystore.ErrNotFound) {
-		return nil, ErrKeyMissing
+		return ErrKeyMissing
 	}
 	if err != nil {
-		return nil, fmt.Errorf("store: reading storage key: %w", err)
+		return fmt.Errorf("store: reading storage key: %w", err)
 	}
 	box, err := seal.New(key)
 	if err != nil {
-		return nil, ErrKeyMismatch
+		return ErrKeyMismatch
 	}
 	if p, err := box.Open(keyPurpose, id, check); err != nil || len(p) != 0 {
-		return nil, ErrKeyMismatch
+		return ErrKeyMismatch
 	}
 	if version != schemaVersion {
-		if err := migrate(ctx, db, version, id, check); err != nil {
-			return nil, err
+		if err := migrate(ctx, s.db, version, id, check); err != nil {
+			return err
 		}
 	}
-	retryCleanup(ctx, db, cleanupID)
-	return box, nil
+	s.box = box
+	_ = s.finishCleanup(ctx, cleanupID) // A pinned WAL must not prevent opening the store.
+	return nil
 }

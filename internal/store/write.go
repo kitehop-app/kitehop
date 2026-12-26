@@ -99,55 +99,38 @@ func (s *Store) write(ctx context.Context, run func(*batch) error) error {
 	if err := run(b); err != nil {
 		return err
 	}
-	var pending []byte
-	if b.cleanupID != nil {
-		if _, err := tx.ExecContext(ctx, "UPDATE settings SET cleanup_id = ?", b.cleanupID); err != nil {
-			return err
-		}
-	} else if err := tx.QueryRowContext(ctx, selectCleanupID).Scan(&pending); err != nil {
+	if b.cleanupID == nil {
+		return tx.Commit()
+	}
+	if _, err := tx.ExecContext(ctx, "UPDATE settings SET cleanup_id = ?", b.cleanupID); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
 		return err
 	}
-	if b.cleanupID != nil {
-		return finishCleanup(ctx, s.db, b.cleanupID)
-	}
-	retryCleanup(ctx, s.db, pending)
-	return nil
+	return s.finishCleanup(ctx, b.cleanupID)
 }
 
 const selectCleanupID = "SELECT cleanup_id FROM settings WHERE singleton = 1"
 
-// Cleanup retries the checkpoint for a committed deletion. It is safe to call
-// when nothing is pending. A pinned reader can still cause ErrCleanupPending.
+// Cleanup retries a committed deletion's checkpoint without waiting for locks.
+// It returns ErrCleanupPending if a reader pins the WAL, or nil if no work remains.
 func (s *Store) Cleanup(ctx context.Context) error {
 	var id []byte
-	if err := s.db.QueryRowContext(ctx, selectCleanupID).Scan(&id); err != nil {
+	if err := s.cleanupDB.QueryRowContext(ctx, selectCleanupID).Scan(&id); err != nil {
 		return err
 	}
-	return finishCleanup(ctx, s.db, id)
-}
-
-// Don't make Open or an unrelated write wait for the full busy timeout.
-// The marker stays set if a reader still prevents truncation.
-func retryCleanup(ctx context.Context, db *sql.DB, id []byte) {
-	if id == nil {
-		return
-	}
-	ctx, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
-	defer cancel()
-	_ = finishCleanup(ctx, db, id)
+	return s.finishCleanup(ctx, id)
 }
 
 // secure_delete clears freed cells, but older WAL frames can still contain
 // ciphertext until a successful truncating checkpoint.
-func finishCleanup(ctx context.Context, db *sql.DB, id []byte) error {
+func (s *Store) finishCleanup(ctx context.Context, id []byte) error {
 	if id == nil {
 		return nil
 	}
 	var busy, frames, copied int
-	if err := db.QueryRowContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)").Scan(&busy, &frames, &copied); err != nil {
+	if err := s.cleanupDB.QueryRowContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)").Scan(&busy, &frames, &copied); err != nil {
 		return fmt.Errorf("%w: %w", ErrCleanupPending, err)
 	}
 	// Outside WAL mode SQLite reports (0, -1, -1), not a truncation.
@@ -155,7 +138,7 @@ func finishCleanup(ctx context.Context, db *sql.DB, id []byte) error {
 		return ErrCleanupPending
 	}
 	// Never clear a newer deletion committed by another writer.
-	if _, err := db.ExecContext(ctx, "UPDATE settings SET cleanup_id = NULL WHERE cleanup_id = ?", id); err != nil {
+	if _, err := s.cleanupDB.ExecContext(ctx, "UPDATE settings SET cleanup_id = NULL WHERE cleanup_id = ?", id); err != nil {
 		return fmt.Errorf("%w: %w", ErrCleanupPending, err)
 	}
 	return nil

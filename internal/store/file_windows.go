@@ -48,22 +48,19 @@ func privateDescriptor(sd *windows.SECURITY_DESCRIPTOR, dir bool) (bool, error) 
 	if sd == nil {
 		return false, nil
 	}
-	token := windows.GetCurrentProcessToken()
-	user, err := token.GetTokenUser()
+	user, err := windows.GetCurrentProcessToken().GetTokenUser()
 	if err != nil {
 		return false, err
 	}
-	owner, _, err := sd.Owner()
-	if err != nil || owner == nil {
-		return false, err
+	// Owners can rewrite the DACL. An elevated process can create objects
+	// owned by Administrators even when the next opener isn't elevated.
+	trusted := func(sid *windows.SID) bool {
+		return sid.Equals(user.User.Sid) || sid.IsWellKnown(windows.WinBuiltinAdministratorsSid) ||
+			sid.IsWellKnown(windows.WinLocalSystemSid)
 	}
-	// An owner can rewrite the DACL. Elevated processes may create objects
-	// owned by their token's default owner instead of their user SID.
-	if !owner.Equals(user.User.Sid) {
-		defaultOwner, err := tokenOwner(token)
-		if err != nil || defaultOwner == nil || !owner.Equals(defaultOwner) {
-			return false, err
-		}
+	owner, _, err := sd.Owner()
+	if err != nil || owner == nil || !trusted(owner) {
+		return false, err
 	}
 	if dir {
 		control, _, err := sd.Control()
@@ -72,36 +69,33 @@ func privateDescriptor(sd *windows.SECURITY_DESCRIPTOR, dir bool) (bool, error) 
 		}
 	}
 	acl, _, err := sd.DACL()
-	if err != nil || acl == nil || acl.AceCount != 1 {
+	if err != nil || acl == nil {
 		return false, err
 	}
-	var ace *windows.ACCESS_ALLOWED_ACE
-	if err := windows.GetAce(acl, 0, &ace); err != nil {
-		return false, err
-	}
-	if ace.Header.AceType != windows.ACCESS_ALLOWED_ACE_TYPE {
-		return false, nil
-	}
+	const fileAllAccess = windows.STANDARD_RIGHTS_ALL | 0x1ff // FILE_ALL_ACCESS (SDDL FA)
 	const inherit = windows.OBJECT_INHERIT_ACE | windows.CONTAINER_INHERIT_ACE
-	const restricted = windows.INHERIT_ONLY_ACE | windows.NO_PROPAGATE_INHERIT_ACE
-	if dir && (ace.Header.AceFlags&inherit != inherit || ace.Header.AceFlags&restricted != 0) {
-		return false, nil
+	var userAccess bool
+	for i := range uint32(acl.AceCount) {
+		var ace *windows.ACCESS_ALLOWED_ACE
+		if err := windows.GetAce(acl, i, &ace); err != nil {
+			return false, err
+		}
+		if ace.Header.AceType != windows.ACCESS_ALLOWED_ACE_TYPE {
+			return false, nil
+		}
+		sid := (*windows.SID)(unsafe.Pointer(&ace.SidStart))
+		if !trusted(sid) {
+			return false, nil
+		}
+		flags := ace.Header.AceFlags
+		if !sid.Equals(user.User.Sid) || ace.Mask&fileAllAccess != fileAllAccess || flags&windows.INHERIT_ONLY_ACE != 0 {
+			continue
+		}
+		if !dir || flags&(inherit|windows.NO_PROPAGATE_INHERIT_ACE) == inherit {
+			userAccess = true
+		}
 	}
-	sid := (*windows.SID)(unsafe.Pointer(&ace.SidStart))
-	return sid.Equals(user.User.Sid), nil
-}
-
-func tokenOwner(token windows.Token) (*windows.SID, error) {
-	// TOKEN_OWNER starts with a pointer to the SID in the same buffer.
-	var size uint32
-	if err := windows.GetTokenInformation(token, windows.TokenOwner, nil, 0, &size); err != windows.ERROR_INSUFFICIENT_BUFFER {
-		return nil, err
-	}
-	buf := make([]byte, size)
-	if err := windows.GetTokenInformation(token, windows.TokenOwner, &buf[0], size, &size); err != nil {
-		return nil, err
-	}
-	return *(**windows.SID)(unsafe.Pointer(&buf[0])), nil
+	return userAccess, nil
 }
 
 // Windows does not support syncing a directory with File.Sync.

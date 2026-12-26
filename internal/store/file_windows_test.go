@@ -39,32 +39,37 @@ func TestRejectInsecurePaths(t *testing.T) {
 }
 
 func TestWindowsPrivateDescriptor(t *testing.T) {
-	token := windows.GetCurrentProcessToken()
-	user, err := token.GetTokenUser()
+	user, err := windows.GetCurrentProcessToken().GetTokenUser()
 	if err != nil {
 		t.Fatal(err)
 	}
-	owner, err := tokenOwner(token)
-	if err != nil || owner == nil {
-		t.Fatalf("default owner: %v", err)
-	}
 	sid := user.User.Sid.String()
-	// Construct foreign owners without requiring permission to take ownership.
+	owner := "O:" + sid
+	full := "(A;OICI;FA;;;" + sid + ")"
+	// BA = BUILTIN\Administrators, SY = SYSTEM, WD = Everyone.
+	// Construct descriptors without requiring permission to take ownership.
 	for _, tc := range []struct {
 		name, sddl string
 		dir, want  bool
 	}{
 		{"no descriptor", "", true, false},
-		{"no owner", "D:P(A;OICI;FA;;;" + sid + ")", true, false},
-		{"user", "O:" + sid + "D:P(A;OICI;FA;;;" + sid + ")", true, true},
-		{"default owner", "O:" + owner.String() + "D:P(A;OICI;FA;;;" + sid + ")", true, true},
-		{"foreign directory owner", "O:WDD:P(A;OICI;FA;;;" + sid + ")", true, false},
+		{"no owner", "D:P" + full, true, false},
+		{"user", owner + "D:P" + full, true, true},
+		{"administrators owner", "O:BAD:P" + full, true, true},
+		{"system owner", "O:SYD:P" + full, true, true},
+		{"trusted trustees", owner + "D:P(A;;FA;;;SY)" + full + "(A;OICI;FR;;;BA)", true, true},
+		{"additional user entry", owner + "D:P(A;;FR;;;" + sid + ")" + full, true, true},
+		{"inherited file", "O:BAD:(A;ID;FA;;;SY)(A;ID;FA;;;" + sid + ")", false, true},
+		{"foreign directory owner", "O:WDD:P" + full, true, false},
 		{"foreign file owner", "O:WDD:P(A;;FA;;;" + sid + ")", false, false},
-		{"unprotected", "O:" + sid + "D:(A;OICI;FA;;;" + sid + ")", true, false},
-		{"inherit only", "O:" + sid + "D:P(A;OICIIO;FA;;;" + sid + ")", true, false},
-		{"no propagation", "O:" + sid + "D:P(A;OICINP;FA;;;" + sid + ")", true, false},
-		{"files only", "O:" + sid + "D:P(A;OI;FA;;;" + sid + ")", true, false},
-		{"other trustee", "O:" + sid + "D:P(A;OICI;FA;;;WD)", true, false},
+		{"unprotected", owner + "D:" + full, true, false},
+		{"missing user", owner + "D:P(A;OICI;FA;;;BA)", true, false},
+		{"read only", owner + "D:P(A;OICI;FR;;;" + sid + ")", true, false},
+		{"inherit only", owner + "D:P(A;OICIIO;FA;;;" + sid + ")", true, false},
+		{"no propagation", owner + "D:P(A;OICINP;FA;;;" + sid + ")", true, false},
+		{"split inheritance", owner + "D:P(A;OI;FA;;;" + sid + ")(A;CI;FA;;;" + sid + ")", true, false},
+		{"other trustee", owner + "D:P" + full + "(A;;FR;;;WD)", true, false},
+		{"denied access", owner + "D:P(D;;FR;;;BA)" + full, true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var sd *windows.SECURITY_DESCRIPTOR
