@@ -13,12 +13,7 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-const (
-	MaxFragment     = 64 << 10
-	MaxPacket       = 16 << 20
-	more            = 1 << 31
-	ProgressTimeout = 30 * time.Second
-)
+const more = 1 << 31
 
 // Code is a local failure that can be reported to the peer.
 type Code pb.ErrorCode
@@ -51,7 +46,7 @@ func ioError(err error) error {
 	return err
 }
 
-func readFrames(r io.Reader, fragment func(first, last bool)) ([]byte, error) {
+func readFrames(r io.Reader, fragment func(prefix []byte, last bool)) ([]byte, error) {
 	var data []byte
 	var head [4]byte
 	for {
@@ -83,7 +78,7 @@ func readFrames(r io.Reader, fragment func(first, last bool)) ([]byte, error) {
 			return nil, err
 		}
 		if fragment != nil {
-			fragment(start == 0, last)
+			fragment(data, last)
 		}
 		if last {
 			return data, nil
@@ -140,24 +135,47 @@ func New(conn net.Conn, purpose Purpose, timeout time.Duration) *Stream {
 
 type timedReader struct {
 	*Stream
-	idle bool
+	idle, started bool
 }
 
 func (r *timedReader) Read(b []byte) (int, error) {
-	var end time.Time
-	if !r.idle {
-		end = time.Now().Add(r.timeout)
-	}
-	r.idle = false
-	if err := r.conn.SetReadDeadline(end); err != nil {
-		return 0, err
+	if !r.started {
+		r.started = true
+		if r.idle {
+			r.idle = false
+			if err := r.conn.SetReadDeadline(time.Time{}); err != nil {
+				return 0, err
+			}
+			if n, err := io.ReadFull(r.conn, b[:1]); err != nil {
+				return n, err
+			}
+			return 1, r.conn.SetReadDeadline(time.Now().Add(r.timeout))
+		}
+		if err := r.conn.SetReadDeadline(time.Now().Add(r.timeout)); err != nil {
+			return 0, err
+		}
 	}
 	return r.conn.Read(b)
 }
 
 // Read allows indefinite idle time before the first byte only when idle is true.
 func (s *Stream) Read(idle bool) (*pb.Packet, error) {
-	data, err := readFrames(&timedReader{s, idle}, s.OnFragment)
+	return s.ReadWithProgress(idle, nil)
+}
+
+// ReadWithProgress is like Read but also exposes the unvalidated packet prefix
+// after each fragment. The callback must not retain or modify the bytes.
+func (s *Stream) ReadWithProgress(idle bool, progress func(prefix []byte, last bool)) (*pb.Packet, error) {
+	r := &timedReader{Stream: s, idle: idle}
+	data, err := readFrames(r, func(prefix []byte, last bool) {
+		r.started = false
+		if s.OnFragment != nil {
+			s.OnFragment(len(prefix) <= MaxFragment, last)
+		}
+		if progress != nil {
+			progress(prefix, last)
+		}
+	})
 	if err != nil {
 		if err == io.EOF && len(s.in) != 0 {
 			err = io.ErrUnexpectedEOF
@@ -165,13 +183,13 @@ func (s *Stream) Read(idle bool) (*pb.Packet, error) {
 		return nil, ioError(err)
 	}
 	p, err := Parse(s.purpose, data)
-	if _, ok := p.GetBody().(*pb.Packet_Error); ok {
-		return nil, RemoteError{Code(p.GetError())}
-	}
 	if err != nil {
 		return nil, err
 	}
-	if err = s.in.accept(p); err != nil {
+	if p.GetError() != 0 {
+		return nil, RemoteError{Code(p.GetError())}
+	}
+	if err = s.in.acceptSize(p, len(data)); err != nil {
 		return nil, err
 	}
 	return p, nil
@@ -189,6 +207,10 @@ func (w timedWriter) Write(b []byte) (int, error) {
 func (s *Stream) Write(p *pb.Packet) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.writeLocked(p)
+}
+
+func (s *Stream) writeLocked(p *pb.Packet) error {
 	if s.writeErr != nil {
 		return s.writeErr
 	}
@@ -202,8 +224,16 @@ func (s *Stream) Write(p *pb.Packet) error {
 	if err != nil {
 		return Protocol
 	}
-	if err = s.out.accept(p); err != nil {
+	if err = s.out.acceptSize(p, len(data)); err != nil {
 		return err
+	}
+	if p.GetError() != 0 {
+		// A terminal packet closes the writer even when it succeeds.
+		s.writeErr = net.ErrClosed
+		if err := s.conn.SetWriteDeadline(time.Now().Add(min(CloseTimeout, s.timeout))); err != nil {
+			return err
+		}
+		return ioError(writeFrames(s.conn, data))
 	}
 	s.writeErr = ioError(writeFrames(timedWriter{s}, data))
 	return s.writeErr
@@ -216,12 +246,5 @@ func (s *Stream) Report(err error) {
 		return
 	}
 	defer s.mu.Unlock()
-	if s.writeErr != nil {
-		return
-	}
-	data, e := proto.Marshal(&pb.Packet{Body: &pb.Packet_Error{Error: pb.ErrorCode(code)}})
-	if e == nil {
-		s.conn.SetWriteDeadline(time.Now().Add(min(time.Second, s.timeout)))
-		s.writeErr = writeFrames(s.conn, data)
-	}
+	_ = s.writeLocked(&pb.Packet{Body: &pb.Packet_Error{Error: pb.ErrorCode(code)}})
 }

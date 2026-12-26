@@ -75,15 +75,17 @@ type slot struct {
 }
 
 type Manager struct {
-	cfg       Config
-	id        ID
-	cert      tls.Certificate
-	dial      chan struct{}
-	mu        sync.Mutex
-	state     *devices
-	open      map[*connection]bool
-	active    map[slot]*connection
-	confirmed map[ID]map[ID]bool
+	cfg               Config
+	id                ID
+	cert              tls.Certificate
+	dialing           map[slot]chan struct{}
+	pending           chan struct{}
+	mu                sync.Mutex
+	state             *devices
+	open              map[*connection]bool
+	active            map[slot]*connection
+	confirmed         map[ID]map[ID]bool
+	confirmationCount int
 }
 
 func New(ctx context.Context, cfg Config) (*Manager, error) {
@@ -95,8 +97,9 @@ func New(ctx context.Context, cfg Config) (*Manager, error) {
 	if err != nil {
 		return nil, err
 	}
-	m := &Manager{cfg: cfg, id: cfg.Key.ID(), cert: cert, dial: make(chan struct{}, 1),
-		open: make(map[*connection]bool), active: make(map[slot]*connection), confirmed: make(map[ID]map[ID]bool),
+	m := &Manager{cfg: cfg, id: cfg.Key.ID(), cert: cert, dialing: make(map[slot]chan struct{}),
+		pending: make(chan struct{}, wire.MaxPending),
+		open:    make(map[*connection]bool), active: make(map[slot]*connection), confirmed: make(map[ID]map[ID]bool),
 		state: &devices{rows: make(map[ID]*device), keys: make(map[ID][]byte)}}
 	if cfg.Store != nil {
 		rows, err := cfg.Store.Devices(ctx)
@@ -104,11 +107,13 @@ func New(ctx context.Context, cfg Config) (*Manager, error) {
 			return nil, err
 		}
 		if len(rows) != 0 {
-			raw := make([]*pb.Record, 0, len(rows))
+			var batch deviceBatch
 			for _, r := range rows {
-				raw = append(raw, &pb.Record{Header: r.Header, Payload: r.Payload, Signature: r.Signature})
+				if err := batch.add(m, full, []*pb.Record{{Header: r.Header, Payload: r.Payload, Signature: r.Signature}}); err != nil {
+					return nil, err
+				}
 			}
-			m.state, _, err = m.merge(raw, full)
+			m.state, _, err = m.merge(batch, full)
 			if err != nil {
 				return nil, err
 			}
@@ -134,8 +139,17 @@ func (m *Manager) Serve(ctx context.Context, l net.Listener) error {
 			}
 			return err
 		}
+		// Reserve before starting a goroutine, including for silent TLS peers.
+		select {
+		case m.pending <- struct{}{}:
+		default:
+			raw.Close()
+			continue
+		}
 		wg.Go(func() {
-			err := m.run(ctx, raw, "", nil, nil)
+			release := sync.OnceFunc(func() { <-m.pending })
+			defer release()
+			err := m.run(ctx, raw, "", nil, nil, release)
 			if err != nil && ctx.Err() == nil && m.cfg.OnError != nil {
 				m.cfg.OnError(raw.RemoteAddr(), err)
 			}
@@ -147,31 +161,6 @@ func (m *Manager) Serve(ctx context.Context, l net.Listener) error {
 // identity discovery; result queries must pin the original responder.
 func (m *Manager) Dial(ctx context.Context, p wire.Purpose, address string, expected *ID) error {
 	return m.dialOnce(ctx, p, address, expected, nil)
-}
-
-func (m *Manager) dialOnce(ctx context.Context, p wire.Purpose, address string, expected *ID, identified func(ID)) error {
-	if !p.Valid() {
-		return errALPN
-	}
-	if p == wire.Result && expected == nil {
-		return ErrPeer
-	}
-	addr, err := Address(address)
-	if err != nil {
-		return err
-	}
-	select {
-	case m.dial <- struct{}{}:
-	case <-ctx.Done():
-		return ctx.Err()
-	}
-	d := net.Dialer{Timeout: m.cfg.Timeouts.Connect}
-	raw, err := d.DialContext(ctx, "tcp", addr)
-	if err != nil {
-		<-m.dial
-		return err
-	}
-	return m.run(ctx, raw, p, expected, identified)
 }
 
 type connection struct {
@@ -189,18 +178,20 @@ type connection struct {
 	wg       sync.WaitGroup
 }
 
-func (m *Manager) run(parent context.Context, raw net.Conn, p wire.Purpose, expected *ID, identified func(ID)) (err error) {
+// TLS replaces the write deadline during close_notify. Bound the entire
+// shutdown on the transport, including time spent waiting for a writer.
+func (c *connection) closeTimer() *time.Timer {
+	return time.AfterFunc(min(wire.CloseTimeout, c.manager.cfg.Timeouts.Progress), func() {
+		c.conn.NetConn().Close()
+	})
+}
+
+func (m *Manager) run(parent context.Context, raw net.Conn, p wire.Purpose, expected *ID, cfg *tls.Config, release func()) (err error) {
 	client := p != ""
-	locked := client
-	defer func() {
-		if locked {
-			<-m.dial
-		}
-	}()
 	defer raw.Close()
 	var conn *tls.Conn
 	if client {
-		conn = tls.Client(raw, m.tlsConfig(p))
+		conn = tls.Client(raw, cfg)
 	} else {
 		conn = tls.Server(raw, m.tlsConfig(""))
 	}
@@ -221,33 +212,35 @@ func (m *Manager) run(parent context.Context, raw net.Conn, p wire.Purpose, expe
 		stream: wire.New(conn, p, m.cfg.Timeouts.Progress), check: make(chan struct{}, 1)}
 	interrupt := context.AfterFunc(ctx, func() { raw.Close() })
 	defer func() {
+		interrupt()
 		if cause := context.Cause(ctx); cause != nil {
 			err = cause
 		} else {
+			stop(err)
+			timer := c.closeTimer()
 			c.stream.Report(err)
 			conn.Close()
+			timer.Stop()
 		}
-		interrupt()
-		stop(err)
 		raw.Close()
+		c.unregister()
 		c.wg.Wait()
 	}()
+	if !client && p == wire.Pair && m.cfg.Handlers.Pair == nil {
+		return wire.Busy
+	}
 	if peer == m.id {
 		return wire.SameDevice
 	}
 	if expected != nil && peer != *expected {
 		return ErrPeer
 	}
-	if identified != nil {
-		identified(peer)
-	}
 	if err = c.register(); err != nil {
 		return err
 	}
-	defer c.unregister()
-	if locked {
-		<-m.dial
-		locked = false
+	if client {
+		release()
+		release = nil
 	}
 	if p != wire.Result {
 		label := record.GroupExporterLabel
@@ -266,14 +259,18 @@ func (m *Manager) run(parent context.Context, raw net.Conn, p wire.Purpose, expe
 			return err
 		}
 	}
-	return c.serve()
+	return c.serve(release)
 }
 
 func (c *connection) register() error {
 	m := c.manager
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if len(m.open) >= wire.MaxConnections {
+		return wire.Limit
+	}
 	if c.purpose.Grouped() {
+		c.member = m.state.Current[c.peer]
 		if old := m.active[c.slot]; old != nil {
 			preferClient := bytes.Compare(m.id[:], c.peer[:]) < 0
 			if old.client != c.client && c.client != preferClient {

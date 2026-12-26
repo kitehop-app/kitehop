@@ -2,6 +2,7 @@ package link
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"net"
 	"net/netip"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/kitehop-app/kitehop/internal/discovery"
+	"github.com/kitehop-app/kitehop/internal/record"
 	"github.com/kitehop-app/kitehop/internal/wire"
 )
 
@@ -33,11 +35,133 @@ func Address(address string) (string, error) {
 	return net.JoinHostPort(host, p), nil
 }
 
+// The zero slot serializes unknown addresses. A known slot is held only
+// through registration, not for the lifetime of the connection.
+func (m *Manager) claimDial(key slot, automatic bool) (release func(), wait <-chan struct{}) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if old := m.active[key]; old != nil && (automatic || old.client) {
+		return nil, nil
+	}
+	if busy := m.dialing[key]; busy != nil {
+		return nil, busy
+	}
+	done := make(chan struct{})
+	m.dialing[key] = done
+	return func() {
+		m.mu.Lock()
+		delete(m.dialing, key)
+		close(done)
+		m.mu.Unlock()
+	}, nil
+}
+
+func (m *Manager) dialOnce(ctx context.Context, p wire.Purpose, address string, expected *ID, identified func(ID)) error {
+	if !p.Valid() {
+		return errALPN
+	}
+	if p == wire.Result && expected == nil {
+		return ErrPeer
+	}
+	addr, err := Address(address)
+	if err != nil {
+		return err
+	}
+	var key slot
+	if expected != nil {
+		key = slot{*expected, p}
+	}
+	var release, releasePeer func()
+	for {
+		var wait <-chan struct{}
+		release, wait = m.claimDial(key, identified != nil)
+		if wait == nil {
+			break
+		}
+		select {
+		case <-wait:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	if release == nil {
+		return ErrDuplicate
+	}
+	finish := sync.OnceFunc(func() {
+		if releasePeer != nil {
+			releasePeer()
+		}
+		release()
+	})
+	defer finish()
+	d := net.Dialer{Timeout: m.cfg.Timeouts.Connect}
+	raw, err := d.DialContext(ctx, "tcp", addr)
+	if err != nil {
+		return err
+	}
+	cfg := m.tlsConfig(p)
+	if p.Grouped() && expected == nil {
+		// In TLS 1.3 the server proves possession before we send our own
+		// certificate. Stop an alias here: completing a second handshake
+		// would cause the server to replace the original connection too.
+		var peer ID
+		cfg.VerifyConnection = func(cs tls.ConnectionState) error {
+			if err := verifyPeer(cs); err != nil {
+				return err
+			}
+			peer, _ = record.DeviceID(cs.PeerCertificates[0].RawSubjectPublicKeyInfo)
+			return nil
+		}
+		cfg.GetClientCertificate = func(*tls.CertificateRequestInfo) (*tls.Certificate, error) {
+			if identified != nil {
+				identified(peer)
+			}
+			releasePeer, _ = m.claimDial(slot{peer, p}, identified != nil)
+			if releasePeer == nil {
+				return nil, ErrDuplicate
+			}
+			return &m.cert, nil
+		}
+	}
+	return m.run(ctx, raw, p, expected, cfg, finish)
+}
+
 type target struct {
 	peer           ID
 	known, running bool
 	next           time.Time
 	backoff        time.Duration
+}
+
+type service struct{ instance, host string }
+type candidates map[service][]string
+
+// An update replaces the entire advertisement. Ignore excess addresses, but
+// always accept losses and replacements so capacity can be reclaimed.
+func (services candidates) update(e discovery.Event) {
+	key := service{e.Instance, e.Host}
+	if key == (service{}) { // reserved for manual addresses
+		return
+	}
+	switch e.Kind {
+	case discovery.Lost:
+		delete(services, key)
+	case discovery.Found, discovery.Updated:
+		delete(services, key)
+		left := wire.MaxCandidates
+		for _, addrs := range services {
+			left -= len(addrs)
+		}
+		for _, addr := range e.Addresses {
+			if left == 0 {
+				break
+			}
+			if addr.IsValid() && addr.Port() != 0 {
+				services[key] = append(services[key], addr.String())
+				left--
+			}
+		}
+	}
 }
 
 // Dialer maintains sync connections. Discovery loss removes a candidate,
@@ -57,8 +181,10 @@ func (d Dialer) Run(ctx context.Context, events <-chan discovery.Event) error {
 		d.MaxBackoff = time.Minute
 	}
 	d.MaxBackoff = max(d.MinBackoff, d.MaxBackoff)
-	type service struct{ instance, host string }
-	services := make(map[service][]string)
+	if len(d.Manual) > wire.MaxCandidates {
+		return wire.Limit
+	}
+	services := make(candidates)
 	for _, addr := range d.Manual {
 		addr, err := Address(addr)
 		if err != nil {
@@ -87,19 +213,23 @@ func (d Dialer) Run(ctx context.Context, events <-chan discovery.Event) error {
 		for _, addrs := range services {
 			for _, addr := range addrs {
 				wanted[addr] = true
-				if targets[addr] == nil {
-					targets[addr] = &target{backoff: d.MinBackoff}
-				}
+			}
+		}
+		for addr, t := range targets {
+			if !t.running && !wanted[addr] {
+				delete(targets, addr)
+			}
+		}
+		// A lost address can still have a live connection or a queued dial.
+		for addr := range wanted {
+			if targets[addr] == nil && len(targets) < wire.MaxCandidates {
+				targets[addr] = &target{backoff: d.MinBackoff}
 			}
 		}
 		var next time.Time
 		now := time.Now()
 		for addr, t := range targets {
-			if t.running {
-				continue
-			}
-			if !wanted[addr] {
-				delete(targets, addr)
+			if t.running || t.known && t.peer == d.Manager.id {
 				continue
 			}
 			if !t.next.After(now) {
@@ -107,10 +237,14 @@ func (d Dialer) Run(ctx context.Context, events <-chan discovery.Event) error {
 					t.next = now.Add(d.MinBackoff)
 				} else {
 					t.running = true
+					var expected *ID
+					if t.known {
+						expected = &t.peer
+					}
 					wg.Go(func() {
 						r := result{addr: addr}
 						start := time.Now()
-						r.err = d.Manager.dialOnce(ctx, wire.Sync, addr, nil, func(id ID) { r.peer = id; r.known = true })
+						r.err = d.Manager.dialOnce(ctx, wire.Sync, addr, expected, func(id ID) { r.peer = id; r.known = true })
 						r.elapsed = time.Since(start)
 						select {
 						case done <- r:
@@ -136,7 +270,13 @@ func (d Dialer) Run(ctx context.Context, events <-chan discovery.Event) error {
 		case r := <-done:
 			t := targets[r.addr]
 			t.running = false
-			if r.known {
+			switch {
+			case errors.Is(r.err, wire.SameDevice):
+				// Retain the suppression until this address leaves the set.
+				t.peer, t.known = d.Manager.id, true
+			case errors.Is(r.err, ErrPeer):
+				t.known = false // address reassigned; rediscover serially
+			case r.known:
 				t.peer, t.known = r.peer, true
 			}
 			if r.elapsed >= d.MaxBackoff {
@@ -152,19 +292,7 @@ func (d Dialer) Run(ctx context.Context, events <-chan discovery.Event) error {
 				events = nil
 				continue
 			}
-			key := service{event.Instance, event.Host}
-			switch event.Kind {
-			case discovery.Found, discovery.Updated:
-				var addrs []string
-				for _, addr := range event.Addresses {
-					if addr.IsValid() && addr.Port() != 0 {
-						addrs = append(addrs, addr.String())
-					}
-				}
-				services[key] = addrs
-			case discovery.Lost:
-				delete(services, key)
-			}
+			services.update(event)
 		}
 	}
 }

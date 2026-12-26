@@ -2,8 +2,11 @@ package link
 
 import (
 	"crypto/subtle"
+	"errors"
+	"io"
 	"net"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/kitehop-app/kitehop/internal/record"
@@ -15,6 +18,9 @@ func signal(s pb.Signal) *pb.Packet { return &pb.Packet{Body: &pb.Packet_Signal{
 
 func (c *connection) writeDevices(rows map[ID]*device) error {
 	for _, p := range devicePages(rows) {
+		if err := c.ctx.Err(); err != nil {
+			return err
+		}
 		if err := c.stream.Write(p); err != nil {
 			return err
 		}
@@ -23,7 +29,7 @@ func (c *connection) writeDevices(rows map[ID]*device) error {
 }
 
 func (c *connection) receiveDevices(first *pb.Packet, kind batchKind) error {
-	var batch []*pb.Record
+	var batch deviceBatch
 	p := first
 	for {
 		if p == nil {
@@ -37,7 +43,9 @@ func (c *connection) receiveDevices(first *pb.Packet, kind batchKind) error {
 		if page == nil {
 			return wire.Protocol
 		}
-		batch = append(batch, page.Records...)
+		if err := batch.add(c.manager, kind, page.Records); err != nil {
+			return err
+		}
 		if !page.GetMore() {
 			return c.manager.apply(c.ctx, c, batch, kind)
 		}
@@ -47,37 +55,49 @@ func (c *connection) receiveDevices(first *pb.Packet, kind batchKind) error {
 
 func (c *connection) notifyRemoval(d *devices) error {
 	var draining atomic.Bool
+	var drained bool
 	done := make(chan struct{})
 	c.wg.Go(func() {
 		defer close(done)
 		var buf [16384]byte
-		for left := 64 << 10; left > 0; {
+		received := false
+		for left := wire.MaxDrainBytes; left > 0; {
 			n, err := c.conn.Read(buf[:min(left, len(buf))])
-			if err != nil {
-				return
-			}
+			received = received || n > 0
 			if draining.Load() {
 				left -= n
 			}
+			if err != nil {
+				drained = left == 0 || received && err == io.EOF
+				return
+			}
 		}
+		drained = true
 	})
-	if err := c.writeDevices(d.proof(c.manager.cfg.RootID, c.peer, true)); err != nil {
-		return err
-	}
-	if err := c.conn.CloseWrite(); err != nil {
-		return err
-	}
-	if tcp, ok := c.conn.NetConn().(*net.TCPConn); ok {
-		if err := tcp.CloseWrite(); err != nil {
-			return err
+	err := c.writeDevices(d.proof(c.manager.cfg.RootID, c.peer, true))
+	if err == nil {
+		timer := c.closeTimer()
+		err = c.conn.CloseWrite()
+		timer.Stop()
+		if tcp, ok := c.conn.NetConn().(*net.TCPConn); ok && err == nil {
+			err = tcp.CloseWrite()
 		}
+	}
+	// During mutual removal the faster sender can finish its bounded drain
+	// while the other is still writing. Only treat a peer disconnect as a
+	// normal finish if we saw data and reached EOF or the drain limit.
+	if err != nil && !errors.Is(err, syscall.EPIPE) && !errors.Is(err, syscall.ECONNRESET) && !errors.Is(err, syscall.ENOTCONN) {
+		return err
 	}
 	draining.Store(true)
-	if err := c.conn.SetReadDeadline(time.Now().Add(c.manager.cfg.Timeouts.Drain)); err != nil {
-		return err
+	if e := c.conn.SetReadDeadline(time.Now().Add(c.manager.cfg.Timeouts.Drain)); e != nil {
+		return e
 	}
 	<-done
-	return nil
+	if drained {
+		return nil
+	}
+	return err
 }
 
 func (c *connection) authorize() (bool, error) {

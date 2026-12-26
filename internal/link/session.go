@@ -26,6 +26,8 @@ type Event struct {
 
 // A handler must consume Events while sending and exit on ctx.Done().
 // Events are in stream order. The first alignment precedes handler entry.
+// On clean EOF in Pair or Result, Events closes after the last packet and
+// the handler can finish saving before returning.
 type Session struct {
 	Peer         ID
 	PeerSPKI     []byte
@@ -131,9 +133,9 @@ func (c *connection) initial() error {
 }
 
 type input struct {
-	packet                *pb.Packet
-	err                   error
-	fragment, first, last bool
+	packet *pb.Packet
+	err    error
+	key    int // fragment progress when both packet and err are nil
 }
 
 func (c *connection) readLoop(in chan<- input) {
@@ -143,9 +145,17 @@ func (c *connection) readLoop(in chan<- input) {
 		case <-c.ctx.Done():
 		}
 	}
-	c.stream.OnFragment = func(first, last bool) { push(input{fragment: true, first: first, last: last}) }
 	for c.ctx.Err() == nil {
-		p, err := c.stream.Read(true)
+		var key int
+		p, err := c.stream.ReadWithProgress(true, func(prefix []byte, last bool) {
+			if last && len(prefix) <= wire.MaxFragment {
+				return // receive handles single-frame packets
+			}
+			if key == 0 {
+				key = fragmentKey(prefix)
+			}
+			push(input{key: key})
+		})
 		push(input{packet: p, err: err})
 		if err != nil {
 			return
@@ -153,7 +163,11 @@ func (c *connection) readLoop(in chan<- input) {
 	}
 }
 
-func (c *connection) serve() error {
+// During a check allow one extra queue of in-flight packets and the two
+// alignment markers. Overflow must fail rather than block the peer's OK.
+const maxPausedEvents = 2*wire.MaxQueuedEvents + 2
+
+func (c *connection) serve(admitted func()) error {
 	h := c.manager.cfg.Handlers
 	var handler Handler
 	switch c.purpose {
@@ -172,6 +186,10 @@ func (c *connection) serve() error {
 	if c.purpose.Grouped() {
 		if err := c.initial(); err != nil {
 			return err
+		}
+		// Pairing and result queries never become member sessions.
+		if admitted != nil {
+			admitted()
 		}
 	}
 	events := make(chan Event)
@@ -197,11 +215,14 @@ func (c *connection) serve() error {
 		if err := c.ctx.Err(); err != nil {
 			return err
 		}
+		if len(x.events) > maxPausedEvents {
+			return wire.Limit
+		}
 		if x.writing == nil && len(x.control) > 0 {
 			x.writeControl()
 		}
 		var send chan request
-		if !x.paused && x.writing == nil {
+		if x.stage == running && x.writing == nil {
 			if len(x.reports) > 0 {
 				x.write(request{packet: x.reports[0]})
 				x.reports = x.reports[1:]
@@ -215,11 +236,12 @@ func (c *connection) serve() error {
 			out = events
 			next = x.events[0]
 		}
-		if in == nil && len(x.events) == 0 {
-			return io.EOF
+		if in == nil && len(x.events) == 0 && events != nil {
+			close(events)
+			events = nil
 		}
 		read := in
-		if len(x.events) >= 8 || x.paused && x.stage == finishing {
+		if x.stage == running && len(x.events) >= wire.MaxQueuedEvents || x.stage == finishing {
 			read = nil
 		}
 		var tick <-chan time.Time
@@ -253,7 +275,7 @@ func (c *connection) serve() error {
 				x.wait[response] = x.businessNow().Add(d)
 			}
 		case <-c.check:
-			if x.paused {
+			if x.stage != running {
 				x.again = true
 			} else {
 				x.begin(true)
@@ -264,15 +286,17 @@ func (c *connection) serve() error {
 			}
 		case v := <-read:
 			if v.err == io.EOF && !c.purpose.Grouped() {
-				// A committed result can be immediately followed by close_notify.
+				if x.expectDevices { // committed, but no final page
+					return io.ErrUnexpectedEOF
+				}
 				in = nil
 				continue
 			}
 			if v.err != nil {
 				return v.err
 			}
-			if v.fragment {
-				x.fragment(v)
+			if v.packet == nil {
+				x.fragment(v.key)
 				continue
 			}
 			if err := x.receive(v.packet); err != nil {
@@ -286,7 +310,10 @@ func (x *exchange) write(r request) {
 	done := make(chan error, 1)
 	x.writing = done
 	x.wg.Go(func() {
-		err := x.stream.Write(r.packet)
+		err := context.Cause(x.ctx)
+		if err == nil {
+			err = x.stream.Write(r.packet)
+		}
 		if r.done != nil {
 			r.done <- err
 		}

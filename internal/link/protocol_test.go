@@ -2,6 +2,7 @@ package link
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
@@ -99,6 +100,129 @@ func (e *endpoint) authorize() {
 	e.align()
 }
 
+func TestClosedPairWindowAlwaysBusy(t *testing.T) {
+	a, b := peers(t)
+	if err := b.ApplyDevices(t.Context(), remove(t, b.cfg.Key, a.cfg.Key)); err != nil {
+		t.Fatal(err)
+	}
+	b.cfg.Handlers.Pair = nil
+	b.listen(t)
+	for _, client := range []*node{a, b, newNode(t, key(t), nil)} {
+		rawClient(t, client, b, wire.Pair).wantError(wire.Busy)
+	}
+	ungrouped := newNode(t, key(t), nil)
+	ungrouped.cfg.Handlers.Pair = nil
+	ungrouped.listen(t)
+	rawClient(t, a, ungrouped, wire.Pair).wantError(wire.Busy)
+}
+
+func TestSaveAfterPeerClose(t *testing.T) {
+	for _, purpose := range []wire.Purpose{wire.Pair, wire.Result} {
+		t.Run(string(purpose), func(t *testing.T) {
+			root, client := key(t), key(t)
+			a := newNode(t, client, root)
+			b := newNode(t, root, root, add(t, root, root), add(t, root, client))
+			reply := func(ctx context.Context, s *Session) error {
+				result := &pb.PairResult{Status: pb.PairStatus_PAIR_COMMITTED.Enum(), GroupId: group[:]}
+				if err := s.Send(&pb.Packet{Body: &pb.Packet_PairResult{PairResult: result}}); err != nil {
+					return err
+				}
+				rows := devicePages(b.snapshot().rows)[0].GetDevices().Records
+				for i, r := range rows {
+					page := &pb.DevicePage{Records: []*pb.Record{r}, More: proto.Bool(i+1 < len(rows))}
+					if err := s.Send(&pb.Packet{Body: &pb.Packet_Devices{Devices: page}}); err != nil {
+						return err
+					}
+				}
+				return nil
+			}
+			save := func(ctx context.Context, s *Session) error {
+				var rows []*pb.Record
+				for {
+					select {
+					case <-ctx.Done():
+						return ctx.Err()
+					case e, ok := <-s.Events:
+						if !ok {
+							return a.ApplyDevices(ctx, rows...)
+						}
+						if page := e.Packet.GetDevices(); page != nil {
+							rows = append(rows, page.Records...)
+						}
+					}
+				}
+			}
+			a.cfg.Handlers.Pair, a.cfg.Handlers.Result = save, save
+			b.cfg.Handlers.Pair, b.cfg.Handlers.Result = reply, reply
+			b.listen(t)
+			if err := await(t, a.dial(t, b, purpose)); err != nil {
+				t.Fatal(err)
+			}
+			if rows, err := a.cfg.Store.Devices(t.Context()); err != nil || len(rows) != 2 {
+				t.Fatal("Dial returned before save", len(rows), err)
+			}
+		})
+	}
+}
+
+func TestResultCloseBeforeDevices(t *testing.T) {
+	a, b := peers(t)
+	b.cfg.Handlers.Result = func(ctx context.Context, s *Session) error {
+		result := &pb.PairResult{Status: pb.PairStatus_PAIR_COMMITTED.Enum(), GroupId: group[:]}
+		return s.Send(&pb.Packet{Body: &pb.Packet_PairResult{PairResult: result}})
+	}
+	b.listen(t)
+	if err := await(t, a.dial(t, b, wire.Result)); err != io.ErrUnexpectedEOF {
+		t.Fatal(err)
+	}
+}
+
+func TestShutdownCancelsBeforeUnregister(t *testing.T) {
+	a, b := peers(t)
+	b.cfg.Timeouts.Progress = 250 * time.Millisecond
+	entered := make(chan *Session, 1)
+	finish := make(chan struct{})
+	b.cfg.Handlers.Result = func(ctx context.Context, s *Session) error {
+		entered <- s
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-finish:
+			return nil
+		}
+	}
+	left, right := net.Pipe()
+	defer left.Close()
+	defer right.Close()
+	w := &observedWrite{Conn: right}
+	done := make(chan error, 1)
+	go func() { done <- b.run(t.Context(), w, "", nil, nil, nil) }()
+	client := tls.Client(left, a.tlsConfig(wire.Result))
+	if err := client.HandshakeContext(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	s := await(t, entered)
+	w.started = make(chan struct{}, 1)
+	close(finish)
+	// No peer reads the TLS alert. Its write must not postpone handler
+	// cancellation or hold the registration for the TLS default timeout.
+	await(t, w.started)
+	b.mu.Lock()
+	registered := b.open[s.c]
+	b.mu.Unlock()
+	if s.c.ctx.Err() == nil || !registered {
+		t.Fatalf("during shutdown: canceled=%v, registered=%v", s.c.ctx.Err(), registered)
+	}
+	select {
+	case err := <-done:
+		if err != nil || len(b.open) != 0 {
+			t.Fatal(err, len(b.open))
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("stuck on close_notify")
+	}
+}
+
 func TestUnknownWithoutProof(t *testing.T) {
 	_, b := peers(t)
 	b.listen(t)
@@ -121,7 +245,7 @@ func TestInvalidProofKinds(t *testing.T) {
 	b.listen(t)
 	bad := remove(t, a.cfg.Key, key(t))
 	e := rawClient(t, a, b, wire.Sync)
-	e.write(&pb.Packet{Body: &pb.Packet_Devices{Devices: &pb.DevicePage{More: proto.Bool(false), Records: []*pb.Record{bad}}}})
+	e.write(&pb.Packet{Body: &pb.Packet_Devices{Devices: &pb.DevicePage{More: proto.Bool(true), Records: []*pb.Record{bad}}}})
 	e.read()
 	e.wantError(wire.Record)
 	stranger := newNode(t, key(t), nil)
@@ -129,7 +253,7 @@ func TestInvalidProofKinds(t *testing.T) {
 	e.groupProof()
 	e.read()
 	e.write(signal(pb.Signal_SIGNAL_MEMBER_OK))
-	e.write(&pb.Packet{Body: &pb.Packet_Devices{Devices: &pb.DevicePage{More: proto.Bool(false), Records: []*pb.Record{bad}}}})
+	e.write(&pb.Packet{Body: &pb.Packet_Devices{Devices: &pb.DevicePage{More: proto.Bool(true), Records: []*pb.Record{bad}}}})
 	e.wantError(wire.Record)
 	if len(b.Members().Removed) != 0 {
 		t.Fatal("accepted invalid proof")
@@ -264,6 +388,54 @@ func TestPeriodicAndCrossedCheck(t *testing.T) {
 	}
 }
 
+func TestMutualRemovalUnequalProofs(t *testing.T) {
+	a, b := peers(t)
+	keep := make([]ID, 12000)
+	for i := range keep {
+		binary.BigEndian.PutUint64(keep[i][24:], uint64(i))
+	}
+	if err := b.ApplyDevices(t.Context(), remove(t, b.cfg.Key, a.cfg.Key, keep...)); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.ApplyDevices(t.Context(), remove(t, a.cfg.Key, b.cfg.Key)); err != nil {
+		t.Fatal(err)
+	}
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	b.address = l.Addr().String()
+	done := make(chan error, 1)
+	go func() {
+		raw, err := l.Accept()
+		if err == nil {
+			// Keep most of the large notice outside the TCP send buffer.
+			raw.(*net.TCPConn).SetWriteBuffer(4096)
+			err = b.run(t.Context(), raw, "", nil, nil, nil)
+		}
+		done <- err
+	}()
+	e := rawClient(t, a, b, wire.Sync)
+	for _, p := range devicePages(a.snapshot().proof(a.cfg.RootID, b.id, true)) {
+		e.write(p)
+	}
+	if err := e.conn.CloseWrite(); err != nil {
+		t.Fatal(err)
+	}
+	tcp := e.conn.NetConn().(*net.TCPConn)
+	if err := tcp.CloseWrite(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.CopyN(io.Discard, e.conn, wire.MaxDrainBytes); err != nil {
+		t.Fatal(err)
+	}
+	tcp.Close()
+	if err := await(t, done); err != nil || b.Members().Removed[b.id] {
+		t.Fatal("mutual removal", err)
+	}
+}
+
 func TestRemovalHalfClose(t *testing.T) {
 	a, b := peers(t)
 	if err := b.ApplyDevices(t.Context(), remove(t, b.cfg.Key, a.cfg.Key)); err != nil {
@@ -293,7 +465,25 @@ func TestRemovalHalfClose(t *testing.T) {
 func TestPeerCertificateAndALPN(t *testing.T) {
 	a, b := peers(t)
 	b.listen(t)
-	for _, protos := range [][]string{nil, {"kitehop/2.0/sync"}, {string(wire.File), string(wire.Sync)}} {
+	for _, protos := range [][]string{
+		{"kitehop/1.12/sync", "kitehop/1.1/sync", string(wire.Sync)},
+		{string(wire.Sync), "kitehop/1.2/sync"},
+	} {
+		cfg := a.tlsConfig(wire.Sync)
+		cfg.NextProtos = protos
+		conn, err := tls.Dial("tcp", b.address, cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := conn.ConnectionState().NegotiatedProtocol; got != string(wire.Sync) {
+			t.Fatalf("negotiated %q", got)
+		}
+		conn.Close()
+	}
+	for _, protos := range [][]string{
+		nil, {"kitehop/2.0/sync"}, {"kitehop/1.2/sync"}, {string(wire.File), string(wire.Sync)},
+		{"kitehop/1.2/file", string(wire.Sync)}, {"kitehop/1.x/sync", string(wire.Sync)},
+	} {
 		cfg := a.tlsConfig(wire.Sync)
 		cfg.NextProtos = protos
 		conn, err := tls.Dial("tcp", b.address, cfg)

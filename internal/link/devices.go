@@ -30,8 +30,9 @@ func (d *device) packetRecord() *pb.Record {
 
 // Published snapshots, including their record bytes, are immutable.
 type devices struct {
-	rows map[ID]*device
-	keys map[ID][]byte
+	rows  map[ID]*device
+	keys  map[ID][]byte
+	bytes int
 	members.Result
 }
 
@@ -75,40 +76,69 @@ func parseDevice(group [16]byte, raw *pb.Record) (*device, *record.Record, error
 	return d, r, nil
 }
 
+type pendingDevice struct {
+	*device
+	signed *record.Record
+	size   int
+}
+
+type deviceBatch struct {
+	items []pendingDevice
+	bytes int
+}
+
+// Decode each page immediately. The signing key may arrive on a later page.
+func (b *deviceBatch) add(m *Manager, kind batchKind, raw []*pb.Record) error {
+	if len(raw) > wire.MaxDeviceRecords-len(b.items) {
+		return wire.Limit
+	}
+	for _, p := range raw {
+		size := proto.Size(p)
+		if size > wire.MaxDeviceBytes-b.bytes {
+			return wire.Limit
+		}
+		d, r, err := parseDevice(m.cfg.GroupID, p)
+		if err != nil {
+			return err
+		}
+		if d.row.Kind == store.DeviceRemove && (kind == additions || kind == removal && d.target != m.id) {
+			return wire.Record
+		}
+		b.items = append(b.items, pendingDevice{d, r, size})
+		b.bytes += size
+	}
+	return nil
+}
+
 // Verify every supplied copy, even when its header is already known. Keys
 // learned in the batch cannot grant authority until the graph is checked.
-func (m *Manager) merge(raw []*pb.Record, kind batchKind) (*devices, []store.Record, error) {
-	next := &devices{rows: maps.Clone(m.state.rows), keys: maps.Clone(m.state.keys)}
+func (m *Manager) merge(batch deviceBatch, kind batchKind) (*devices, []store.Record, error) {
+	next := &devices{rows: maps.Clone(m.state.rows), keys: maps.Clone(m.state.keys), bytes: m.state.bytes}
 	var fresh []store.Record
-	var verify []*record.Record
 	var selfAdd, notice bool
-	for _, b := range raw {
-		d, r, err := parseDevice(m.cfg.GroupID, b)
-		if err != nil {
-			return nil, nil, err
-		}
+	for _, d := range batch.items {
 		if d.row.Kind == store.DeviceAdd {
 			next.keys[d.target] = d.spki
 			if d.target == m.cfg.RootID && d.row.Author == d.target {
 				selfAdd = true
 			}
 		} else {
-			if kind == additions || kind == removal && d.target != m.id {
-				return nil, nil, wire.Record
-			}
 			notice = true
 		}
-		verify = append(verify, r)
 		if next.rows[d.row.ID] == nil {
-			next.rows[d.row.ID] = d
+			if len(next.rows) >= wire.MaxDeviceRecords || d.size > wire.MaxDeviceBytes-next.bytes {
+				return nil, nil, wire.Limit
+			}
+			next.rows[d.row.ID] = d.device
+			next.bytes += d.size
 			fresh = append(fresh, d.row)
 		}
 	}
 	if kind == removal && !notice || kind == full && !selfAdd {
 		return nil, nil, wire.Record
 	}
-	for _, r := range verify {
-		if r.Verify(next.keys[ID(r.Header().DeviceId)]) != nil {
+	for _, d := range batch.items {
+		if d.signed.Verify(next.keys[d.row.Author]) != nil {
 			return nil, nil, wire.Record
 		}
 	}
@@ -139,21 +169,45 @@ func (m *Manager) merge(raw []*pb.Record, kind batchKind) (*devices, []store.Rec
 // ApplyDevices is the write path for local device changes, including the
 // initial root self-add. Validation and publication are serialized with peers.
 func (m *Manager) ApplyDevices(ctx context.Context, records ...*pb.Record) error {
-	return m.apply(ctx, nil, records, local)
-}
-
-func (m *Manager) apply(ctx context.Context, source *connection, records []*pb.Record, kind batchKind) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
 	if m.cfg.Store == nil {
 		return wire.Membership
 	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	next, rows, err := m.merge(records, kind)
+	var batch deviceBatch
+	if err := batch.add(m, local, records); err != nil {
+		return err
+	}
+	return m.apply(ctx, nil, batch, local)
+}
+
+func (m *Manager) apply(ctx context.Context, source *connection, batch deviceBatch, kind batchKind) error {
+	m.mu.Lock()
+	err := m.applyLocked(ctx, source, batch, kind)
+	m.mu.Unlock()
+	if kind == full && err == wire.Membership {
+		// The source is paused. Report loss of its path without holding the
+		// manager lock; a concurrent writer makes the report best effort.
+		source.stream.Report(err)
+		source.revoke()
+	}
+	return err
+}
+
+func (m *Manager) applyLocked(ctx context.Context, source *connection, batch deviceBatch, kind batchKind) error {
+	if m.cfg.Store == nil {
+		return wire.Membership
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	next, rows, err := m.merge(batch, kind)
 	if err != nil {
 		return err
+	}
+	if kind == additions && (!next.Current[m.id] || !next.Current[source.peer]) {
+		return wire.Membership
 	}
 	if len(rows) == 0 {
 		return nil
@@ -161,18 +215,31 @@ func (m *Manager) apply(ctx context.Context, source *connection, records []*pb.R
 	if err = m.cfg.Store.Save(ctx, rows...); err != nil {
 		return err
 	}
-	m.state = next
 	for c := range m.open {
+		if c.purpose.Grouped() && next.Current[c.peer] {
+			c.member = true
+		}
 		if c == source {
 			continue
 		}
 		if !c.allowed(next) {
-			c.stop(wire.Membership)
+			c.revoke()
 		} else if c.purpose.Grouped() {
 			c.trigger()
 		}
 	}
+	m.state = next
+	if kind == full && !source.allowed(next) {
+		return wire.Membership
+	}
 	return nil
+}
+
+func (c *connection) revoke() {
+	// Cancellation callbacks are asynchronous. Interrupt even a blocked TLS
+	// write before returning to the caller that revoked access.
+	c.stop(wire.Membership)
+	c.conn.NetConn().Close()
 }
 
 func (m *Manager) snapshot() *devices {
@@ -254,14 +321,32 @@ func (m *Manager) Confirmations(peer ID) []ID {
 	return sortedIDs(m.confirmed[peer])
 }
 
-func (c *connection) confirm(ids []ID) {
+func (c *connection) confirm(ids []ID) error {
 	m := c.manager
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.confirmed[c.peer] == nil {
-		m.confirmed[c.peer] = make(map[ID]bool)
+	prior := m.confirmed[c.peer]
+	// The stream has already checked uniqueness across pages. Check the
+	// whole union before publishing even the first new confirmation.
+	fresh := 0
+	for _, id := range ids {
+		if !prior[id] {
+			fresh++
+		}
+	}
+	if fresh == 0 {
+		return nil
+	}
+	if fresh > wire.MaxDeviceRecords-len(prior) || fresh > wire.MaxConfirmations-m.confirmationCount {
+		return wire.Limit
+	}
+	if prior == nil {
+		prior = make(map[ID]bool)
+		m.confirmed[c.peer] = prior
 	}
 	for _, id := range ids {
-		m.confirmed[c.peer][id] = true
+		prior[id] = true
 	}
+	m.confirmationCount += fresh
+	return nil
 }

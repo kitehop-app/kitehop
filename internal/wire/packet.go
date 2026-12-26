@@ -12,12 +12,10 @@ import (
 type Purpose string
 
 const (
-	Sync       Purpose = "kitehop/1.0/sync"
-	File       Purpose = "kitehop/1.0/file"
-	Pair       Purpose = "kitehop/1.0/pair"
-	Result     Purpose = "kitehop/1.0/result"
-	MaxDevices         = 256
-	MaxEntries         = 4096
+	Sync   Purpose = "kitehop/1.0/sync"
+	File   Purpose = "kitehop/1.0/file"
+	Pair   Purpose = "kitehop/1.0/pair"
+	Result Purpose = "kitehop/1.0/result"
 )
 
 func (k Purpose) Valid() bool   { return k == Sync || k == File || k == Pair || k == Result }
@@ -150,12 +148,12 @@ func Validate(k Purpose, p *pb.Packet) error {
 	case *pb.Packet_FileRequest:
 		ok = k == File && len(b.FileRequest.GetRecordId()) == 32
 	case *pb.Packet_FileManifest:
-		if k == File && len(b.FileManifest) > 8388616 {
+		if k == File && len(b.FileManifest) > maxFileManifest {
 			return Limit
 		}
 		ok = k == File
 	case *pb.Packet_FileBlock:
-		if k == File && len(b.FileBlock) > 4<<20 {
+		if k == File && len(b.FileBlock) > maxFileBlock {
 			return Limit
 		}
 		ok = k == File
@@ -177,12 +175,17 @@ const (
 )
 
 type cursor struct {
-	last  []byte
-	logID [16]byte
-	seen  map[[32]byte]bool
+	last             []byte
+	logID            [16]byte
+	seen             map[[32]byte]bool
+	count, wireBytes int
 }
 
 func (m *lists) accept(p *pb.Packet) error {
+	return m.acceptSize(p, proto.Size(p))
+}
+
+func (m *lists) acceptSize(p *pb.Packet, size int) error {
 	var key pb.IdPurpose
 	var n int
 	var more bool
@@ -205,6 +208,19 @@ func (m *lists) accept(p *pb.Packet) error {
 		}
 	} else if n == 0 || key == pb.IdPurpose_IDS_LOG && c.logID != [16]byte(p.GetIds().LogId) {
 		return Protocol
+	}
+	switch key {
+	case devices:
+		if n > MaxDeviceRecords-c.count || size > maxDeviceWireBytes-c.wireBytes ||
+			more && (n == MaxDeviceRecords-c.count || size == maxDeviceWireBytes-c.wireBytes) {
+			return Limit
+		}
+		c.count += n
+		c.wireBytes += size
+	case pb.IdPurpose_IDS_LOG:
+		if n > maxLogIDs-len(c.seen) || more && n == maxLogIDs-len(c.seen) {
+			return Limit
+		}
 	}
 	for i := 0; i < n; i++ {
 		var id []byte

@@ -86,7 +86,10 @@ func newNode(t *testing.T, k, root *record.Key, rows ...*pb.Record) *node {
 		}
 		for {
 			select {
-			case e := <-s.Events:
+			case e, ok := <-s.Events:
+				if !ok {
+					return nil
+				}
 				select {
 				case o.events <- e:
 				case <-ctx.Done():
@@ -266,8 +269,11 @@ func TestStalePath(t *testing.T) {
 	if !errors.Is(err, wire.RemoteError{Code: wire.Membership}) {
 		t.Fatal(err)
 	}
-	if len(x.entered)+len(y.entered) != 0 || !x.Members().Ever[b.ID()] || x.Members().Current[b.ID()] {
-		t.Fatal("stale path granted access")
+	if len(x.entered)+len(y.entered) != 0 || x.Members().Ever[b.ID()] || x.AuthorKey(b.ID()) != nil {
+		t.Error("stale path published")
+	}
+	if rows, err := x.cfg.Store.Devices(t.Context()); err != nil || len(rows) != 3 {
+		t.Fatalf("stale path persisted: %d rows, %v", len(rows), err)
 	}
 }
 

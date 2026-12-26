@@ -5,8 +5,10 @@ import (
 	"encoding/binary"
 	"errors"
 	"io"
+	"net"
 	"testing"
 	"testing/iotest"
+	"time"
 
 	pb "github.com/kitehop-app/kitehop/proto/kitehop/v1"
 	"google.golang.org/protobuf/proto"
@@ -60,6 +62,27 @@ func TestFrameErrors(t *testing.T) {
 	_, err := readFrames(bytes.NewReader(buf.Bytes()[:last+4]), nil)
 	if !errors.Is(err, Limit) {
 		t.Fatal(err)
+	}
+}
+
+func TestRemoteErrorCodes(t *testing.T) {
+	a, b := net.Pipe()
+	defer a.Close()
+	defer b.Close()
+	s := New(a, Sync, time.Second)
+	for _, code := range []pb.ErrorCode{0, -1, 11, 256, pb.ErrorCode_ERROR_PROTOCOL, pb.ErrorCode_ERROR_FILE} {
+		data, err := proto.Marshal(&pb.Packet{Body: &pb.Packet_Error{Error: code}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		go writeFrames(b, data)
+		var want error = Protocol
+		if code == pb.ErrorCode_ERROR_PROTOCOL || code == pb.ErrorCode_ERROR_FILE {
+			want = RemoteError{Code(code)}
+		}
+		if _, err := s.Read(false); err != want {
+			t.Fatalf("code %d: got %v, want %v", code, err, want)
+		}
 	}
 }
 

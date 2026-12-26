@@ -7,6 +7,7 @@ import (
 	"crypto/x509"
 	"errors"
 	"math/big"
+	"strings"
 	"time"
 
 	"github.com/kitehop-app/kitehop/internal/record"
@@ -61,9 +62,20 @@ func (m *Manager) tlsConfig(purpose wire.Purpose) *tls.Config {
 		cfg.NextProtos = []string{string(purpose)}
 	} else {
 		cfg.ClientAuth = tls.RequireAnyClientCert
+		// TLS selects the first common entry in server order. Keep newer
+		// minor versions first within each purpose.
 		cfg.NextProtos = []string{string(wire.Sync), string(wire.File), string(wire.Pair), string(wire.Result)}
 		cfg.GetConfigForClient = func(hello *tls.ClientHelloInfo) (*tls.Config, error) {
-			if len(hello.SupportedProtos) != 1 || !wire.Purpose(hello.SupportedProtos[0]).Valid() {
+			var purpose string
+			for _, offer := range hello.SupportedProtos {
+				rest, ok := strings.CutPrefix(offer, "kitehop/1.")
+				minor, name, _ := strings.Cut(rest, "/")
+				if !ok || minor == "" || strings.Trim(minor, "0123456789") != "" || name == "" || purpose != "" && name != purpose {
+					return nil, errALPN
+				}
+				purpose = name
+			}
+			if purpose == "" {
 				return nil, errALPN
 			}
 			return nil, nil

@@ -5,6 +5,7 @@ import (
 
 	"github.com/kitehop-app/kitehop/internal/wire"
 	pb "github.com/kitehop-app/kitehop/proto/kitehop/v1"
+	"google.golang.org/protobuf/encoding/protowire"
 )
 
 const (
@@ -14,10 +15,11 @@ const (
 	fileResponse = -4
 )
 
+// The phase names the next input. Pending output is already in control.
 type phase int
 
 const (
-	sending phase = iota
+	running phase = iota
 	pages
 	ack
 	finishing
@@ -34,9 +36,10 @@ type exchange struct {
 	control, reports               []*pb.Packet
 	reported                       map[ID]bool
 	confirming                     []ID
-	paused, again                  bool
+	again                          bool
 	stage                          phase
-	batch                          []*pb.Record
+	batch                          deviceBatch
+	pairGroup                      [16]byte
 	startedPause, period, checkDue time.Time
 	wait                           map[int]time.Time
 	inFlight, expectDevices        bool
@@ -51,14 +54,14 @@ func (x *exchange) schedule() {
 }
 
 func (x *exchange) businessNow() time.Time {
-	if x.paused {
+	if x.stage != running {
 		return x.startedPause
 	}
 	return time.Now()
 }
 
 func (x *exchange) deadline() time.Time {
-	if x.paused {
+	if x.stage != running {
 		return x.checkDue
 	}
 	due := x.period
@@ -74,7 +77,7 @@ func (x *exchange) deadline() time.Time {
 }
 
 func (x *exchange) expire() error {
-	if x.paused {
+	if x.stage != running {
 		return wire.Timeout
 	}
 	now := time.Now()
@@ -87,27 +90,65 @@ func (x *exchange) expire() error {
 	return nil
 }
 
-func (x *exchange) fragment(v input) {
+// A prefix is only a progress hint. Do not decode or apply an incomplete
+// page. ID lists share a packet type but have independent deadlines.
+func fragmentKey(b []byte) int {
+	ids := false
+	for len(b) > 0 {
+		num, typ, n := protowire.ConsumeTag(b)
+		if n < 0 {
+			return 0
+		}
+		b = b[n:]
+		if ids && num == 1 && typ == protowire.VarintType {
+			v, n := protowire.ConsumeVarint(b)
+			if n > 0 && v >= 1 && v <= uint64(pb.IdPurpose_IDS_FILES) {
+				return int(v)
+			}
+			return 0
+		}
+		if !ids && typ == protowire.BytesType {
+			switch num {
+			case 4:
+				return devicePage
+			case 12:
+				return logPage
+			case 13:
+				size, n := protowire.ConsumeVarint(b)
+				if n < 0 || size > wire.MaxPacket {
+					return 0
+				}
+				b, ids = b[n:min(len(b), n+int(size))], true
+				continue
+			case 16, 17:
+				return fileResponse
+			}
+		}
+		n = protowire.ConsumeFieldValue(num, typ, b)
+		if n < 0 {
+			return 0
+		}
+		b = b[n:]
+	}
+	return 0
+}
+
+func (x *exchange) fragment(key int) {
 	if !x.client && x.purpose.Grouped() {
 		x.schedule()
 	}
-	if v.first && v.last {
-		return
-	}
 	until := time.Now().Add(x.limits.Progress)
-	if x.paused {
-		if !x.checkDue.IsZero() && x.inFlight {
+	if x.stage != running {
+		// One packet may already have been in flight when we paused.
+		if x.stage == pages && !x.checkDue.IsZero() && (x.inFlight || key == devicePage) {
 			x.checkDue = until
 		}
 		return
 	}
-	if _, ok := x.wait[fileResponse]; ok {
-		x.wait[fileResponse] = until
+	if _, ok := x.wait[key]; ok {
+		x.wait[key] = until
 	}
-	if _, ok := x.wait[devicePage]; ok {
-		x.wait[devicePage] = until
-	}
-	if x.expectDevices {
+	if key == devicePage && x.expectDevices {
 		x.wait[response] = until
 	}
 }
@@ -129,24 +170,20 @@ func (x *exchange) sent(p *pb.Packet) {
 }
 
 func (x *exchange) begin(request bool) {
-	x.paused = true
+	x.stage = pages
 	x.startedPause = time.Now()
 	x.events = append(x.events, Event{Kind: AlignStart})
 	x.inFlight = true
 	if x.client {
-		x.stage = sending
 		x.control = devicePages(x.manager.snapshot().rows)
-	} else {
-		x.stage = pages
-		if request {
-			x.control = []*pb.Packet{signal(pb.Signal_SIGNAL_CHECK_DEVICES)}
-		}
+	} else if request {
+		x.control = []*pb.Packet{signal(pb.Signal_SIGNAL_CHECK_DEVICES)}
 	}
 }
 
 func (x *exchange) finish() {
 	x.checkDue = time.Time{}
-	x.paused = false
+	x.stage = running
 	d := time.Since(x.startedPause)
 	for k, t := range x.wait {
 		x.wait[k] = t.Add(d)
@@ -164,18 +201,12 @@ func (x *exchange) writeControl() {
 	p := x.control[0]
 	x.control = x.control[1:]
 	if len(x.control) == 0 {
-		switch {
-		case x.stage == finishing:
+		if x.stage == finishing {
 			x.after = x.finish
-		case p.GetDevices() != nil && x.client:
-			x.stage = pages
-		case p.GetSignal() != pb.Signal_SIGNAL_CHECK_DEVICES:
-			x.stage = ack
-		}
-		if x.after == nil {
+		} else {
 			stage, start := x.stage, x.startedPause
 			x.after = func() {
-				if x.paused && x.startedPause == start && x.stage == stage && x.checkDue.IsZero() {
+				if x.startedPause == start && x.stage == stage && x.checkDue.IsZero() {
 					x.checkDue = time.Now().Add(x.limits.Progress)
 				}
 			}
@@ -185,19 +216,21 @@ func (x *exchange) writeControl() {
 }
 
 func (x *exchange) devices(page *pb.DevicePage) error {
-	if !x.paused {
+	if x.stage == running {
 		if x.client {
 			return wire.Protocol
 		}
 		x.begin(false)
 	}
-	if x.stage != pages {
+	if x.stage != pages || x.client && len(x.control) != 0 {
 		return wire.Protocol
 	}
 	// A spontaneous first page supersedes an unsent probe.
 	x.control = nil
-	x.batch = append(x.batch, page.Records...)
-	x.inFlight = true
+	if err := x.batch.add(x.manager, full, page.Records); err != nil {
+		return err
+	}
+	x.inFlight = false
 	if page.GetMore() {
 		x.checkDue = time.Now().Add(x.limits.Progress)
 		return nil
@@ -206,11 +239,11 @@ func (x *exchange) devices(page *pb.DevicePage) error {
 	if err := x.manager.apply(x.ctx, x.connection, x.batch, full); err != nil {
 		return err
 	}
-	x.batch = nil
+	x.batch = deviceBatch{}
 	if err := x.requireMembers(); err != nil {
 		return err
 	}
-	x.stage = sending
+	x.stage = ack
 	if x.client {
 		x.control = []*pb.Packet{signal(pb.Signal_SIGNAL_DEVICES_OK)}
 	} else {
@@ -221,17 +254,14 @@ func (x *exchange) devices(page *pb.DevicePage) error {
 
 func (x *exchange) receive(p *pb.Packet) error {
 	if x.purpose.Grouped() {
-		switch p.GetSignal() {
-		case pb.Signal_SIGNAL_CHECK_DEVICES:
-			if !x.client || x.paused && (x.stage == ack || len(x.batch) > 0) {
-				return wire.Protocol
-			}
-			if !x.paused {
-				x.begin(true)
-			}
-			return nil
-		case pb.Signal_SIGNAL_DEVICES_OK:
-			if !x.paused || x.stage != ack {
+		if !x.client {
+			x.schedule()
+		}
+		if d := p.GetDevices(); d != nil {
+			return x.devices(d)
+		}
+		if p.GetSignal() == pb.Signal_SIGNAL_DEVICES_OK {
+			if x.stage != ack || len(x.control) != 0 {
 				return wire.Protocol
 			}
 			if err := x.requireMembers(); err != nil {
@@ -246,14 +276,20 @@ func (x *exchange) receive(p *pb.Packet) error {
 			}
 			return nil
 		}
-		if d := p.GetDevices(); d != nil {
-			return x.devices(d)
+		// Crossed probes and business packets can only precede the first
+		// peer page, even if our reply has not reached the writer yet.
+		if x.stage != running && (x.stage != pages || len(x.batch.items) != 0) {
+			return wire.Protocol
 		}
-		if x.paused {
-			if x.stage == ack || len(x.batch) != 0 || !x.client && x.stage == sending {
+		x.inFlight = false
+		if p.GetSignal() == pb.Signal_SIGNAL_CHECK_DEVICES {
+			if !x.client {
 				return wire.Protocol
 			}
-			x.inFlight = false
+			if x.stage == running {
+				x.begin(true)
+			}
+			return nil
 		}
 	}
 	var key int
@@ -274,14 +310,20 @@ func (x *exchange) receive(p *pb.Packet) error {
 		}
 	}
 	if key == int(pb.IdPurpose_IDS_REMOVALS_APPLIED) {
-		for _, id := range p.GetIds().RecordIds {
+		ids := p.GetIds().RecordIds
+		left := wire.MaxDeviceRecords - len(x.confirming)
+		if len(ids) > left || more && len(ids) == left {
+			return wire.Limit
+		}
+		for _, id := range ids {
 			x.confirming = append(x.confirming, ID(id))
 		}
-		if !more {
-			x.confirm(x.confirming)
-			x.confirming = nil
+		if more {
+			return nil
 		}
-		return nil
+		err := x.confirm(x.confirming)
+		x.confirming = nil
+		return err
 	}
 	if x.purpose.Grouped() && reserved(p) {
 		return wire.Protocol
@@ -295,10 +337,30 @@ func (x *exchange) receive(p *pb.Packet) error {
 		}
 	}
 	if !x.purpose.Grouped() {
-		x.expectDevices = p.GetPairResult().GetStatus() == pb.PairStatus_PAIR_COMMITTED || p.GetDevices().GetMore()
-		x.wait[response] = time.Now().Add(x.limits.Progress)
-		if x.purpose == wire.Pair && (x.client && p.GetPairMatched() != nil || !x.client && p.GetPairNonce() != nil) {
+		if result := p.GetPairResult(); result.GetStatus() == pb.PairStatus_PAIR_COMMITTED {
+			x.pairGroup = [16]byte(result.GroupId)
+			x.expectDevices = true
+		} else if page := p.GetDevices(); page != nil {
+			if !x.expectDevices {
+				return wire.Protocol
+			}
+			for _, r := range page.Records {
+				if _, _, err := parseDevice(x.pairGroup, r); err != nil {
+					return err
+				}
+			}
+			x.expectDevices = page.GetMore()
+		} else {
+			x.expectDevices = false
+		}
+		switch {
+		case x.client && !x.expectDevices && (p.GetPairResult() != nil || p.GetDevices() != nil):
+			// No further response is due while the handler saves the result.
+			delete(x.wait, response)
+		case x.purpose == wire.Pair && (x.client && p.GetPairMatched() != nil || !x.client && p.GetPairNonce() != nil):
 			x.wait[response] = x.started.Add(x.limits.Human)
+		default:
+			x.wait[response] = time.Now().Add(x.limits.Progress)
 		}
 	}
 	x.events = append(x.events, Event{Kind: Packet, Packet: p})
