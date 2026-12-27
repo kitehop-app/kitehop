@@ -1,0 +1,154 @@
+package browser
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"mime"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/kitehop-app/kitehop/internal/discovery"
+	"github.com/kitehop-app/kitehop/internal/record"
+	"github.com/kitehop-app/kitehop/internal/store"
+)
+
+// LocalTransport connects the window and tray to the same private service.
+func LocalTransport(dir string) *http.Transport {
+	socket := filepath.Join(dir, "local", "api.sock")
+	return &http.Transport{
+		DisableCompression:    true,
+		ResponseHeaderTimeout: 20 * time.Second,
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			info, err := os.Lstat(socket)
+			if err != nil || info.Mode().Type() != os.ModeSocket {
+				return nil, errors.New("browser: no local service socket")
+			}
+			// Use the same private-directory and ownership checks as the CLI,
+			// including the protected directory ACL on Windows.
+			f, err := store.OpenLockFile(filepath.Join(dir, "local", "service.lock"))
+			if err != nil {
+				return nil, err
+			}
+			f.Close()
+			return new(net.Dialer).DialContext(ctx, "unix", socket)
+		},
+	}
+}
+
+func allowed(method, path string) bool {
+	switch method + " " + path {
+	case "GET /status", "GET /addresses", "GET /events", "GET /messages", "GET /archives",
+		"POST /init", "POST /add", "POST /join", "POST /rejoin", "POST /rejoin/abandon",
+		"POST /answer", "POST /connect", "POST /messages":
+		return true
+	}
+	if method != "DELETE" {
+		return false
+	}
+	resource, id, ok := strings.Cut(strings.TrimPrefix(path, "/"), "/")
+	if !ok || len(id) > 64 || strings.Trim(id, "0123456789abcdefABCDEF") != "" {
+		return false
+	}
+	return resource == "devices" && len(id) == 64 || resource == "messages" && len(id) >= 8
+}
+
+func (s *Server) proxy(w http.ResponseWriter, r *http.Request) {
+	path := strings.TrimPrefix(r.URL.Path, "/api")
+	if !allowed(r.Method, path) || r.URL.RawQuery != "" && (r.Method != "GET" || path != "/messages") {
+		fail(w, 404, "not_found")
+		return
+	}
+	addresses := path == "/addresses"
+	if addresses {
+		path = "/status"
+	}
+	var body io.Reader
+	if r.Method == "POST" && r.ContentLength != 0 {
+		const limit = 6*record.MaxTextSize + 4096
+		if r.ContentLength > limit {
+			fail(w, 413, "input")
+			return
+		}
+		body = r.Body
+		// A streaming endpoint can act before consuming its request.
+		// Validate unknown lengths before forwarding any bytes to it.
+		if r.ContentLength < 0 {
+			data, err := io.ReadAll(io.LimitReader(r.Body, limit+1))
+			if err != nil {
+				fail(w, 400, "input")
+				return
+			}
+			if len(data) > limit {
+				fail(w, 413, "input")
+				return
+			}
+			body = bytes.NewReader(data)
+		}
+	}
+	// No host, cookies or authorization headers cross this boundary.
+	req, err := http.NewRequestWithContext(r.Context(), r.Method, "http://localhost"+path, body)
+	if err != nil {
+		fail(w, 400, "input")
+		return
+	}
+	req.URL.RawQuery = r.URL.RawQuery
+	if body != nil && r.ContentLength > 0 {
+		req.ContentLength = r.ContentLength
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := s.transport.RoundTrip(req)
+	if err != nil {
+		fail(w, 503, "service")
+		return
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 && resp.StatusCode < 400 {
+		fail(w, 502, "service")
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if addresses && resp.StatusCode == http.StatusOK {
+		var status struct {
+			Address string `json:"address"`
+		}
+		if json.NewDecoder(resp.Body).Decode(&status) != nil {
+			fail(w, 502, "service")
+			return
+		}
+		list := []string{}
+		for _, addr := range discovery.JoinAddresses(status.Address) {
+			list = append(list, addr.String())
+		}
+		json.NewEncoder(w).Encode(map[string][]string{"addresses": list})
+		return
+	}
+	if kind, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type")); kind == "application/x-ndjson" {
+		w.Header().Set("Content-Type", kind)
+		w.WriteHeader(resp.StatusCode)
+		if http.NewResponseController(w).Flush() == nil {
+			io.Copy(immediate{w}, resp.Body)
+		}
+		return
+	}
+	w.WriteHeader(resp.StatusCode)
+	if _, err := io.Copy(w, resp.Body); err == nil && path == "/status" && resp.StatusCode == http.StatusOK {
+		s.ready.Store(true)
+	}
+}
+
+type immediate struct{ w http.ResponseWriter }
+
+func (d immediate) Write(b []byte) (int, error) {
+	n, err := d.w.Write(b)
+	if err == nil {
+		err = http.NewResponseController(d.w).Flush()
+	}
+	return n, err
+}

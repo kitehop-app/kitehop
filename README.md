@@ -8,7 +8,13 @@ Send files, text and images between your own devices.
 
 The first version targets Windows, macOS and Linux. iOS, iPadOS and Android are planned.
 
-**Early development.** The command line currently supports text. With Go installed, run `go install ./cmd/kitehop` from this checkout on each computer.
+**Early development.** The command line and desktop interface currently support text. With Go installed, run `go install ./cmd/kitehop` from this checkout on each computer.
+
+## Try the interface from source
+
+Run `npm ci --prefix web` and `npm run build --prefix web` from the project root. Run `kitehop devices` to start the local service.
+
+- In a browser, run `go run ./cmd/kitehop-web`. Open the printed link within one minute. It signs you in once, so keep it private. Press Ctrl+C to close the browser session.
 
 ## Connect two computers
 
@@ -26,7 +32,13 @@ KiteHop 用来在你自己的多台设备之间互传文件、文字和图片。
 
 第一版支持 Windows、macOS 和 Linux，之后会做 iOS、iPadOS 和 Android。
 
-**目前处于早期开发阶段**，命令行已支持文字互传。安装 Go 后，在每台电脑的源码目录运行 `go install ./cmd/kitehop`。
+**目前处于早期开发阶段**，命令行和桌面界面已支持文字互传。安装 Go 后，在每台电脑的源码目录运行 `go install ./cmd/kitehop`。
+
+## 从源码试用界面
+
+在项目根目录依次运行 `npm ci --prefix web` 和 `npm run build --prefix web`。用 `kitehop devices` 启动本机服务。
+
+- 浏览器版运行 `go run ./cmd/kitehop-web`，在一分钟内打开终端显示的链接。链接包含一次性登录凭据，请勿分享。按 Ctrl+C 结束网页会话。
 
 ## 连接两台电脑
 
