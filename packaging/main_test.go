@@ -326,3 +326,18 @@ func TestInspectAndAssemble(t *testing.T) {
 		t.Fatal("test credential binary accepted", err)
 	}
 }
+
+func TestSelfContainedBundleAndExtraOutputs(t *testing.T) {
+	o := fixture(t, target{"windows", "amd64"})
+	must(t, write(filepath.Join(o.assets, "assets", "index-A1.js"), `new URL(location.href);obj.import("Import (JSON)")`))
+	must(t, write(filepath.Join(o.assets, "assets", "index-A2.css"), `.logo{fill:url(#kite); background:url("data:image/png;base64,AAA=")}`))
+	must(t, copyWeb(o.assets, t.TempDir()))
+	for _, extra := range []string{"logo.svg", "assets/logo-123.svg", "assets/chunk-extra.js"} {
+		path := filepath.Join(o.assets, extra)
+		must(t, write(path, "new output"))
+		if err := copyWeb(o.assets, t.TempDir()); err == nil {
+			t.Fatalf("silently omitted %s", extra)
+		}
+		must(t, os.Remove(path))
+	}
+}
