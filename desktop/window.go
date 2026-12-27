@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io/fs"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -164,8 +165,13 @@ func (w *shell) reveal(ctx context.Context) error {
 	if err := onMain(ctx, func() {
 		w.current.Store(v)
 		w.opened.Add(1)
+		url := s.URL()
+		if runtime.GOOS == "darwin" {
+			url += "&mac=1"
+		}
 		win = w.app.Window.NewWithOptions(application.WebviewWindowOptions{
-			Name: mainWindow, Title: "KiteHop", URL: s.URL(), Width: 1040, Height: 730, MinWidth: 480, MinHeight: 460,
+			Mac:  application.MacWindow{TitleBar: application.MacTitleBarHiddenInset, InvisibleTitleBarHeight: 12},
+			Name: mainWindow, Title: "KiteHop", URL: url, Width: 1120, Height: 760, MinWidth: 480, MinHeight: 460,
 			DefaultContextMenuDisabled: true,
 		})
 	}); err != nil || win == nil {

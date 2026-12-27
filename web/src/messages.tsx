@@ -1,4 +1,4 @@
-import {useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react'
+import {useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore} from 'react'
 import {useVirtualizer} from '@tanstack/react-virtual'
 import {useLifetime} from './live'
 import {action, content, holderNames, upload, type Status, type Message} from './api'
@@ -11,6 +11,9 @@ interface HistoryProps {
   items: Message[]
   status: Status
   archive: boolean
+  library:boolean
+  covered:boolean
+  preview?:(m:Message)=>void
   files?: FileReport
   query: string
   remove: (m: Message) => void
@@ -20,7 +23,15 @@ function day(ms:number) {
   return new Date(ms).toDateString()
 }
 
-export function History({items,status,archive,query,files,remove,notify}:HistoryProps) {
+const compact=matchMedia('(max-width: 500px)')
+function trackWidth(change:()=>void) {
+  compact.addEventListener('change',change)
+  return ()=>compact.removeEventListener('change',change)
+}
+
+export function History({items,status,archive,query,files,remove,notify,library,covered,preview}:HistoryProps) {
+  const narrow=useSyncExternalStore(trackWidth,()=>compact.matches)
+  const thumbnails=!covered && !(library && narrow)
   const zh = useContext(Language)
   const t = useT()
   const names = useMemo(()=>holderNames(status.devices),[status.devices])
@@ -30,8 +41,9 @@ export function History({items,status,archive,query,files,remove,notify}:History
   const list = useRef<HTMLDivElement>(null)
   const filtered = useMemo(() => {
     const needle = query.trim().toLowerCase()
-    return needle ? items.filter(m => content(m,zh?'附件':'Attachment').toLowerCase().includes(needle)) : items
-  },[items,query,zh])
+    const source=library?items.filter(m=>m.file).reverse():items
+    return needle ? source.filter(m => content(m,zh?'附件':'Attachment').toLowerCase().includes(needle)) : source
+  },[items,query,zh,library])
   const authors = useMemo(()=>new Map(status.devices.map(d=>[d.id,d])),[status.devices])
   const locale = zh ? 'zh-CN' : 'en'
   const dates = useMemo(()=> new Intl.DateTimeFormat(locale,{dateStyle:'medium'}),[locale])
@@ -41,13 +53,13 @@ export function History({items,status,archive,query,files,remove,notify}:History
   const virtual = useVirtualizer({
     count: filtered.length, getScrollElement: () => list.current, estimateSize: () => 98,
     getItemKey: itemKey,
-    overscan: 6, anchorTo:'end', followOnAppend:'auto', scrollEndThreshold: bottomThreshold,
+    overscan: 6, anchorTo:library?'start':'end', followOnAppend:library?false:'auto', scrollEndThreshold: bottomThreshold,
   })
   const populated = filtered.length > 0
   const jump = useCallback(() => {
     setBelow(false)
-    if (populated) virtual.scrollToEnd()
-  }, [populated,virtual])
+    if (populated) {if(library) virtual.scrollToOffset(0); else virtual.scrollToEnd()}
+  }, [populated,virtual,library])
   useLayoutEffect(jump, [jump,query])
   const height = virtual.getTotalSize()
   useLayoutEffect(() => {
@@ -63,11 +75,11 @@ export function History({items,status,archive,query,files,remove,notify}:History
   }
   if (!populated) return <div className="center" role="status">
     <Illustration/>
-    <h2>{query ? t('No matching messages','没有匹配的消息') : archive ? t('No archived messages','暂无存档消息') : t('Send your first note','发送第一条消息')}</h2>
-    <p>{query ? t('Try a different word or phrase.', '换个关键词再试。') : archive ? t('After re-pairing, old history is kept here for viewing on this computer only.', '重新配对后，旧历史仅保留在这台电脑上，可在这里查看。') :
+    <h2>{query ? t('No matching messages','没有匹配的消息') : library?t('No files yet','暂无文件'): archive ? t('No archived messages','暂无存档消息') : t('Send your first note','发送第一条消息')}</h2>
+    <p>{query ? t('Try a different word or phrase.', '换个关键词再试。') : library?t('Files you send and receive appear here.','收发的文件会在这里显示。'): archive ? t('After re-pairing, old history is kept here for viewing on this computer only.', '重新配对后，旧历史仅保留在这台电脑上，可在这里查看。') :
       status.devices.filter(d=>d.current).length > 1 ? t('Your devices will pick it up when they come online.', '设备上线后会自动收到这条消息。') : t('Type a note below or add another device to sync your messages.', '在下方写一条消息，或添加另一台设备来同步消息。')}</p>
   </div>
-  return <div className="timeline">
+  return <div className={library?'timeline library':'timeline'}>
     <div className="scroll" tabIndex={0} ref={list} onScroll={e=>{
       const el = e.currentTarget
       setBelow(el.scrollHeight-el.clientHeight-el.scrollTop > bottomThreshold)
@@ -77,17 +89,19 @@ export function History({items,status,archive,query,files,remove,notify}:History
           const m = filtered[row.index]
           const own = m.author === status.id
           const d = authors.get(m.author)
-          const sender = d?.name || t('Device','设备') + ' ' + m.author.slice(0,8)
+          const sender = names.get(m.author)?.replace(/\.local$/i,'')||d?.name || t('Device','设备') + ' ' + m.author.slice(0,8)
           const dateStart = row.index===0 || day(m.time_ms)!==day(filtered[row.index-1].time_ms)
+          const previous=filtered[row.index-1]
+          const grouped=!library&&!dateStart&&previous?.author===m.author&&m.time_ms-previous.time_ms<5*60*1000
           const text = m.text || ''
           const long = text.length > 4096
           const open = expanded === row.key
-          return <article key={row.key} data-index={row.index} ref={virtual.measureElement} className={own?'mine':''} style={{transform:'translateY('+row.start+'px)'}}>
+          return <article key={row.key} data-index={row.index} ref={virtual.measureElement} className={(own?'mine ':'')+(grouped?'grouped':'')} style={{transform:'translateY('+row.start+'px)'}}>
             {dateStart && <div className="day">{day(m.time_ms)===day(Date.now())?t('Today','今天'):dates.format(m.time_ms)}</div>}
-            <div className="meta"><bdi>{sender}</bdi>{own && t(' (you)','（本机）')}{(m.author_removed || d?.removed) && t(' · removed',' · 已移除')}<time dateTime={new Date(m.time_ms).toISOString()}>{times.format(m.time_ms)}</time></div>
-            <div className="line">
+            {!grouped&&<div className="meta"><bdi>{own?t('You','我'):sender}</bdi>{(m.author_removed || d?.removed) && t(' · removed',' · 已移除')}<time dateTime={new Date(m.time_ms).toISOString()}>{times.format(m.time_ms)}</time></div>}
+            <div className="line" title={grouped?times.format(m.time_ms):undefined}>
               <div className={m.file?'bubble attachment':'bubble'}>
-                {m.file && <FileCard message={m} devices={names} report={files} actions={actions} readOnly={archive || status.removed || !status.attachments}/>}
+                {m.file && <FileCard thumbnails={thumbnails} preview={preview} message={m} devices={names} report={files} actions={actions} readOnly={archive || status.removed || !status.attachments}/>}
                 {text && <span dir="auto">{long && !open ? text.slice(0,4096)+'…' : text}</span>}
                 {long && <button className="expand" onClick={()=>setExpanded(open?undefined:String(row.key))}>{open?t('Show less','收起'):t('Read more','展开全文')}</button>}
               </div>
@@ -100,12 +114,12 @@ export function History({items,status,archive,query,files,remove,notify}:History
         })}
       </div>
     </div>
-    {below && <button className="icon bottom" title={t('Latest message','最新消息')} onClick={jump}><Icon name="down"/></button>}
+    {!library && below && <button className="icon bottom" title={t('Latest message','最新消息')} onClick={jump}><Icon name="down"/></button>}
     {actions.dialog}
   </div>
 }
 
-export function Composer({sent,hidden,status}: {sent:()=>void,hidden:boolean,status:Status}) {
+export function Composer({sent,hidden,status,suspended}: {sent:()=>void,hidden:boolean,status:Status,suspended:boolean}) {
   const t = useT()
   const [text,setText] = useState('')
   const [file,setFile] = useState<File>()
@@ -130,7 +144,7 @@ export function Composer({sent,hidden,status}: {sent:()=>void,hidden:boolean,sta
     input.current?.focus()
   },[file,status.attachments,hidden])
   useEffect(()=>{
-    if (hidden || !status.attachments) {
+    if (suspended || hidden || !status.attachments) {
       setDragging(false)
       return
     }
@@ -166,7 +180,7 @@ export function Composer({sent,hidden,status}: {sent:()=>void,hidden:boolean,sta
       window.removeEventListener('drop',drop)
       window.removeEventListener('paste',paste)
     }
-  },[attach,hidden,status.attachments])
+  },[attach,hidden,status.attachments,suspended])
   // Keep the draft in this identity's component, with no editable controls
   // mounted while a read-only archive or connection error is visible.
   const uploading = sending && file && <><span role="status">{t('Uploading…','正在上传…')}</span>

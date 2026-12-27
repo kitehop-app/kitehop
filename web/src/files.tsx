@@ -6,7 +6,10 @@ import type {FileReport} from './feed'
 import {describe, useT} from './language'
 import {useLifetime} from './live'
 
-function bytes(size: number) {
+import {format,symbol} from './formats'
+import {imageURL} from './reader'
+
+export function bytes(size: number) {
   const units = ['B','KB','MB','GB','TB']
   let unit = 0
   while (size >= 1000 && unit < units.length-1) { size /= 1000; unit++ }
@@ -17,7 +20,7 @@ export function FileLabel({name,size}: {name:string,size?:number}) {
   const t = useT()
   const label = fileName(name,t('Attachment','附件'))
   return <div className="file-label">
-    <span className="file-icon"><Icon name="file" size={21}/></span>
+    <span className={'file-icon type '+format(name)}><Icon name={symbol(format(name))} size={21}/></span>
     <span><bdi title={label}>{label}</bdi><small>{size === undefined ? t('Size unknown','大小未知') : bytes(size)}</small></span>
   </div>
 }
@@ -124,8 +127,10 @@ interface CardProps {
   report?: FileReport
   actions: ReturnType<typeof useFileActions>
   readOnly: boolean
+  thumbnails:boolean
+  preview?:(m:Message)=>void
 }
-export function FileCard({message,devices,report,actions,readOnly}: CardProps) {
+export function FileCard({message,devices,report,actions,readOnly,thumbnails,preview}: CardProps) {
   const t = useT()
   const data = report?.data
   const id = message.id
@@ -134,17 +139,22 @@ export function FileCard({message,devices,report,actions,readOnly}: CardProps) {
   const holders = file?.holders || []
   const names = holders.map(h=>devices.get(h) || h.slice(0,12))
   const disabled = !!actions.busy
+  const show=!!(preview && file?.complete && !file.cleared && !readOnly)
   const attention = file && ['limit','space','failed'].includes(file.state)
   return <div className="file-card" data-id={id} data-state={file?.state} aria-busy={actions.busy===id}>
-    <FileLabel name={message.file!} size={file?.size}/>
+    {show ? <button className="file-open" onClick={()=>preview!(message)} title={t('Preview','预览')+' · '+message.file}>
+      {thumbnails && format(message.file!)==='image' && file.size && file.size<=8*1024*1024 ?
+        <Thumbnail device={report!.device} id={id} name={message.file!} size={file.size}/> : null}
+      <span className="file-head"><FileLabel name={message.file!} size={file.size}/><span className="open-hint"><Icon name="eye" size={15}/>{t('Preview','预览')}</span></span>
+    </button>: <FileLabel name={message.file!} size={file?.size}/>}
     {!readOnly && (file && data ? <>
-      <small className={attention?'file-warning':''}>{stateText(file,data,t)}
+      <div className="copy-info"><small className={attention?'file-warning':''}>{stateText(file,data,t)}
         {partial && ' · '+bytes(file.saved)+(file.size?' / '+bytes(file.size):'')}
       </small>
       {partial && <progress max={file.size || 1} value={file.size ? file.saved : undefined} aria-label={t('Download progress','下载进度')}/>}
-      <small className="holders" title={names.join(', ')}>{names.length
-        ? <>{t('Copies reported by ','报告有副本的设备：')}<bdi>{names.slice(0,2).join(', ')}</bdi>{names.length>2 && ' +'+(names.length-2)}</>
-        : t('No other copies reported','暂无其他设备报告有副本')}</small>
+      <small className="holders" title={names.join(', ')}>
+        {names.length ? (file.complete&&!file.cleared?t('Also on '+names.length+' '+(names.length===1?'device':'devices'),'另有 '+names.length+' 台设备有副本'):t('Available on '+names.length+' '+(names.length===1?'device':'devices'),names.length+' 台设备有副本'))
+          : t('No other copies reported','暂无其他设备报告有副本')}</small></div>
       <div className="file-actions">
         {file.complete && !file.cleared ? <button className="file-save" disabled={disabled} onClick={()=>void actions.run(id,'export')}>
           <Icon name="save" size={16}/>{t('Save as…','另存为…')}</button> :
@@ -155,4 +165,16 @@ export function FileCard({message,devices,report,actions,readOnly}: CardProps) {
     </> : report && !report.pending ? <button className="file-retry" onClick={report.reload}>{t('Reload file details','重新获取文件信息')}</button>
       : <small>{t('Checking file…','正在查询文件…')}</small>)}
   </div>
+}
+
+function Thumbnail({device,id,name,size}:{device:string,id:string,name:string,size:number}){
+  const [url,set]=useState<string>()
+  const owner=useRef<AbortController>(null)
+  useEffect(()=>{
+    const ctl=owner.current=new AbortController()
+    set(undefined)
+    void imageURL({device,id,name,size},ctl.signal).then(u=>{if(!ctl.signal.aborted)set(u)}).catch(()=>{})
+    return ()=>ctl.abort()
+  },[device,id,name,size])
+  return url?<img alt="" loading="lazy" draggable={false} src={url} onError={()=>{owner.current?.abort();set(undefined)}}/>:null
 }

@@ -21,6 +21,7 @@ export interface Status {
   rejoin_token?: string
   preferences?: Preferences
   attachments?: boolean
+  previews?: boolean
 }
 export interface Message {
   id: string
@@ -60,13 +61,16 @@ export interface Packet {
   name?: string
   error?: string
 }
-type Input = Record<string, string>
+type Input = Record<string, string | number>
 
 const sessionKey = 'kitehop.window'
 let key = ''
 
 export async function login(signal: AbortSignal) {
-  const token = new URLSearchParams(location.hash.slice(1)).get('token')
+  const hash = new URLSearchParams(location.hash.slice(1))
+  const token = hash.get('token')
+  if (token) sessionStorage.setItem('kitehop.chrome',hash.get('mac')==='1'?'mac':'')
+  document.documentElement.classList.toggle('mac',sessionStorage.getItem('kitehop.chrome')==='mac')
   if (location.hash) history.replaceState(null, '', location.pathname)
   if (!token) {
     key = sessionStorage.getItem(sessionKey) || ''
@@ -202,4 +206,17 @@ export async function* stream(path: string, signal: AbortSignal, input?: Input) 
   } finally {
     await reader.cancel().catch(() => {})
   }
+}
+
+export function readPreview(device:string, id:string, mode:'bytes'|'document'|'media', signal:AbortSignal, limit?:number) {
+  return request('files/'+encodeURIComponent(id)+'/preview',signal,{device,mode,...(limit ? {limit} : {})})
+}
+const ticket = /^\/api\/media\/[A-Za-z0-9_-]+$/
+export async function mediaURL(device:string,id:string,signal:AbortSignal) {
+  const {url} = await (await readPreview(device,id,'media',signal)).json()
+  if (typeof url!=='string'||!ticket.test(url)) throw Error('service')
+  const release = () => { void request(url.slice(5),AbortSignal.timeout(4000),undefined,true).catch(()=>{}) }
+  if (signal.aborted) { release(); throw Error('canceled') }
+  signal.addEventListener('abort',release,{once:true})
+  return url as string
 }
