@@ -174,7 +174,7 @@ func TestEventWatchIsIndependent(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	n := 0
-	listen(ctx, client, func(e api.Event) {
+	listen(ctx, client, "", func(e api.Event, _ bool) {
 		if e.Type == "message" {
 			n++
 			cancel()
@@ -200,7 +200,7 @@ func TestCancelIdleWatch(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		listen(ctx, client, func(e api.Event) {
+		listen(ctx, client, "", func(e api.Event, _ bool) {
 			if e.Type == "message" {
 				t.Error("unexpected message")
 			}

@@ -1,0 +1,69 @@
+package browser
+
+import (
+	"encoding/json"
+	"io"
+	"net/http"
+	"strings"
+	"testing"
+)
+
+func TestChatWindowBoundary(t *testing.T) {
+	prefix := "/chats/" + strings.Repeat("e", 32)
+	dir := localService(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method + " " + r.URL.Path {
+		case "GET /chats", "POST /chats", "POST " + prefix + "/name", "DELETE " + prefix,
+			"POST " + prefix + "/messages", "POST " + prefix + "/answer", "GET " + prefix + "/events":
+			io.WriteString(w, "{}")
+		case "GET " + prefix + "/status":
+			w.Header().Set("KiteHop-Chats", "1")
+			io.WriteString(w, `{"address":"127.0.0.1:2345"}`)
+		case "POST " + prefix + "/files":
+			if b, err := io.ReadAll(r.Body); err != nil || string(b) != "data" {
+				t.Error("upload was redirected")
+			}
+			io.WriteString(w, "{}")
+		case "HEAD " + prefix + "/files/" + fileID + "/content", "GET " + prefix + "/files/" + fileID + "/content":
+			if r.URL.Query().Get("device") != deviceID {
+				t.Error("lost device")
+			}
+			w.Header().Set("Content-Disposition", `attachment; filename="a.txt"`)
+			w.Header().Set("Content-Length", "4")
+			if r.Method == "GET" {
+				io.WriteString(w, "data")
+			}
+		default:
+			t.Error("unexpected service route", r.Method, r.URL.Path)
+		}
+	})
+	s := window(t, t.Context(), dir)
+	auth := login(t, s)
+	for _, route := range []string{"GET /chats", "POST /chats", "POST " + prefix + "/name", "DELETE " + prefix,
+		"POST " + prefix + "/messages", "POST " + prefix + "/answer", "GET " + prefix + "/events", "GET " + prefix + "/addresses"} {
+		method, path, _ := strings.Cut(route, " ")
+		perform(t, request(t, s, method, "/api"+path, "", nil), 403)
+		perform(t, request(t, s, method, "/api"+path, "", auth), 200)
+	}
+	if perform(t, request(t, s, "GET", "/api"+prefix+"/status", "", auth), 200).Header.Get("KiteHop-Chats") != "1" {
+		t.Fatal("missing capability")
+	}
+	for _, bad := range []string{"/chats/3/status", prefix + "/chats", prefix + prefix + "/messages", prefix + "/../status", prefix + "//files", prefix + "/stop", prefix + "/files/" + fileID + "/content", strings.ToUpper(prefix) + "/events", prefix + "/download/t", prefix + "/media/t", "/chats?scope=bad"} {
+		for _, method := range []string{"GET", "POST", "DELETE"} {
+			perform(t, request(t, s, method, "/api"+bad, "", auth), 404)
+		}
+	}
+	req := request(t, s, "POST", "/api"+prefix+"/files", "data", auth)
+	req.Header.Set("Content-Type", "application/octet-stream")
+	perform(t, req, 200)
+	path := "/api" + prefix + "/files/" + fileID
+	res := perform(t, request(t, s, "POST", path+"/export", actionBody, auth), 200)
+	var body struct{ URL string }
+	if json.NewDecoder(res.Body).Decode(&body) != nil || !strings.HasPrefix(body.URL, "/api/download/") {
+		t.Fatal("bad ticket")
+	}
+	perform(t, request(t, s, "GET", body.URL, "", auth), 200)
+	res = perform(t, request(t, s, "POST", path+"/preview", `{"device":"`+deviceID+`","mode":"bytes"}`, auth), 200)
+	if b, err := io.ReadAll(res.Body); err != nil || string(b) != "data" {
+		t.Fatal("wrong preview")
+	}
+}

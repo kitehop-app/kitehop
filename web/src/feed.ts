@@ -9,6 +9,7 @@ export interface FileReport {
 }
 
 interface View {
+  chats?:()=>void
   status: (value?: Status) => void
   history: (id?: string, items?: Message[]) => void
   files: (report?: FileReport) => void
@@ -17,7 +18,7 @@ interface View {
 
 // Subscribe before taking the history snapshot so a concurrent deletion
 // cannot be missed. A refresh replaces the whole snapshot after overflow.
-export function startFeed(archive: boolean, api: typeof import('./api'), view: View) {
+export function startFeed(archive: boolean, api: import('./api').Client, view: View) {
   const owner = new AbortController()
   let frame = 0
   function fail(reason: unknown) {
@@ -139,6 +140,7 @@ export function startFeed(archive: boolean, api: typeof import('./api'), view: V
     async function watch() {
       for await (const e of api.stream('events', signal)) {
         if (signal.aborted) return
+        if (e.type === 'chats'||e.type==='ready'||e.type==='refresh') view.chats?.()
         if (e.type === 'files') reloadFiles()
         if (!archive && e.type === 'deleted' && e.id) {
           deleted.add(e.id)

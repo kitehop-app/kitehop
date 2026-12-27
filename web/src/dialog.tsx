@@ -1,5 +1,6 @@
 import {useEffect, useRef, useState, type ReactNode} from 'react'
-import {action, get, stream, type Status, type Packet} from './api'
+import {useAPI} from './live'
+import {type Status, type Packet} from './api'
 import {describe, useT} from './language'
 import {Icon} from './art'
 
@@ -29,6 +30,7 @@ interface PairProps {
 
 export function Pair({mode, active, status, close, complete}: PairProps) {
   const t = useT()
+  const {get,action,stream}=useAPI()
   const controller = useRef<AbortController | null>(null)
   const [event, setEvent] = useState<Packet>()
   const [code, setCode] = useState('')

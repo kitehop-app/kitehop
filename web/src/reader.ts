@@ -1,4 +1,4 @@
-import {mediaURL, readPreview} from './api'
+import type {Client} from './api'
 import {decode, extension, format, hexDump, imageMime, table, type Page} from './formats'
 
 export interface Section {title?:string, text?:string, rows?:string[][]}
@@ -10,7 +10,7 @@ export type Preview =
 
 const MiB=1024*1024
 
-export async function imageURL(file:Omit<Page,'mark'>, signal:AbortSignal) {
+export async function imageURL({readPreview}:Client,file:Omit<Page,'mark'>, signal:AbortSignal) {
   const response=await readPreview(file.device,file.id,'bytes',signal)
   const blob=await response.blob()
   signal.throwIfAborted()
@@ -19,13 +19,14 @@ export async function imageURL(file:Omit<Page,'mark'>, signal:AbortSignal) {
   return url
 }
 
-export async function load(file:Page, signal:AbortSignal):Promise<Preview>{
+export async function load(api:Client,file:Page, signal:AbortSignal):Promise<Preview>{
+  const {mediaURL,readPreview}=api
   const {device,id,name,size}=file
   const kind=format(name)
   if (!size) throw Error('empty')
   switch(kind){
     case 'audio': case 'video': return {type:kind,url:await mediaURL(device,id,signal)}
-    case 'image': return {type:kind,url:await imageURL(file,signal)}
+    case 'image': return {type:kind,url:await imageURL(api,file,signal)}
     case 'pdf': {
       if (size>64*MiB) throw Error('too_large')
       const [{getDocument,GlobalWorkerOptions},worker,bytes]=await Promise.all([

@@ -73,7 +73,7 @@ func (b *uploadBody) stop() {
 
 // Stream the upload all the way to the staging store. Only a clean EOF
 // within the size limit can publish a message.
-func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
+func (s *Server) upload(w http.ResponseWriter, r *http.Request, scope string) {
 	if r.ContentLength > int64(manifest.MaxSize) || r.Header.Get("Content-Type") != "application/octet-stream" {
 		fail(w, 400, "input")
 		return
@@ -83,7 +83,7 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 	if r.ContentLength != 0 {
 		body = upload
 	}
-	req, err := http.NewRequestWithContext(r.Context(), "POST", "http://localhost/files", body)
+	req, err := http.NewRequestWithContext(r.Context(), "POST", "http://localhost"+scope+"/files", body)
 	if err != nil {
 		fail(w, 400, "input")
 		return
@@ -115,8 +115,8 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 }
 
 type download struct {
-	id, device string
-	until      time.Time
+	id, device, scope string
+	until             time.Time
 }
 
 func (s *Server) open(w http.ResponseWriter, ctx context.Context, method string, d download) (*http.Response, string) {
@@ -129,7 +129,7 @@ func (s *Server) openRange(w http.ResponseWriter, ctx context.Context, method st
 }
 
 func (s *Server) fetchRange(ctx context.Context, method string, d download, span string) (*http.Response, error) {
-	req, err := http.NewRequestWithContext(ctx, method, "http://localhost/files/"+d.id+"/content?device="+d.device, nil)
+	req, err := http.NewRequestWithContext(ctx, method, "http://localhost"+d.scope+"/files/"+d.id+"/content?device="+d.device, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -174,7 +174,7 @@ func checkedRange(w http.ResponseWriter, resp *http.Response, err error, span st
 	return resp, transfer.Name(args["filename"])
 }
 
-func (s *Server) export(w http.ResponseWriter, r *http.Request, id string) {
+func (s *Server) export(w http.ResponseWriter, r *http.Request, id, scope string) {
 	var in struct {
 		Device string `json:"device"`
 	}
@@ -184,7 +184,7 @@ func (s *Server) export(w http.ResponseWriter, r *http.Request, id string) {
 		fail(w, 400, "input")
 		return
 	}
-	d := download{id, in.Device, time.Now().Add(time.Minute)}
+	d := download{id: id, device: in.Device, scope: scope, until: time.Now().Add(time.Minute)}
 	meta, name := s.open(w, r.Context(), "HEAD", d)
 	if meta == nil {
 		return

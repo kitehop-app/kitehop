@@ -1,10 +1,10 @@
 import {useEffect, useRef, useState} from 'react'
-import {fileAction, fileName, type FileAction, type FileState, type Message} from './api'
+import {fileName, type FileAction, type FileState, type Message} from './api'
 import {Icon} from './art'
 import {Modal} from './dialog'
 import type {FileReport} from './feed'
 import {describe, useT} from './language'
-import {useLifetime} from './live'
+import {useAPI,useLifetime} from './live'
 
 import {format,symbol} from './formats'
 import {imageURL} from './reader'
@@ -48,6 +48,7 @@ function canClear(file: FileState) {
 // offscreen must not dismiss a confirmation or cancel a native save dialog.
 export function useFileActions(report: FileReport | undefined, notify:(text:string)=>void, devices:Map<string,string>, items:Message[]) {
   const t = useT()
+  const {fileAction}=useAPI()
   const life = useLifetime()
   const active = useRef(false)
   const [busy,setBusy] = useState<string>()
@@ -144,7 +145,7 @@ export function FileCard({message,devices,report,actions,readOnly,thumbnails,pre
   return <div className="file-card" data-id={id} data-state={file?.state} aria-busy={actions.busy===id}>
     {show ? <button className="file-open" onClick={()=>preview!(message)} title={t('Preview','预览')+' · '+message.file}>
       {thumbnails && format(message.file!)==='image' && file.size && file.size<=8*1024*1024 ?
-        <Thumbnail device={report!.device} id={id} name={message.file!} size={file.size}/> : null}
+        <Thumbnail key={report!.device+id} device={report!.device} id={id} name={message.file!} size={file.size}/> : null}
       <span className="file-head"><FileLabel name={message.file!} size={file.size}/><span className="open-hint"><Icon name="eye" size={15}/>{t('Preview','预览')}</span></span>
     </button>: <FileLabel name={message.file!} size={file?.size}/>}
     {!readOnly && (file && data ? <>
@@ -168,13 +169,14 @@ export function FileCard({message,devices,report,actions,readOnly,thumbnails,pre
 }
 
 function Thumbnail({device,id,name,size}:{device:string,id:string,name:string,size:number}){
+  const api=useAPI()
   const [url,set]=useState<string>()
   const owner=useRef<AbortController>(null)
   useEffect(()=>{
     const ctl=owner.current=new AbortController()
     set(undefined)
-    void imageURL({device,id,name,size},ctl.signal).then(u=>{if(!ctl.signal.aborted)set(u)}).catch(()=>{})
+    void imageURL(api,{device,id,name,size},ctl.signal).then(u=>{if(!ctl.signal.aborted)set(u)}).catch(()=>{})
     return ()=>ctl.abort()
-  },[device,id,name,size])
+  },[api,device,id,name,size])
   return url?<img alt="" loading="lazy" draggable={false} src={url} onError={()=>{owner.current?.abort();set(undefined)}}/>:null
 }

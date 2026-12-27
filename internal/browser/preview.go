@@ -18,7 +18,7 @@ const (
 
 // preview requires the secret header as well as the window cookie. Never
 // expose the content endpoint or use a caller-provided path or media type.
-func (s *Server) preview(w http.ResponseWriter, r *http.Request, id string) {
+func (s *Server) preview(w http.ResponseWriter, r *http.Request, id, scope string) {
 	var in struct {
 		Device string          `json:"device"`
 		Mode   string          `json:"mode"`
@@ -46,7 +46,7 @@ func (s *Server) preview(w http.ResponseWriter, r *http.Request, id string) {
 		fail(w, 400, "input")
 		return
 	}
-	d := download{id: id, device: in.Device}
+	d := download{id: id, device: in.Device, scope: scope}
 	meta, name := s.open(w, r.Context(), "HEAD", d)
 	if meta == nil {
 		return

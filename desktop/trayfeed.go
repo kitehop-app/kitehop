@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"runtime"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -16,7 +17,7 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/services/notifications"
 )
 
-// One subscription keeps the tray language current even with notifications
+// The primary subscription keeps the tray language current even with notifications
 // turned off. The service decides which details may leave the device API.
 type trayFeed struct {
 	window   *shell
@@ -38,31 +39,120 @@ var escapeBody = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")
 func (f *trayFeed) run(ctx context.Context) {
 	t := browser.LocalTransport(f.window.dir)
 	defer t.CloseIdleConnections()
-	for ctx.Err() == nil {
-		var device string
-		listen(ctx, t, func(e api.Event) {
-			switch e.Type {
-			case "ready", "preferences", "refresh":
-				if e.Type == "ready" {
-					device = e.ID
+	f.subscribe(ctx, t)
+}
+
+// Keep one subscription per chat without sharing identity or message IDs.
+// Serialize deliveries so the opt-in and rate limit apply to the whole app.
+func (f *trayFeed) subscribe(ctx context.Context, t http.RoundTripper) {
+	type update struct {
+		scope, device string
+		multiple      bool
+		event         api.Event
+	}
+	inbox := make(chan update)
+	var wg sync.WaitGroup
+	defer wg.Wait()
+	watched := map[string]context.CancelFunc{}
+	add := func(scope string) {
+		life, cancel := context.WithCancel(ctx)
+		watched[scope] = cancel
+		wg.Go(func() {
+			for life.Err() == nil {
+				var device string
+				listen(life, t, scope, func(e api.Event, multiple bool) {
+					if e.Type == "ready" {
+						device = e.ID
+					}
+					select {
+					case inbox <- update{scope, device, multiple, e}:
+					case <-life.Done():
+					}
+				})
+				select {
+				case <-life.Done():
+					return
+				case <-time.After(time.Second):
 				}
-				var prefs api.Preferences
-				if localJSON(ctx, t, "/preferences", &prefs) {
-					f.language(prefs.Language)
-				}
-			case "message":
-				f.notify(ctx, t, device, e.ID)
 			}
 		})
+	}
+	add("")
+	reload := func() bool {
+		var list struct {
+			Chats []struct {
+				ID      string
+				Primary bool
+			}
+		}
+		if !readJSON(ctx, t, "/chats", &list, 1<<20) || len(list.Chats) == 0 {
+			return false
+		}
+		active := map[string]bool{"": true}
+		for _, c := range list.Chats {
+			if c.Primary {
+				continue
+			}
+			if len(c.ID) != 32 || strings.Trim(c.ID, "0123456789abcdef") != "" {
+				return false
+			}
+			active["/chats/"+c.ID] = true
+		}
+		for scope, cancel := range watched {
+			if !active[scope] {
+				cancel()
+				delete(watched, scope)
+			}
+		}
+		for scope := range active {
+			if watched[scope] == nil {
+				add(scope)
+			}
+		}
+		return true
+	}
+	var retry <-chan time.Time
+	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(time.Second):
+		case <-retry:
+			retry = nil
+			if !reload() {
+				retry = time.After(3 * time.Second)
+			}
+		case msg := <-inbox:
+			if watched[msg.scope] == nil {
+				continue
+			}
+			switch msg.event.Type {
+			case "ready", "preferences", "refresh", "chats":
+				if msg.scope != "" {
+					continue
+				}
+				if msg.event.Type != "chats" {
+					var prefs api.Preferences
+					if localJSON(ctx, t, "/preferences", &prefs) {
+						f.language(prefs.Language)
+					}
+				}
+				if msg.multiple && msg.event.Type != "preferences" {
+					retry = nil
+					if !reload() {
+						retry = time.After(3 * time.Second)
+					}
+				}
+			case "message":
+				f.notifyChat(ctx, t, msg.scope, msg.device, msg.event.ID)
+			}
 		}
 	}
 }
 
 func (f *trayFeed) notify(ctx context.Context, t http.RoundTripper, device, id string) {
+	f.notifyChat(ctx, t, "", device, id)
+}
+func (f *trayFeed) notifyChat(ctx context.Context, t http.RoundTripper, scope, device, id string) {
 	sender := f.sender.Load()
 	opened := f.window.opened.Load()
 	if sender == nil || f.window.current.Load() != nil || time.Since(f.last) < 3*time.Second {
@@ -72,7 +162,7 @@ func (f *trayFeed) notify(ctx context.Context, t http.RoundTripper, device, id s
 		return
 	}
 	var msg api.Notification
-	if !localJSON(ctx, t, "/notification/"+id+"?device="+device, &msg) {
+	if !localJSON(ctx, t, scope+"/notification/"+id+"?device="+device, &msg) {
 		return
 	}
 	_ = sender.calls.call(ctx, func() error {
@@ -110,6 +200,9 @@ func notificationBody(msg api.Notification, system bool) string {
 }
 
 func localJSON(ctx context.Context, t http.RoundTripper, path string, v any) bool {
+	return readJSON(ctx, t, path, v, 4096)
+}
+func readJSON(ctx context.Context, t http.RoundTripper, path string, v any, limit int64) bool {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://localhost"+path, nil)
@@ -124,13 +217,12 @@ func localJSON(ctx context.Context, t http.RoundTripper, path string, v any) boo
 	if res.StatusCode != http.StatusOK {
 		return false
 	}
-	// The only responses are fixed-size settings or a short, single-line notification.
-	b, err := io.ReadAll(io.LimitReader(res.Body, 4097))
-	return err == nil && len(b) <= 4096 && json.Unmarshal(b, v) == nil
+	b, err := io.ReadAll(io.LimitReader(res.Body, limit+1))
+	return err == nil && int64(len(b)) <= limit && json.Unmarshal(b, v) == nil
 }
 
-func listen(ctx context.Context, t *http.Transport, receive func(api.Event)) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://localhost/events", nil)
+func listen(ctx context.Context, t http.RoundTripper, scope string, receive func(api.Event, bool)) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://localhost"+scope+"/events", nil)
 	if err != nil {
 		return
 	}
@@ -148,6 +240,6 @@ func listen(ctx context.Context, t *http.Transport, receive func(api.Event)) {
 		if err := dec.Decode(&event); err != nil {
 			return
 		}
-		receive(event)
+		receive(event, res.Header.Get("KiteHop-Chats") == "1")
 	}
 }

@@ -1,7 +1,8 @@
 import {useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore} from 'react'
 import {useVirtualizer} from '@tanstack/react-virtual'
-import {useLifetime} from './live'
-import {action, content, holderNames, upload, type Status, type Message} from './api'
+import {useChats} from './chats'
+import {useAPI, useLifetime} from './live'
+import {content, holderNames, type Status, type Message} from './api'
 import type {FileReport} from './feed'
 import {FileCard, FileLabel, fileError, useFileActions} from './files'
 import {Language, useT, describe} from './language'
@@ -121,8 +122,15 @@ export function History({items,status,archive,query,files,remove,notify,library,
 
 export function Composer({sent,hidden,status,suspended}: {sent:()=>void,hidden:boolean,status:Status,suspended:boolean}) {
   const t = useT()
-  const [text,setText] = useState('')
-  const [file,setFile] = useState<File>()
+  const {action,upload}=useAPI()
+  const {drafts,current}=useChats()
+  const draftKey=(current?.id||'')+'/'+status.id
+  const [text,setText] = useState(()=>drafts.get(draftKey)?.text||'')
+  const [file,setFile] = useState<File|undefined>(()=>drafts.get(draftKey)?.file)
+  useLayoutEffect(()=>{
+    if(text||file)drafts.set(draftKey,{text,file})
+    else drafts.delete(draftKey)
+  },[text,file,drafts,draftKey])
   const [dragging,setDragging] = useState(false)
   const [sending,setSending] = useState(false)
   const [error,setError] = useState<unknown>()

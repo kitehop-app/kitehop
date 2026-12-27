@@ -63,29 +63,52 @@ func allowed(method, path string) bool {
 	return resource == "devices" && len(id) == 64 || resource == "messages" && len(id) >= 8
 }
 
+// splitScope returns either a catalog operation or a validated prefix and a
+// local route. Only one conversation may be selected for any request.
+func splitScope(method, path string) (prefix, local string, catalog bool) {
+	if path == "/chats" && (method == "GET" || method == "POST") {
+		return "", path, true
+	}
+	rest, scoped := strings.CutPrefix(path, "/chats/")
+	if !scoped {
+		return "", path, false
+	}
+	id, tail, hasPath := strings.Cut(rest, "/")
+	if len(id) != 32 || strings.Trim(id, "0123456789abcdef") != "" {
+		return "", "", false
+	}
+	if (!hasPath && method == "DELETE") || (tail == "name" && method == "POST") {
+		return "", path, true
+	}
+	if !hasPath || tail == "" {
+		return "", "", false
+	}
+	return "/chats/" + id, "/" + tail, false
+}
+
 func (s *Server) proxy(w http.ResponseWriter, r *http.Request) {
-	path := strings.TrimPrefix(r.URL.Path, "/api")
-	if r.Method == "DELETE" && strings.HasPrefix(path, "/media/") && r.URL.RawQuery == "" {
+	scope, path, catalog := splitScope(r.Method, strings.TrimPrefix(r.URL.Path, "/api"))
+	if scope == "" && r.Method == "DELETE" && strings.HasPrefix(path, "/media/") && r.URL.RawQuery == "" {
 		s.revokeMedia(w, strings.TrimPrefix(path, "/media/"))
 		return
 	}
 	if r.Method == "POST" {
 		if path == "/files" {
-			s.upload(w, r)
+			s.upload(w, r, scope)
 			return
 		}
 		if id, action, ok := fileRoute(path); ok && r.URL.RawQuery == "" {
 			switch action {
 			case "preview":
-				s.preview(w, r, id)
+				s.preview(w, r, id, scope)
 				return
 			case "export":
-				s.export(w, r, id)
+				s.export(w, r, id, scope)
 				return
 			}
 		}
 	}
-	if !allowed(r.Method, path) || r.URL.RawQuery != "" && (r.Method != "GET" || path != "/messages") {
+	if !catalog && !allowed(r.Method, path) || r.URL.RawQuery != "" && (r.Method != "GET" || path != "/messages") {
 		fail(w, 404, "not_found")
 		return
 	}
@@ -117,7 +140,7 @@ func (s *Server) proxy(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	// No host, cookies or authorization headers cross this boundary.
-	req, err := http.NewRequestWithContext(r.Context(), r.Method, "http://localhost"+path, body)
+	req, err := http.NewRequestWithContext(r.Context(), r.Method, "http://localhost"+scope+path, body)
 	if err != nil {
 		fail(w, 400, "input")
 		return
@@ -138,6 +161,9 @@ func (s *Server) proxy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
+	if path == "/status" && resp.Header.Get("KiteHop-Chats") == "1" {
+		w.Header().Set("KiteHop-Chats", "1")
+	}
 	if addresses && resp.StatusCode == http.StatusOK {
 		var status struct {
 			Address string `json:"address"`

@@ -1,8 +1,9 @@
 import {useEffect, useState} from 'react'
 import {createRoot} from 'react-dom/client'
-import {remove, login, content, type Status, type Message, type Device, type Preferences} from './api'
+import {login, content, type Status, type Message, type Device, type Preferences} from './api'
 import {Language, useT, describe} from './language'
-import {useLive, useLifetime} from './live'
+import {ChatWindow,ChatSwitcher,useChats} from './chats'
+import {useAPI,useLive, useLifetime} from './live'
 import {Modal, Pair, type Mode, type PairResult} from './dialog'
 import {Composer, History} from './messages'
 import {StorageNotice} from './files'
@@ -20,6 +21,7 @@ function ConfirmDialog({choice, close, done}: {choice:Confirm,close:()=>void,don
   const t = useT()
   const [error,setError] = useState<unknown>()
   const [working,setWorking] = useState(false)
+  const {remove}=useAPI()
   const life = useLifetime()
   const device = choice.kind==='remove'
   async function commit() {
@@ -46,7 +48,8 @@ function App({systemZh,setLanguage}:{systemZh:boolean,setLanguage:(value:Prefere
   const t = useT()
   const [archive,setArchive] = useState(false)
   const [revision,refresh] = useState(0)
-  const {status:s,items,error,files} = useLive(archive,revision)
+  const chats=useChats()
+  const {status:s,items,error,files} = useLive(archive,revision,chats.refresh)
   const [drawer,setDrawer] = useState(false)
   const [query,setQuery] = useState<string>()
   const [pair,setPair] = useState<Pairing>()
@@ -130,11 +133,13 @@ function App({systemZh,setLanguage}:{systemZh:boolean,setLanguage:(value:Prefere
     )}</>
     : others.length ? t('Other devices offline','其他设备离线')
     : t('This computer only','仅本机')
+  const joining=chats.current&&!chats.current.primary&&!s?.grouped
   const actionLabel = pending?t('Resume pairing','继续配对'):s?.removed?t('Re-pair this computer','重新配对这台电脑'):addLabel
   return <div className={'app'+(drawer?' drawer-open':'')}>
     {drawer && <button className="scrim" aria-label={t('Close menu','收起菜单')} onClick={()=>setDrawer(false)}/>}
     <aside>
       <div className="brand"><Logo/>KiteHop<button className="mobile icon" onClick={()=>setDrawer(false)} title={t('Close','关闭')}><Icon name="close"/></button></div>
+      <ChatSwitcher closeDrawer={()=>setDrawer(false)}/>
       <nav>
         <button className={!archive&&!library&&!covered?'selected':''} onClick={()=>navigate(false)}><Icon name="message"/>{t('Messages','消息')}</button>
         {canBrowse && <button className={library&&!covered?'selected':''} onClick={()=>navigate(false,true)}><Icon name="folder"/>{t('Files','文件')}</button>}
@@ -162,7 +167,7 @@ function App({systemZh,setLanguage}:{systemZh:boolean,setLanguage:(value:Prefere
       <div className="conversation" inert={covered}>
       <header className="top">
         <button className="mobile icon" title={t('Devices','设备')} onClick={()=>setDrawer(true)}><Icon name="menu"/></button>
-        <div className="title"><h1>{archive?archiveLabel:library?t('Files','文件'):t('My devices','我的设备')}</h1>
+        <div className="title"><h1>{archive?archiveLabel:library?t('Files','文件'):chats.current?.name||t('My devices','我的设备')}</h1>
           <small>{activity}</small>
         </div>
         {(ready || archive) && <button className="icon" title={t('Search messages','搜索消息')} onClick={()=>setQuery(query===undefined?'':undefined)}><Icon name="search" size={20}/></button>}
@@ -179,8 +184,8 @@ function App({systemZh,setLanguage}:{systemZh:boolean,setLanguage:(value:Prefere
             s.attachments ? t('Send messages, photos and files on the same network. No account needed.', '无需账号，在同一局域网内互传消息、照片和文件。') :
             t('Send text between your devices on the same network. No account needed.', '无需账号，在同一局域网内互传文字。')}</p>
           <div className="choices">
-            <button className="button primary" onClick={()=>open(pending?'join':'add')}><Icon name={pending?'link':'plus'}/>{actionLabel}</button>
-            {!pending && <button className="button" onClick={()=>open('join')}><Icon name="link"/>{joinLabel}</button>}
+            <button className="button primary" onClick={()=>open(pending||joining?'join':'add')}><Icon name={pending||joining?'link':'plus'}/>{joining&&!pending?joinLabel:actionLabel}</button>
+            {!pending && !joining && <button className="button" onClick={()=>open('join')}><Icon name="link"/>{joinLabel}</button>}
           </div>
         </section>
         <div className="security"><Icon name="lock" size={15}/>{t('End-to-end encrypted','端到端加密')}</div>
@@ -220,7 +225,7 @@ function Window() {
   useEffect(()=>{document.documentElement.lang=zh?'zh-CN':'en'},[zh])
   useEffect(()=>{void session.then(ok=>setState(ok?'ready':'failed'))},[])
   return <Language.Provider value={zh}>
-    {state==='ready'?<App systemZh={systemZh} setLanguage={setLanguage}/>:
+    {state==='ready'?<ChatWindow><App systemZh={systemZh} setLanguage={setLanguage}/></ChatWindow>:
       <div className="center boot"><Logo/>{state==='failed'?(zh?'请重新打开 KiteHop。':'Open KiteHop again.'): 'KiteHop'}</div>}
   </Language.Provider>
 }
