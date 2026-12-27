@@ -102,6 +102,10 @@ func mainCode() int {
 	if ctx.Err() != nil {
 		err = problem("cancel")
 	}
+	if cmd.name == "run" && os.Getenv(startupReport) == "1" {
+		fmt.Fprint(os.Stdout, err)
+		return 1
+	}
 	fmt.Fprintln(os.Stderr, "kitehop:", err)
 	return 1
 }

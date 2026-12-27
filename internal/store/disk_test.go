@@ -31,19 +31,24 @@ func TestOpenFailsClosed(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "data #100%")
 	denied := errors.New("locked backend")
 	keys := &testKeys{dir: t.TempDir(), getErr: denied}
-	fail := func(want error) {
+	fail := func(want error, stages ...error) {
 		t.Helper()
 		s, err := Open(ctx, dir, keys)
 		if s != nil || !errors.Is(err, want) {
 			t.Fatalf("Open: want %v, got %v, %v", want, s, err)
 		}
+		for _, stage := range stages {
+			if !errors.Is(err, stage) {
+				t.Fatalf("Open: missing stage %v in %v", stage, err)
+			}
+		}
 	}
-	fail(denied)
+	fail(denied, ErrKeyLookup)
 	if keys.sets != 0 {
 		t.Fatal("created a key on lookup error")
 	}
 	keys.getErr, keys.setErr = nil, denied
-	fail(denied)
+	fail(denied, ErrKeySave)
 	keys.setErr = nil
 	s := openTest(t, dir, keys)
 	r := item(1, "keep this message")
@@ -71,7 +76,7 @@ func TestOpenFailsClosed(t *testing.T) {
 	sets := keys.sets
 	fail(ErrKeyMissing)
 	keys.getErr = denied
-	fail(denied)
+	fail(denied, ErrKeyLookup)
 	keys.getErr = nil
 	for _, wrong := range [][]byte{make([]byte, 32), []byte("truncated")} {
 		if err := os.WriteFile(keys.path(name), wrong, 0o600); err != nil {
@@ -138,7 +143,7 @@ func TestFailedPublishRemovesTemporaryFilesAndKey(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "data")
 	keys := conflictingKeys{&testKeys{dir: t.TempDir()}, filepath.Join(dir, databaseName)}
 	var rename *os.LinkError
-	if _, err := Open(t.Context(), dir, keys); !errors.As(err, &rename) || rename.Op != "rename" || keys.sets != 1 {
+	if _, err := Open(t.Context(), dir, keys); !errors.Is(err, ErrPublish) || !errors.As(err, &rename) || rename.Op != "rename" || keys.sets != 1 {
 		t.Fatalf("expected rename failure after saving key: %v", err)
 	}
 	if entries, err := os.ReadDir(keys.dir); err != nil || len(entries) != 0 {

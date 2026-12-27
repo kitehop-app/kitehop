@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -17,6 +18,7 @@ import (
 	"github.com/kitehop-app/kitehop/internal/home"
 	"github.com/kitehop-app/kitehop/internal/node"
 	"github.com/kitehop-app/kitehop/internal/store"
+	"modernc.org/sqlite"
 )
 
 func socket(dir string) string { return filepath.Join(dir, "local", "api.sock") }
@@ -77,6 +79,8 @@ func run(ctx context.Context, dir string) error {
 	if err != nil {
 		var addr *net.OpError
 		switch {
+		case errors.Is(err, store.ErrKeyLookup), errors.Is(err, store.ErrKeySave):
+			return storageProblem(err)
 		case errors.As(err, &addr):
 			return problem("port")
 		case errors.Is(err, home.ErrKey), errors.Is(err, store.ErrKeyMissing), errors.Is(err, store.ErrKeyMismatch):
@@ -84,7 +88,7 @@ func run(ctx context.Context, dir string) error {
 		case errors.Is(err, home.ErrBusy):
 			return problem("running")
 		default:
-			return problem("storage")
+			return storageProblem(err)
 		}
 	}
 	ln, err := listen(dir)
@@ -115,6 +119,43 @@ func run(ctx context.Context, dir string) error {
 	return nil
 }
 
+// Report the failed operation and a platform error number, never driver text,
+// credential names, SQL or local file paths.
+func storageProblem(err error) error {
+	if unavailableLogin(err) {
+		return problem("login")
+	}
+	var message string
+	switch {
+	case errors.Is(err, store.ErrInitLock):
+		message = tr("Can't lock the new database.", "无法锁定新数据库。")
+	case errors.Is(err, store.ErrInitFile):
+		message = tr("Can't create the local database file.", "无法创建本地数据库文件。")
+	case errors.Is(err, store.ErrKeyLookup):
+		message = tr("Can't read from the system credential store.", "无法读取系统凭据库。")
+	case errors.Is(err, store.ErrInitSchema):
+		message = tr("Can't initialize the local database.", "无法初始化本地数据库。")
+	case errors.Is(err, store.ErrKeySave):
+		message = tr("Can't save the database key in the system credential store.", "无法将数据库密钥保存到系统凭据库。")
+	case errors.Is(err, store.ErrPublish):
+		message = tr("Can't move the new database into place.", "无法将新数据库移至目标位置。")
+	default:
+		message = problem("storage").Error()
+	}
+	var errno syscall.Errno
+	var dbErr *sqlite.Error
+	switch {
+	case errors.As(err, &errno):
+		return fmt.Errorf("%s (OS %d)", message, uintptr(errno))
+	case errors.As(err, &dbErr):
+		return fmt.Errorf("%s (SQLite %d)", message, dbErr.Code())
+	default:
+		return errors.New(message)
+	}
+}
+
+const startupReport = "KITEHOP_STARTUP_REPORT"
+
 func launch() (<-chan error, error) {
 	path, err := os.Executable()
 	if err != nil {
@@ -122,13 +163,23 @@ func launch() (<-chan error, error) {
 	}
 	cmd := exec.Command(path, "run")
 	detach(cmd)
-	// nil standard streams connect to the null device, not the command's
-	// terminal or pipes. In particular a caller waiting for EOF can finish.
+	// The child never inherits the caller's terminal or pipelines. Only
+	// the sanitized error from a failed run is sent to this private pipe.
+	var report bytes.Buffer
+	cmd.Env = append(os.Environ(), startupReport+"=1")
+	cmd.Stdout = &report
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
 	exit := make(chan error, 1)
-	go func() { exit <- cmd.Wait() }()
+	go func() {
+		var failed *exec.ExitError
+		if err := cmd.Wait(); errors.As(err, &failed) && failed.ExitCode() == 1 && report.Len() > 0 {
+			exit <- errors.New(report.String())
+			return
+		}
+		exit <- problem("service")
+	}()
 	return exit, nil
 }
 
@@ -196,7 +247,7 @@ func (c *client) ready(ctx context.Context, start bool) (api.Status, error) {
 		select {
 		case <-deadline.Done():
 			return st, problem("service")
-		case <-exited:
+		case failure := <-exited:
 			// A foreground service may have won the lock and still be
 			// opening its database. Never restart it or replay a command.
 			owner, err := serviceLock(c.dir)
@@ -205,8 +256,11 @@ func (c *client) ready(ctx context.Context, start bool) (api.Status, error) {
 			}
 			free, err := tryLock(owner)
 			owner.Close()
-			if err != nil || free {
+			if err != nil {
 				return st, problem("service")
+			}
+			if free {
+				return st, failure
 			}
 		case <-time.After(40 * time.Millisecond):
 		}

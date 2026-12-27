@@ -153,6 +153,8 @@ func (code problem) Error() string {
 		text = tr("Can't open the local socket. Use a shorter local path for KITEHOP_DIR.", "无法打开本机套接字。请为 KITEHOP_DIR 选择较短的本地路径。")
 	case "keys":
 		text = tr("Unlock the system keyring or restore the original keys. Do not delete the data folder.", "请解锁系统凭据库或恢复原有密钥。不要删除数据目录。")
+	case "login":
+		text = tr("Windows credentials are unavailable in this session (OS 1312). Open PowerShell on the Windows desktop and run KiteHop there. SSH sessions may not have access.", "当前登录会话无法访问 Windows 凭据库（OS 1312）。请在 Windows 桌面打开 PowerShell 运行 KiteHop。SSH 会话可能无法访问凭据库。")
 	case "running":
 		text = tr("Already running. Run kitehop stop before kitehop run.", "服务已运行。请先运行 kitehop stop，再运行 kitehop run。")
 	case "port":
