@@ -285,7 +285,7 @@ func readStorageBox(ctx context.Context, db *sql.DB, keys keystore.Store) (id, c
 		return
 	}
 	if getErr != nil {
-		err = fmt.Errorf("store: reading storage key: %w", getErr)
+		err = fmt.Errorf("%w: %w", ErrKeyLookup, getErr)
 		return
 	}
 	box, err = seal.New(key)

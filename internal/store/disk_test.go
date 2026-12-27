@@ -76,7 +76,7 @@ func TestOpenFailsClosed(t *testing.T) {
 	sets := keys.sets
 	fail(ErrKeyMissing)
 	keys.getErr = denied
-	fail(denied)
+	fail(denied, ErrKeyLookup)
 	keys.getErr = nil
 	for _, wrong := range [][]byte{make([]byte, 32), []byte("truncated")} {
 		if err := os.WriteFile(keys.path(name), wrong, 0o600); err != nil {

@@ -18,6 +18,7 @@ import (
 	"github.com/kitehop-app/kitehop/internal/home"
 	"github.com/kitehop-app/kitehop/internal/node"
 	"github.com/kitehop-app/kitehop/internal/store"
+	"modernc.org/sqlite"
 )
 
 func socket(dir string) string { return filepath.Join(dir, "local", "api.sock") }
@@ -78,6 +79,8 @@ func run(ctx context.Context, dir string) error {
 	if err != nil {
 		var addr *net.OpError
 		switch {
+		case errors.Is(err, store.ErrKeyLookup), errors.Is(err, store.ErrKeySave):
+			return storageProblem(err)
 		case errors.As(err, &addr):
 			return problem("port")
 		case errors.Is(err, home.ErrKey), errors.Is(err, store.ErrKeyMissing), errors.Is(err, store.ErrKeyMismatch):
@@ -140,7 +143,7 @@ func storageProblem(err error) error {
 		message = problem("storage").Error()
 	}
 	var errno syscall.Errno
-	var dbErr interface{ Code() int }
+	var dbErr *sqlite.Error
 	switch {
 	case errors.As(err, &errno):
 		return fmt.Errorf("%s (OS %d)", message, uintptr(errno))
