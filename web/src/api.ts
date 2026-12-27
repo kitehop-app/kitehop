@@ -110,6 +110,9 @@ export async function* stream(path: string, signal: AbortSignal, input?: Input) 
       for (const line of lines) {
         if (!line || signal.aborted) continue
         const event: Packet = JSON.parse(line)
+        if (path === 'archives' && event.type === 'error' && event.error === 'expired') {
+          throw new StreamEnded('expired')
+        }
         if (event.type === 'error') throw Error(event.error || 'service')
         yield event
       }

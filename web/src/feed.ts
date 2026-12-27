@@ -16,7 +16,7 @@ export function startFeed(archive: boolean, api: typeof import('./api'), view: V
     owner.abort()
     view.error(reason)
   }
-  function connect() {
+  function connect(retryBeforeReady = true) {
     const feeds = new AbortController()
     const signal = AbortSignal.any([feeds.signal, owner.signal])
     let reader: AbortController | undefined
@@ -65,8 +65,15 @@ export function startFeed(archive: boolean, api: typeof import('./api'), view: V
       // Either stream can close first. Stop both, including in-flight
       // status requests, and clear the old identity before asking again.
       retire()
-      if (!(reason instanceof api.StreamEnded) || !snapshot) {
+      if (!(reason instanceof api.StreamEnded)) {
         fail(reason)
+        return
+      }
+      // A retired subscription may close before its very first event.
+      // With no identity to compare yet, allow just one fresh subscription.
+      if (!snapshot) {
+        if (retryBeforeReady) connect(false)
+        else fail(reason)
         return
       }
       const previous = snapshot
@@ -92,11 +99,13 @@ export function startFeed(archive: boolean, api: typeof import('./api'), view: V
         if (!['ready', 'refresh', 'devices'].includes(e.type)) continue
         const next = await api.get<Status>('status', signal)
         if (signal.aborted) return
-        if (snapshot && snapshot.id !== next.id) {
+        const bound = e.type === 'ready' ? e.id : snapshot?.id
+        if (bound && bound !== next.id) {
           // The old subscription was bound to another identity. Its EOF
           // might still be queued behind this status response.
           retire()
-          connect()
+          if (snapshot || retryBeforeReady) connect(false)
+          else fail(new api.StreamEnded('service'))
           return
         }
         view.status(next)

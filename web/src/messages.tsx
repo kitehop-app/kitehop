@@ -32,10 +32,11 @@ export function History({items,status,archive,query,remove,notify}:HistoryProps)
   const dates = useMemo(()=> new Intl.DateTimeFormat(locale,{dateStyle:'medium'}),[locale])
   const times = useMemo(()=> new Intl.DateTimeFormat(locale,{hour:'2-digit',minute:'2-digit'}),[locale])
   const itemKey = useCallback((i:number) => archive ? i + '-' + filtered[i].id : filtered[i].id, [archive,filtered])
+  const bottomThreshold = 90
   const virtual = useVirtualizer({
     count: filtered.length, getScrollElement: () => list.current, estimateSize: () => 98,
     getItemKey: itemKey,
-    overscan: 6, anchorTo:'end', followOnAppend:'auto', scrollEndThreshold: 90,
+    overscan: 6, anchorTo:'end', followOnAppend:'auto', scrollEndThreshold: bottomThreshold,
   })
   const populated = filtered.length > 0
   const jump = useCallback(() => {
@@ -46,7 +47,7 @@ export function History({items,status,archive,query,remove,notify}:HistoryProps)
   const height = virtual.getTotalSize()
   useLayoutEffect(() => {
     const el = list.current
-    if (!el || el.scrollHeight-el.clientHeight-el.scrollTop <= 260) setBelow(false)
+    setBelow(!!el && el.scrollHeight-el.clientHeight-el.scrollTop > bottomThreshold)
   }, [height,filtered.length])
 
   async function copy(text:string) {
@@ -64,7 +65,7 @@ export function History({items,status,archive,query,remove,notify}:HistoryProps)
   return <div className="timeline">
     <div className="scroll" tabIndex={0} ref={list} onScroll={e=>{
       const el = e.currentTarget
-      setBelow(el.scrollHeight-el.clientHeight-el.scrollTop > 260)
+      setBelow(el.scrollHeight-el.clientHeight-el.scrollTop > bottomThreshold)
     }} aria-label={t('Message history','消息记录')}>
       <div className="thread" style={{height}}>
         {virtual.getVirtualItems().map(row => {

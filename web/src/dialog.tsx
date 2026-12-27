@@ -82,6 +82,7 @@ export function Pair({mode, active, status, close, complete}: PairProps) {
           setDelay(true)
           continue
         }
+        setDelay(false)
         if (packet.type === 'code') setCode(packet.code!)
         setEvent(packet)
       }

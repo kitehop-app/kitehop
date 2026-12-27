@@ -107,6 +107,41 @@ for (const first of ['messages','events']) {
   })
 }
 
+test('a retirement before ready can reconnect once but cannot loop',async t => {
+  const {events,state,paint} = fixture(t)
+  events[0].end()
+  await paint()
+  assert.equal(events.length,2)
+  assert.deepEqual(state.errors,[])
+  events[1].end()
+  await paint()
+  assert.equal(events.length,2)
+  assert.equal(state.errors.length,1)
+})
+
+test('a first status from another identity cannot use the original subscription',async t => {
+  const {events,messages,state,paint} = fixture(t)
+  state.id = 'after'
+  events[0].push({...ready,id:'before'})
+  events[0].end()
+  await paint()
+  assert.equal(messages.length,0)
+  assert.ok(events[0].signal.aborted)
+  events[1].push({...ready,id:'after'})
+  await paint()
+  assert.equal(state.current,'after')
+  assert.equal(messages.length,1)
+  assert.deepEqual(state.errors,[])
+})
+
+test('an expired archive prompts an identity check, a pairing failure does not',async t => {
+  t.mock.method(globalThis,'fetch',() => new Response('{"type":"error","error":"expired"}\n'))
+  const signal = new AbortController().signal
+  await assert.rejects(api.stream('archives',signal).next(), api.StreamEnded)
+  await assert.rejects(api.stream('rejoin',signal).next(),
+    error => error.message === 'expired' && !(error instanceof api.StreamEnded))
+})
+
 test('same identity EOF is checked once and does not retry',async t => {
   const {events,messages,requests,state,paint} = fixture(t)
   events[0].push(ready)
