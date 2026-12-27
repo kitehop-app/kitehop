@@ -1,0 +1,272 @@
+package api
+
+import (
+	"context"
+	"crypto/rand"
+	"errors"
+	"net/http"
+	"slices"
+	"sync"
+	"time"
+
+	"github.com/kitehop-app/kitehop/internal/home"
+	"github.com/kitehop-app/kitehop/internal/pair"
+)
+
+// The stream owns the attempt. Each input belongs to a single, short-lived
+// prompt, even if the same client reconnects or replies after cancellation.
+type dialog struct {
+	s      *Server
+	ctx    context.Context
+	events chan Event
+}
+
+func (d *dialog) post(e Event) {
+	select {
+	case d.events <- e:
+	case <-d.s.done:
+	case <-d.ctx.Done():
+	}
+}
+
+func (d *dialog) ask(ctx context.Context, kind string) (string, error) {
+	key := rand.Text()
+	answer := make(chan string, 1)
+	d.s.answers.Store(key, answer)
+	defer d.s.answers.Delete(key)
+	select {
+	case d.events <- Event{Type: kind, Prompt: key}:
+	case <-ctx.Done():
+		return "", ctx.Err()
+	case <-d.s.done:
+		return "", context.Canceled
+	case <-d.ctx.Done():
+		return "", d.ctx.Err()
+	}
+	select {
+	case v := <-answer:
+		return v, nil
+	case <-ctx.Done():
+		return "", ctx.Err()
+	case <-d.s.done:
+		return "", context.Canceled
+	case <-d.ctx.Done():
+		return "", d.ctx.Err()
+	}
+}
+
+func (s *Server) answer(w http.ResponseWriter, r *http.Request) {
+	var in Input
+	if !read(w, r, &in) {
+		return
+	}
+	ch, ok := s.answers.LoadAndDelete(in.Prompt)
+	if !ok {
+		fail(w, "expired")
+		return
+	}
+	ch.(chan string) <- in.Answer
+	write(w, Result{})
+}
+
+func (d *dialog) serve(w http.ResponseWriter) {
+	send := streaming(w)
+	if send(Event{Type: "waiting"}) != nil {
+		return
+	}
+	timer := time.NewTimer(networkDelay)
+	defer timer.Stop()
+	for {
+		select {
+		case <-d.s.done:
+			return
+		case <-d.ctx.Done():
+			send(Event{Type: "error", Error: "expired"})
+			return
+		case <-timer.C:
+			if send(Event{Type: "network"}) != nil {
+				return
+			}
+		case ev := <-d.events:
+			timer.Stop()
+			if send(ev) != nil {
+				return
+			}
+			switch ev.Type {
+			case "added", "joined", "error":
+				return
+			}
+		}
+	}
+}
+
+// oldUI routes the node's inbound callbacks only to the open window.
+type oldUI struct {
+	mu     sync.Mutex
+	active *dialog
+}
+
+func (o *oldUI) current() *dialog {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.active
+}
+
+func (o *oldUI) Input(ctx context.Context) (string, error) {
+	if d := o.current(); d != nil {
+		return d.ask(ctx, "digits")
+	}
+	return "", context.Canceled
+}
+
+func (o *oldUI) Matched() {
+	if d := o.current(); d != nil {
+		// The other device may only ask for confirmation after this client
+		// has actually displayed the match, not merely queued it for output.
+		if ack, err := d.ask(d.ctx, "matched"); err != nil || ack != "displayed" {
+			d.s.n.CloseWindow()
+		}
+	}
+}
+
+func (o *oldUI) Result(out pair.Outcome) {
+	if d := o.current(); d != nil {
+		if out.Status == pair.Added {
+			d.post(Event{Type: "added", Name: out.Name})
+		} else {
+			d.post(Event{Type: "error", Error: "mismatch"})
+		}
+	}
+}
+
+func (s *Server) add(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Minute)
+	defer cancel()
+	d := &dialog{s, ctx, make(chan Event)}
+	s.old.mu.Lock()
+	if s.old.active != nil {
+		s.old.mu.Unlock()
+		fail(w, "busy")
+		return
+	}
+	if err := s.n.OpenWindow(ctx); err != nil {
+		s.old.mu.Unlock()
+		fail(w, problem(err))
+		return
+	}
+	s.old.active = d
+	s.old.mu.Unlock()
+	d.serve(w)
+	cancel()
+	s.n.CloseWindow()
+	s.old.mu.Lock()
+	s.old.active = nil
+	s.old.mu.Unlock()
+}
+
+type newUI struct {
+	*dialog
+	shown bool
+	out   pair.Outcome
+}
+
+func (u *newUI) ShowCode(code string) {
+	u.shown = true
+	u.post(Event{Type: "code", Code: code})
+}
+func (u *newUI) Confirm(ctx context.Context) (bool, error) {
+	v, err := u.ask(ctx, "confirm")
+	return v == "y", err
+}
+func (u *newUI) Result(out pair.Outcome) { u.out = out }
+
+func (s *Server) join(w http.ResponseWriter, r *http.Request) {
+	var in Input
+	if !read(w, r, &in) {
+		return
+	}
+	if in.Name != "" {
+		fail(w, "input")
+		return
+	}
+	if in.Address != "" && !validAddress(in.Address) {
+		fail(w, "address")
+		return
+	}
+	if !s.joining.TryLock() {
+		fail(w, "busy")
+		return
+	}
+	defer s.joining.Unlock()
+	if _, grouped := s.n.Group(); grouped {
+		fail(w, "grouped")
+		return
+	}
+	// The operation may time out just after persisting a decision. Keep
+	// the response stream alive until enrollment reports that outcome.
+	ctx, cancel := context.WithCancel(r.Context())
+	d := &dialog{s, ctx, make(chan Event)}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		attempt, stop := context.WithTimeout(ctx, 5*time.Minute)
+		defer stop()
+		u := &newUI{dialog: d}
+		err := u.enroll(attempt, in.Address)
+		d.post(joinResult(u.out, err, attempt.Err()))
+	}()
+	d.serve(w)
+	cancel()
+	<-done
+}
+
+func joinResult(out pair.Outcome, err, cause error) Event {
+	switch {
+	case out.Status == pair.Joined:
+		return Event{Type: "joined", Name: out.Name}
+	case out.Status == pair.Waiting:
+		return Event{Type: "error", Error: "pending"}
+	case errors.Is(cause, context.DeadlineExceeded):
+		return Event{Type: "error", Error: "expired"}
+	case errors.Is(err, home.ErrBusy):
+		return Event{Type: "error", Error: "busy"}
+	default:
+		return Event{Type: "error", Error: "join"}
+	}
+}
+
+func (u *newUI) enroll(ctx context.Context, address string) error {
+	n := u.s.n
+	if _, pending := n.Pending(); pending {
+		return n.Query(ctx, u)
+	}
+	if address != "" {
+		return n.Join(ctx, address, u.s.hostname, u)
+	}
+	ch, unsubscribe := u.s.events.subscribe()
+	defer unsubscribe()
+	// A failed dial also emits a refresh. Only try new candidates so a
+	// stale saved address cannot end discovery or trigger a retry loop.
+	tried := make(map[string]bool)
+	for {
+		addrs := n.SavedAddresses()
+		slices.Reverse(addrs)
+		addrs = append(addrs, u.s.events.candidates()...)
+		for _, addr := range addrs {
+			if tried[addr] {
+				continue
+			}
+			tried[addr] = true
+			err := n.Join(ctx, addr, u.s.hostname, u)
+			// Never retry a handshake once the user has seen digits.
+			if err == nil || u.shown || ctx.Err() != nil || errors.Is(err, home.ErrBusy) || errors.Is(err, home.ErrState) {
+				return err
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-ch:
+		}
+	}
+}

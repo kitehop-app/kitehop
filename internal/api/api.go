@@ -1,0 +1,253 @@
+// Package api exposes one device over local HTTP. Requests and replies use JSON;
+// message, event and pairing streams use one JSON object per line.
+package api
+
+import (
+	"context"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"os"
+	"strings"
+	"sync"
+	"unicode"
+
+	"github.com/kitehop-app/kitehop/internal/home"
+	"github.com/kitehop-app/kitehop/internal/link"
+	"github.com/kitehop-app/kitehop/internal/node"
+	"github.com/kitehop-app/kitehop/internal/record"
+	"github.com/kitehop-app/kitehop/internal/wire"
+)
+
+type Server struct {
+	mux               http.ServeMux
+	n                 *node.Node
+	version, hostname string
+	fallback          bool
+	done              <-chan struct{}
+	stop              func()
+	events            events
+	old               oldUI
+	answers           sync.Map // one-use prompt ID -> chan string
+	joining           sync.Mutex
+}
+
+func Start(ctx context.Context, cfg node.Config, version string) (*Server, error) {
+	// Pairing callbacks can outlive an HTTP request. Signal shutdown before
+	// waiting for the node, which itself waits for those callbacks.
+	ctx, stop := context.WithCancel(ctx)
+	s := &Server{version: version, done: ctx.Done(), stop: stop}
+	s.hostname, _ = os.Hostname()
+	if record.CheckDeviceName(s.hostname) != nil {
+		s.hostname = "KiteHop"
+	}
+	s.fallback = cfg.Keys != nil && cfg.Keys.IsFallback()
+	cfg.PairUI = &s.old
+	n, err := node.Start(ctx, cfg)
+	if err != nil {
+		stop()
+		return nil, err
+	}
+	s.n = n
+	s.events.start(n, s.stop)
+	s.mux.HandleFunc("GET /status", s.status)
+	s.mux.HandleFunc("POST /init", s.initGroup)
+	s.mux.HandleFunc("POST /connect", s.connect)
+	s.mux.HandleFunc("POST /add", s.add)
+	s.mux.HandleFunc("POST /join", s.join)
+	s.mux.HandleFunc("POST /answer", s.answer)
+	s.mux.HandleFunc("GET /messages", s.messages)
+	s.mux.HandleFunc("POST /messages", s.send)
+	s.mux.HandleFunc("DELETE /messages/{id}", s.delete)
+	s.mux.HandleFunc("DELETE /devices/{id}", s.remove)
+	s.mux.HandleFunc("GET /events", s.watch)
+	s.mux.HandleFunc("POST /stop", func(w http.ResponseWriter, r *http.Request) {
+		write(w, Result{})
+		s.stop()
+	})
+	return s, nil
+}
+
+func (s *Server) Done() <-chan struct{} { return s.done }
+func (s *Server) Addr() string          { return s.n.Addr() }
+func (s *Server) Close() error {
+	s.stop()
+	return s.n.Stop()
+}
+
+func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	s.mux.ServeHTTP(w, r)
+}
+
+type Device struct {
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Online  bool   `json:"online"`
+	Current bool   `json:"current"`
+	Removed bool   `json:"removed"`
+}
+
+type Status struct {
+	Version  string   `json:"version"`
+	ID       string   `json:"id"`
+	Name     string   `json:"name"`
+	Address  string   `json:"address"`
+	Grouped  bool     `json:"grouped"`
+	Pending  bool     `json:"pending"`
+	Fallback bool     `json:"fallback"`
+	Devices  []Device `json:"devices"`
+	Saved    []string `json:"saved"`
+	Offline  bool     `json:"offline"`
+}
+
+func (s *Server) status(w http.ResponseWriter, r *http.Request) {
+	_, grouped := s.n.Group()
+	_, pending := s.n.Pending()
+	st := Status{Version: s.version, ID: id(s.n.ID()), Name: s.hostname, Address: s.n.Addr(), Grouped: grouped,
+		Pending: pending, Fallback: s.fallback, Saved: s.n.SavedAddresses(), Devices: []Device{}}
+	if st.Saved == nil {
+		st.Saved = []string{}
+	}
+	for _, d := range s.n.Devices() {
+		dev := Device{id(d.ID), d.Name, d.Online, d.Current, d.Removed}
+		if dev.ID == st.ID {
+			st.Name = d.Name
+			dev.Online = true
+		}
+		st.Devices = append(st.Devices, dev)
+	}
+	st.Offline = s.events.offline()
+	write(w, st)
+}
+
+func id(v node.ID) string { return hex.EncodeToString(v[:]) }
+
+type Input struct {
+	Name    string `json:"name,omitempty"`
+	Address string `json:"address,omitempty"`
+	Text    string `json:"text,omitempty"`
+	Prompt  string `json:"prompt,omitempty"`
+	Answer  string `json:"answer,omitempty"`
+}
+
+type Result struct {
+	ID      string `json:"id,omitempty"`
+	Error   string `json:"error,omitempty"`
+	Cleanup bool   `json:"cleanup,omitempty"`
+}
+
+func read(w http.ResponseWriter, r *http.Request, in *Input) bool {
+	// Each byte of text can expand to a six-byte JSON escape.
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 6*record.MaxTextSize+4096))
+	dec.DisallowUnknownFields()
+	if dec.Decode(in) != nil || dec.Decode(new(any)) != io.EOF {
+		fail(w, "input")
+		return false
+	}
+	return true
+}
+
+func write(w http.ResponseWriter, v any) { _ = json.NewEncoder(w).Encode(v) }
+func fail(w http.ResponseWriter, code string) {
+	status := http.StatusBadRequest
+	switch code {
+	case "storage":
+		status = http.StatusInternalServerError
+	case "not_found":
+		status = http.StatusNotFound
+	case "busy", "ambiguous", "grouped", "ungrouped", "pending", "expired":
+		status = http.StatusConflict
+	}
+	w.WriteHeader(status)
+	write(w, Result{Error: code})
+}
+
+func problem(err error) string {
+	switch {
+	case errors.Is(err, home.ErrBusy), errors.Is(err, wire.Busy):
+		return "busy"
+	case errors.Is(err, home.ErrState):
+		return "ungrouped"
+	case errors.Is(err, wire.Membership):
+		return "membership"
+	case errors.Is(err, wire.Limit):
+		return "limit"
+	default:
+		return "storage"
+	}
+}
+
+func (s *Server) initGroup(w http.ResponseWriter, r *http.Request) {
+	if !s.joining.TryLock() {
+		fail(w, "busy")
+		return
+	}
+	defer s.joining.Unlock()
+	var in Input
+	if !read(w, r, &in) {
+		return
+	}
+	if in.Name == "" {
+		in.Name = s.hostname
+	}
+	if record.CheckDeviceName(in.Name) != nil || strings.TrimSpace(in.Name) == "" {
+		fail(w, "name")
+		return
+	}
+	if _, pending := s.n.Pending(); pending {
+		fail(w, "pending")
+		return
+	}
+	if _, err := s.n.CreateGroup(r.Context(), in.Name); err != nil {
+		if errors.Is(err, home.ErrState) {
+			fail(w, "grouped")
+		} else {
+			fail(w, problem(err))
+		}
+		return
+	}
+	write(w, Result{ID: id(s.n.ID())})
+}
+
+func validAddress(addr string) bool {
+	_, err := link.Address(addr)
+	return err == nil && len(addr) <= 512 && !strings.ContainsAny(addr, "/\\?#@") &&
+		strings.IndexFunc(addr, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) < 0
+}
+
+func (s *Server) connect(w http.ResponseWriter, r *http.Request) {
+	var in Input
+	if !read(w, r, &in) {
+		return
+	}
+	if !validAddress(in.Address) {
+		fail(w, "address")
+		return
+	}
+	if err := s.n.Connect(r.Context(), in.Address); err != nil {
+		fail(w, problem(err))
+		return
+	}
+	s.events.notify(Event{Type: "addresses"})
+	write(w, Result{})
+}
+
+func (s *Server) remove(w http.ResponseWriter, r *http.Request) {
+	// Require the full ID that the client showed for confirmation, never
+	// resolve a possibly changed device name after the user confirmed.
+	b, err := hex.DecodeString(r.PathValue("id"))
+	if err != nil || len(b) != 32 {
+		fail(w, "input")
+		return
+	}
+	v, err := s.n.RemoveDevice(r.Context(), node.ID(b))
+	if err != nil {
+		fail(w, problem(err))
+		return
+	}
+	write(w, Result{ID: id(v)})
+}

@@ -2,6 +2,7 @@ package node
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"net"
 
@@ -173,12 +174,43 @@ func (n *Node) History(ctx context.Context, after *store.Cursor, limit int) ([]M
 	removed := r.links.Members().Removed
 	out := make([]Message, 0, len(rows))
 	for _, row := range rows {
-		var payload pb.Payload
-		if proto.Unmarshal(row.Payload, &payload) != nil || payload.GetItem() == nil {
-			return nil, store.ErrInvalidRecord
+		m, err := message(row, removed[row.Author])
+		if err != nil {
+			return nil, err
 		}
-		out = append(out, Message{Cursor: store.Cursor{TimeMS: row.TimeMS, ID: row.ID}, Author: row.Author,
-			AuthorRemoved: removed[row.Author], Item: payload.GetItem()})
+		out = append(out, m)
 	}
 	return out, nil
+}
+
+// Message looks up a change by ID, including arrivals older than the last
+// history cursor. A deleted, incomplete or no longer visible item returns nil.
+func (n *Node) Message(ctx context.Context, id ID) (*Message, error) {
+	r, err := n.acquire()
+	if err != nil {
+		return nil, err
+	}
+	defer r.wg.Done()
+	row, err := n.h.Config().Store.Get(ctx, id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	members := r.links.Members()
+	if row.Kind != store.Item || row.Payload == nil || !members.Reachable[row.Author] {
+		return nil, nil
+	}
+	m, err := message(row, members.Removed[row.Author])
+	return &m, err
+}
+
+func message(row store.Record, removed bool) (Message, error) {
+	var payload pb.Payload
+	if proto.Unmarshal(row.Payload, &payload) != nil || payload.GetItem() == nil {
+		return Message{}, store.ErrInvalidRecord
+	}
+	return Message{Cursor: store.Cursor{TimeMS: row.TimeMS, ID: row.ID}, Author: row.Author,
+		AuthorRemoved: removed, Item: payload.GetItem()}, nil
 }
