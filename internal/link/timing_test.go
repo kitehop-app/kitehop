@@ -155,8 +155,11 @@ func TestReconnectReportsAll(t *testing.T) {
 		if p.GetPurpose() != pb.IdPurpose_IDS_REMOVALS_APPLIED || p.GetMore() || len(p.RecordIds) != 1 {
 			t.Fatal(p)
 		}
+		// The link sends its report independently of the sync handler.
+		// Closing first can cancel the handler before it announces entry.
+		handler := await(t, b.entered)
 		e.conn.Close()
-		await(t, await(t, b.entered).done)
+		await(t, handler.done)
 	}
 }
 

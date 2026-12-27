@@ -216,7 +216,7 @@ func TestAPIRoutes(t *testing.T) {
 	for _, route := range []string{
 		"GET /status", "GET /events", "GET /messages", "GET /archives", "GET /addresses",
 		"POST /init", "POST /add", "POST /join", "POST /answer", "POST /rejoin", "POST /rejoin/abandon",
-		"POST /connect", "POST /messages", "DELETE /messages/01234567", "DELETE /devices/" + strings.Repeat("a", 64),
+		"POST /connect", "POST /messages", "POST /preferences", "DELETE /messages/01234567", "DELETE /devices/" + strings.Repeat("a", 64),
 	} {
 		m, p, _ := strings.Cut(route, " ")
 		if !allowed(m, p) {
@@ -271,6 +271,12 @@ func TestLocalServiceAndStream(t *testing.T) {
 				t.Error("changed request body")
 			}
 			io.WriteString(w, `{"id":"sent"}`)
+		case "POST /preferences":
+			b, err := io.ReadAll(r.Body)
+			if err != nil || string(b) != `{"preview":"private"}` {
+				t.Error("changed preferences update")
+			}
+			io.WriteString(w, `{"language":"system","preview":"private"}`)
 		case "GET /messages?follow=true&limit=0":
 			w.Header().Set("Content-Type", "application/x-ndjson")
 			fmt.Fprintln(w, `{"type":"ready"}`)
@@ -291,7 +297,13 @@ func TestLocalServiceAndStream(t *testing.T) {
 		t.Fatal("reported readiness before status")
 	}
 	perform(t, request(t, s, "GET", "/", "", nil), 200)
+	perform(t, request(t, s, "POST", "/api/preferences", `{"preview":"full"}`, nil), 403)
+	perform(t, request(t, s, "GET", "/api/preferences", "", cookie), 404)
+	notification := "/api/notification/" + strings.Repeat("a", 64)
+	perform(t, request(t, s, "GET", notification, "", cookie), 404)
+	perform(t, request(t, s, "GET", notification+"?device="+strings.Repeat("b", 64), "", cookie), 404)
 	for _, tc := range []struct{ method, path, body, want string }{
+		{"POST", "/api/preferences", `{"preview":"private"}`, "preview"},
 		{"GET", "/api/status", "", "id"}, {"GET", "/api/addresses", "", "addresses"}, {"POST", "/api/messages", `{"text":"hello"}`, "id"},
 	} {
 		req := request(t, s, tc.method, tc.path, tc.body, cookie)

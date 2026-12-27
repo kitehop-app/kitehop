@@ -23,7 +23,7 @@ function fixture(t) {
         state.slow = null
         return next.promise
       }
-      return Response.json({id:state.id, grouped:true})
+      return Response.json({id:state.id, grouped:true,preferences:state.preferences})
     }
     assert.ok(url === '/api/events' || url === '/api/messages?follow=true')
     const streams = url === '/api/events' ? events : messages
@@ -39,7 +39,7 @@ function fixture(t) {
   })
   const stop = startFeed(false, api, {
     history: (_,items) => { state.items = items?.map(m=>m.id) },
-    status: s => { state.current = s?.id },
+    status: s => { state.current = s?.id; state.displayed = s?.preferences },
     error: e => state.errors.push(e),
   })
   t.after(() => {
@@ -57,6 +57,52 @@ function fixture(t) {
 
 const ready = {type:'ready'}
 const message = id => ({type:'message',message:{id,time_ms:1}})
+
+test('a preference event updates another window without restarting history',async t=>{
+  const {events,messages,state,paint} = fixture(t)
+  state.preferences = {language:'system',preview:'source'}
+  events[0].push(ready)
+  await paint()
+  messages[0].push(message('retained'))
+  messages[0].push(ready)
+  await paint()
+  assert.deepEqual(state.displayed,state.preferences)
+  const snapshot = state.items
+  state.preferences = {language:'zh',preview:'private'}
+  events[0].push({type:'preferences'})
+  await paint()
+  assert.deepEqual(state.displayed,state.preferences)
+  assert.equal(state.items,snapshot)
+  assert.equal(messages.length,1)
+  assert.equal(events.length,1)
+  assert.ok(!messages[0].signal.aborted)
+  messages[0].push(message('sent'))
+  await paint()
+  assert.deepEqual(state.items,['retained','sent'])
+})
+
+test('preference changes post only the selected field and check the response',async t=>{
+  const signal = new AbortController().signal
+  const calls=[]
+  t.mock.method(globalThis,'fetch',(url,init)=>{
+    assert.equal(url,'/api/preferences')
+    assert.equal(init.method,'POST')
+    assert.equal(init.signal,signal)
+    calls.push(JSON.parse(init.body))
+    if (calls.length===4) return Response.json({error:'storage'},{status:500})
+    return Response.json({language:'en',preview:'private'})
+  })
+  await api.setPreference('language','en',signal)
+  await api.setPreference('preview','private',signal)
+  await assert.rejects(api.setPreference('preview','full',signal),/service/)
+  await assert.rejects(api.setPreference('language','zh',signal),/storage/)
+  assert.deepEqual(calls,[{language:'en'},{preview:'private'},{preview:'full'},{language:'zh'}])
+})
+
+test('a missing settings response cannot confirm a privacy change',async t=>{
+  t.mock.method(globalThis,'fetch',()=>Response.json(null))
+  await assert.rejects(api.setPreference('preview','private',new AbortController().signal),/service/)
+})
 
 test('a deletion cannot publish a partial snapshot or be undone by a late row', async t => {
   const {events,messages,state,paint} = fixture(t)

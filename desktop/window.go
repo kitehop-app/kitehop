@@ -35,6 +35,7 @@ type shell struct {
 	dir      string
 	assets   fs.FS
 	current  atomic.Pointer[view]
+	opened   atomic.Uint64
 	requests chan struct{}
 	smoke    chan opened
 }
@@ -155,6 +156,7 @@ func (w *shell) reveal(ctx context.Context) error {
 	var win application.Window
 	if err := onMain(ctx, func() {
 		w.current.Store(v)
+		w.opened.Add(1)
 		win = w.app.Window.NewWithOptions(application.WebviewWindowOptions{
 			Name: mainWindow, Title: "KiteHop", URL: s.URL(), Width: 1040, Height: 730, MinWidth: 480, MinHeight: 460,
 			DefaultContextMenuDisabled: true,

@@ -96,7 +96,7 @@ export function startFeed(archive: boolean, api: typeof import('./api'), view: V
           rows = rows.filter(m => m.id !== e.id)
           publish()
         }
-        if (!['ready', 'refresh', 'devices'].includes(e.type)) continue
+        if (!['ready', 'refresh', 'devices', 'preferences'].includes(e.type)) continue
         const next = await api.get<Status>('status', signal)
         if (signal.aborted) return
         const bound = e.type === 'ready' ? e.id : snapshot?.id

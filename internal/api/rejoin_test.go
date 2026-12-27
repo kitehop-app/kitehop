@@ -85,6 +85,7 @@ func TestRejoin(t *testing.T) {
 	}
 	call(t, d, "POST", "/init", Input{Name: "Desk"})
 	enroll("/join", Input{Address: d.Addr()})
+	prefs := preferenceRequest(t, c, `{"preview":"private"}`, 200)
 	initial := status()
 	originalRequest := c.n.Bind(ctx)
 	if initial.Removed || initial.RejoinToken != "" {
@@ -208,6 +209,14 @@ func TestRejoin(t *testing.T) {
 	active := status()
 	if active.ID == removed.ID || active.Removed || active.RejoinPending || active.RejoinToken != "" {
 		t.Fatal("replacement not active")
+	}
+	if active.Preferences != prefs {
+		t.Fatal("lost local preferences on re-pairing")
+	}
+	stale := httptest.NewRecorder()
+	c.ServeHTTP(stale, httptest.NewRequest("GET", "/notification/"+first.ID+"?device="+initial.ID, nil))
+	if stale.Code != http.StatusNoContent || stale.Body.Len() != 0 {
+		t.Fatal("notification crossed identity change")
 	}
 	reject("/rejoin", in, "rejoin_state")
 	// A request bound before the switch can reach the handler after it.
