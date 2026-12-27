@@ -16,6 +16,7 @@ import (
 	"github.com/kitehop-app/kitehop/internal/link"
 	"github.com/kitehop-app/kitehop/internal/members"
 	"github.com/kitehop-app/kitehop/internal/pair"
+	"github.com/kitehop-app/kitehop/internal/relay"
 	"github.com/kitehop-app/kitehop/internal/store"
 	"github.com/kitehop-app/kitehop/internal/syncer"
 	"github.com/kitehop-app/kitehop/internal/transfer"
@@ -65,6 +66,7 @@ type runtime struct {
 	server  *pair.Server
 	syncer  *syncer.Syncer
 	files   *transfer.Manager
+	relay   *relay.Hub
 	updates chan []string
 	home    *home.Home
 }
@@ -174,6 +176,9 @@ func (n *Node) serve() {
 
 func (r *runtime) stop() {
 	r.cancel()
+	if r.relay != nil {
+		r.relay.Close()
+	}
 	r.wg.Wait()
 	if r.syncer != nil {
 		r.syncer.Close()
@@ -232,7 +237,12 @@ func (n *Node) prepare(ctx context.Context, h *home.Home) (*runtime, error) {
 			})
 			return total, err
 		})
+		r.relay = relay.New()
+		cfg.Relay = r.relay
 		r.syncer, err = syncer.PrepareFiles(ctx, cfg, r.files)
+		if err != nil {
+			r.relay.Close()
+		}
 	}
 	if err != nil {
 		return nil, err

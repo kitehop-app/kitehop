@@ -34,6 +34,7 @@ type exchange struct {
 	writing                        <-chan error
 	after                          func()
 	control, reports               []*pb.Packet
+	receipt                        *pb.Packet
 	reported                       map[ID]bool
 	confirming                     []ID
 	again                          bool
@@ -290,6 +291,22 @@ func (x *exchange) receive(p *pb.Packet, size int) error {
 	}
 	if x.stage != running && (x.pausedPackets+x.reportPackets >= wire.MaxPausedPackets || size > wire.MaxPausedBytes-x.pausedBytes-x.reportBytes) {
 		return wire.Limit
+	}
+	if clip := p.GetClipboard(); clip != nil {
+		if x.relay == nil {
+			return wire.Protocol
+		}
+		if x.stage != running {
+			x.reportPackets++
+			x.reportBytes += size
+		}
+		reply, err := x.relay.Receive(clip)
+		if reply != nil {
+			// One outstanding offer per direction. A newer offer can
+			// supersede a timed-out receipt while alignment is paused.
+			x.receipt = &pb.Packet{Body: &pb.Packet_Clipboard{Clipboard: reply}}
+		}
+		return err
 	}
 	if key == int(pb.IdPurpose_IDS_REMOVALS_APPLIED) {
 		if x.stage != running {

@@ -52,7 +52,7 @@ type request struct {
 }
 
 func reserved(p *pb.Packet) bool {
-	return p.GetDevices() != nil || p.GetGroupProof() != nil ||
+	return p.GetDevices() != nil || p.GetGroupProof() != nil || p.GetClipboard() != nil ||
 		p.GetSignal() >= pb.Signal_SIGNAL_NEED_ADDS && p.GetSignal() <= pb.Signal_SIGNAL_DEVICES_OK ||
 		p.GetIds().GetPurpose() == pb.IdPurpose_IDS_REMOVALS_APPLIED
 }
@@ -116,6 +116,26 @@ func (s *Session) DialFile() error {
 		return wire.Protocol
 	}
 	return s.c.manager.Dial(s.c.ctx, wire.File, s.c.conn.RemoteAddr().String(), &s.c.peer)
+}
+
+// A clipboard send waits only for admission to this session's writer.
+// The peer receipt, not a local socket write, confirms delivery. Canceling
+// during a device check must not enqueue anything to be sent later.
+func (s *Session) sendClipboard(ctx context.Context, clip *pb.Clipboard) error {
+	r := request{load: func() (*pb.Packet, error) {
+		if ctx.Err() != nil {
+			return nil, nil
+		}
+		return &pb.Packet{Body: &pb.Packet_Clipboard{Clipboard: clip}}, nil
+	}}
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-s.c.ctx.Done():
+		return context.Cause(s.c.ctx)
+	case s.send <- r:
+		return nil
+	}
 }
 
 func (s *Session) submit(r request) error {
@@ -246,18 +266,27 @@ func (c *connection) serve() error {
 		if err := c.initial(); err != nil {
 			return err
 		}
-		if c.purpose == wire.Sync {
-			c.manager.mu.Lock()
-			c.online = true
-			c.manager.changed()
-			c.manager.mu.Unlock()
-		}
 	}
 	events := make(chan Event)
 	s := &Session{c: c, Peer: c.peer, PeerSPKI: append([]byte(nil), c.conn.ConnectionState().PeerCertificates[0].RawSubjectPublicKeyInfo...),
 		Client: c.client, Purpose: c.purpose, Started: c.started, Events: events, send: make(chan request), expect: make(chan time.Duration)}
 	if c.purpose == wire.Pair {
 		s.PairExporter = c.exporter
+	}
+	if c.purpose == wire.Sync {
+		m := c.manager
+		m.mu.Lock()
+		if m.live(c.slot) != c || !c.allowed(m.state) {
+			m.mu.Unlock()
+			return wire.Membership
+		}
+		if c.conn.ConnectionState().NegotiatedProtocol == string(wire.SyncRelay) {
+			c.relay = m.cfg.Relay.Attach(c.ctx, c.peer, s.sendClipboard)
+			defer c.relay.Close()
+		}
+		c.online = true
+		m.changed()
+		m.mu.Unlock()
 	}
 	in := make(chan input)
 	finished := make(chan error, 1)
@@ -284,6 +313,9 @@ func (c *connection) serve() error {
 			if len(x.reports) > 0 {
 				x.write(request{packet: x.reports[0]})
 				x.reports = x.reports[1:]
+			} else if x.receipt != nil {
+				x.write(request{packet: x.receipt})
+				x.receipt = nil
 			} else {
 				send = s.send
 			}
