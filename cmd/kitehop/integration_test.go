@@ -174,6 +174,31 @@ func TestJoinCommands(t *testing.T) {
 	}
 }
 
+func TestPairingHint(t *testing.T) {
+	previous := zh
+	defer func() { zh = previous }()
+	for _, test := range []struct {
+		cmd     command
+		pending bool
+		en, cn  string
+	}{
+		{command{name: "add"}, false, "window open", "保持此窗口打开"},
+		{command{name: "join"}, false, "Ctrl+C", "Ctrl+C"},
+		{command{name: "join", arg: "desk.local"}, false, "firewall", "防火墙"},
+		{command{name: "join", arg: "desk.local"}, true, "pairing result", "配对结果"},
+	} {
+		for _, useZH := range []bool{false, true} {
+			zh = useZH
+			got := pairingHint(test.cmd, test.pending)
+			if !strings.Contains(got, tr(test.en, test.cn)) || strings.Contains(got, "kitehop connect") ||
+				strings.Contains(got, "No other device found") || strings.Contains(got, "没找到") ||
+				test.pending && strings.Contains(got, "kitehop ") {
+				t.Fatal(got)
+			}
+		}
+	}
+}
+
 func TestOversizedPipeStopsReading(t *testing.T) {
 	input := strings.NewReader(strings.Repeat("a", 2*record.MaxTextSize))
 	if _, err := readText(input); err == nil || input.Len() == 0 || !strings.Contains(err.Error(), "1048576") {
@@ -280,6 +305,7 @@ func TestCLI(t *testing.T) {
 		t.Fatal(second.text())
 	}
 	fresh := b.start(t, "join", addr)
+	fresh.expect(t, "Connecting to the specified address")
 	fresh.expect(t, "Pairing code:")
 	digits := regexp.MustCompile(`[0-9]{6}`).FindString(fresh.text())
 	if digits == "" {

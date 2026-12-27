@@ -184,7 +184,7 @@ func execute(ctx context.Context, cmd command) error {
 				return err
 			}
 		}
-		err = c.pair(ctx, cmd, st.Address)
+		err = c.pair(ctx, cmd, st)
 	case "send":
 		err = c.action(ctx, "POST", "/messages", &api.Input{Text: cmd.arg})
 		if err == nil {
