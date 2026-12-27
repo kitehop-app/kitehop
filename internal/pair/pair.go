@@ -30,11 +30,11 @@ type Outcome struct {
 }
 
 // Input must bind its field to this invocation, clearing and invalidating it
-// on return or cancellation. Matched displays that the digits agree before
-// returning. Result reports the outcome including any required warning.
+// on return or cancellation. Matched must return an error unless the user
+// was shown the match. Result reports the outcome and any required warning.
 type OldUI interface {
 	Input(context.Context) (string, error)
-	Matched()
+	Matched(context.Context) error
 	Result(Outcome)
 }
 

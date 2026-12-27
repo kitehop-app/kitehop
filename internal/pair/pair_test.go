@@ -146,6 +146,7 @@ type interaction struct {
 	codes            chan string
 	entered, cleared chan struct{}
 	matched          atomic.Bool
+	displayErr       error
 	confirmations    atomic.Int32
 	old, new         chan Outcome
 	input            func(context.Context) (string, error)
@@ -171,7 +172,10 @@ func (u *interaction) Input(ctx context.Context) (string, error) {
 		return "", ctx.Err()
 	}
 }
-func (u *interaction) Matched() { u.matched.Store(true) }
+func (u *interaction) Matched(context.Context) error {
+	u.matched.Store(true)
+	return u.displayErr
+}
 func (u *interaction) ShowCode(code string) {
 	if u.show != nil {
 		u.show(code)
@@ -400,6 +404,21 @@ func TestAdmissionBudget(t *testing.T) {
 	d.reopen(t)
 	l = listen(t, handlers(d, NewServer(d.Home, u)), "")
 	wantCode(t, dial(t.Context(), n.Key(), l, wire.Pair, nil, waitPacket), wire.Busy)
+}
+
+func TestMissingDisplayReceipt(t *testing.T) {
+	d, n := fresh(t, "old"), fresh(t, "")
+	u := user()
+	u.displayErr = context.Canceled
+	_, l := start(t, d, u)
+	// Leave the link and window alive. Only the missing display receipt
+	// prevents the peer from asking the user to confirm.
+	wantCode(t, Join(t.Context(), n.Home, l.addr, "new", u), wire.PairFailed)
+	if !u.matched.Load() || u.confirmations.Load() != 0 || await(t, u.old).Status != DoNotConfirm {
+		t.Fatal("peer could confirm a match without a display receipt")
+	}
+	n.check(t, false, false, 0)
+	d.check(t, true, false, 1)
 }
 
 func TestThirdAttemptAndPromptLifetime(t *testing.T) {

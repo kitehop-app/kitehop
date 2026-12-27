@@ -385,7 +385,7 @@ func (p *interruptReply) Input(ctx context.Context) (string, error) {
 	}
 }
 func (p *interruptReply) ShowCode(v string)                   { p.code <- v }
-func (*interruptReply) Matched()                              {}
+func (*interruptReply) Matched(context.Context) error         { return nil }
 func (*interruptReply) Confirm(context.Context) (bool, error) { return true, nil }
 func (p *interruptReply) Result(out pair.Outcome) {
 	if out.Status == pair.Added && out.Name == "Recovery" {

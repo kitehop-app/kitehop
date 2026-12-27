@@ -166,9 +166,14 @@ func (o *Server) Pair(parent context.Context, s *link.Session) error {
 	if subtle.ConstantTimeCompare([]byte(entered), []byte(t.Code(newNonce, oldNonce))) != 1 {
 		return wire.PairFailed
 	}
-	o.ui.Matched()
+	// Never send a match on the strength of a callback returning alone.
+	// The service may already be shutting down before this link is canceled.
+	displayErr := o.ui.Matched(ctx)
 	if err := context.Cause(ctx); err != nil {
 		return err
+	}
+	if displayErr != nil {
+		return wire.PairFailed
 	}
 	if err := s.Send(&pb.Packet{Body: &pb.Packet_PairMatched{PairMatched: &pb.PairMatched{}}}); err != nil {
 		return err

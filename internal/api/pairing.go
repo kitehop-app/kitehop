@@ -120,14 +120,19 @@ func (o *oldUI) Input(ctx context.Context) (string, error) {
 	return "", context.Canceled
 }
 
-func (o *oldUI) Matched() {
-	if d := o.current(); d != nil {
-		// The other device may only ask for confirmation after this client
-		// has actually displayed the match, not merely queued it for output.
-		if ack, err := d.ask(d.ctx, "matched"); err != nil || ack != "displayed" {
-			d.s.n.CloseWindow()
-		}
+func (o *oldUI) Matched(ctx context.Context) error {
+	d := o.current()
+	if d == nil {
+		return context.Canceled
 	}
+	ack, err := d.ask(ctx, "matched")
+	if err != nil {
+		return err
+	}
+	if ack != "displayed" {
+		return context.Canceled
+	}
+	return nil
 }
 
 func (o *oldUI) Result(out pair.Outcome) {
