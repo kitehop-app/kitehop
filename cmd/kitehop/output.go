@@ -38,6 +38,9 @@ func usage(w io.Writer) {
        kitehop rejoin [HOST[:PORT]]   Re-pair this computer after removal
        kitehop rejoin --abandon       Abandon a pending re-pairing
        kitehop send [TEXT]            Send text or read stdin
+       kitehop send-file PATH         Send one file
+       kitehop fetch ID               Request a download by the ID in log
+       kitehop save ID PATH           Save a downloaded file to a new path
        kitehop log [-n COUNT] [-f]    Show history, optionally follow new messages
        kitehop log --archived         Read old history kept on this computer
        kitehop copy                   Write the latest text to stdout
@@ -50,6 +53,9 @@ func usage(w io.Writer) {
       kitehop rejoin [地址[:端口]]   被移除后重新配对这台电脑
       kitehop rejoin --abandon       放弃待确认的重新配对
       kitehop send [文字]            发送文字，省略时从标准输入读取
+      kitehop send-file 路径         发送一个文件
+      kitehop fetch 编号             用 log 显示的编号请求下载
+      kitehop save 编号 路径         将已下载的文件另存为新文件
       kitehop log [-n 条数] [-f]     查看历史，-f 持续显示新消息
       kitehop log --archived         查看仅本机的历史（只读）
       kitehop copy                   输出最新一条文字
@@ -164,6 +170,20 @@ func (code problem) Error() string {
 		text = tr("More than one match. Use a longer ID.", "匹配到多个结果，请使用更长的编号。")
 	case "not_found":
 		text = tr("Message not found. Check the ID in kitehop log.", "找不到消息，请用 kitehop log 核对编号。")
+	case "file_input":
+		text = tr("Choose a readable file up to 1 TiB and wait for edits to finish before sending.", "请选择可读取的文件，大小不超过 1 TiB，等文件写入完成后再发送。")
+	case "upload_unknown":
+		text = tr("Couldn't confirm the upload. Check kitehop log before sending again.", "无法确认文件是否已发送。请先用 kitehop log 核对记录，以免重复发送。")
+	case "file_not_found":
+		text = tr("File not found. Check the file ID in kitehop log.", "找不到文件，请用 kitehop log 核对文件编号。")
+	case "file_expired":
+		text = tr("This device changed. Check kitehop log and try again.", "本机身份已更改，请用 kitehop log 核对后重试。")
+	case "file_exists":
+		text = tr("The destination already exists. Choose a new path.", "目标已存在，请换一个保存路径。")
+	case "file_space":
+		text = tr("Free up disk space and try again.", "磁盘空间不足，请腾出空间后重试。")
+	case "unavailable":
+		text = tr("File not ready. Run kitehop fetch ID and keep a device with the file online, then try saving again.", "文件尚未就绪。请运行 kitehop fetch 编号，保持有该文件的设备在线，稍后再保存。")
 	case "empty":
 		text = tr("No text to copy. Send some with kitehop send first.", "没有可复制的文字。请先用 kitehop send 发送文字。")
 	case "address":

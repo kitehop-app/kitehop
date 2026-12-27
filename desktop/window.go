@@ -147,11 +147,18 @@ func (w *shell) reveal(ctx context.Context) error {
 		case <-time.After(15 * time.Millisecond):
 		}
 	}
-	s, err := browser.Start(ctx, w.dir, w.assets)
+	v := &view{closed: make(chan struct{})}
+	s, err := browser.StartWithSave(ctx, w.dir, w.assets, func(name string) (string, error) {
+		win, ok := w.app.Window.GetByName(mainWindow)
+		if !ok || w.current.Load() != v {
+			return "", nil
+		}
+		return w.app.Dialog.SaveFile().AttachToWindow(win).SetFilename(name).CanCreateDirectories(true).PromptForSingleSelection()
+	})
 	if err != nil {
 		return err
 	}
-	v := &view{server: s, closed: make(chan struct{})}
+	v.server = s
 	// Creation and OnShutdown both run on the native main thread.
 	var win application.Window
 	if err := onMain(ctx, func() {

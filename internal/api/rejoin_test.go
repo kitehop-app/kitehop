@@ -210,6 +210,19 @@ func TestRejoin(t *testing.T) {
 	if active.ID == removed.ID || active.Removed || active.RejoinPending || active.RejoinToken != "" {
 		t.Fatal("replacement not active")
 	}
+	// Simulate a request that passed its device check immediately before
+	// the switch. The stale context cannot acquire the replacement store
+	// even when a later ID lookup returns the new identity.
+	upload := httptest.NewRequestWithContext(originalRequest, "POST", "/files?name=test&device="+active.ID, bytes.NewReader([]byte("retired")))
+	upload.Header.Set("Content-Type", "application/octet-stream")
+	result := httptest.NewRecorder()
+	c.upload(result, upload)
+	if result.Code != http.StatusConflict {
+		t.Fatalf("stale attachment returned %d", result.Code)
+	}
+	if files, _, err := c.n.Files(ctx); err != nil || len(files) != 0 {
+		t.Fatal("stale upload reached the new device", err)
+	}
 	if active.Preferences != prefs {
 		t.Fatal("lost local preferences on re-pairing")
 	}

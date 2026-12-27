@@ -27,7 +27,7 @@ func local(dir string) *client {
 	return &client{dir: dir, http: http.Client{Transport: t, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 }
 
-func (c *client) request(ctx context.Context, method, path string, in *api.Input) (io.ReadCloser, error) {
+func (c *client) request(ctx context.Context, method, path string, in any) (io.ReadCloser, error) {
 	var body io.Reader
 	if in != nil {
 		b, err := json.Marshal(in)
@@ -41,6 +41,14 @@ func (c *client) request(ctx context.Context, method, path string, in *api.Input
 		return nil, problem("input")
 	}
 	req.Header.Set("Content-Type", "application/json")
+	resp, err := c.do(req)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Body, nil
+}
+
+func (c *client) do(req *http.Request) (*http.Response, error) {
 	resp, err := c.http.Do(req)
 	if err != nil {
 		return nil, err
@@ -53,10 +61,10 @@ func (c *client) request(ctx context.Context, method, path string, in *api.Input
 		}
 		return nil, problem(out.Error)
 	}
-	return resp.Body, nil
+	return resp, nil
 }
 
-func (c *client) json(ctx context.Context, method, path string, in *api.Input, to any) error {
+func (c *client) json(ctx context.Context, method, path string, in, to any) error {
 	body, err := c.request(ctx, method, path, in)
 	if err != nil {
 		return err
@@ -68,7 +76,7 @@ func (c *client) json(ctx context.Context, method, path string, in *api.Input, t
 	return nil
 }
 
-func (c *client) action(ctx context.Context, method, path string, in *api.Input) error {
+func (c *client) action(ctx context.Context, method, path string, in any) error {
 	var out api.Result
 	if err := c.json(ctx, method, path, in, &out); err != nil {
 		return err
@@ -117,17 +125,14 @@ func (c *client) log(ctx context.Context, cmd command) error {
 				}
 				_, err = io.WriteString(os.Stdout, text)
 			} else {
-				text := m.Text
-				if text == "" {
-					text = m.File
-				}
+				text := logText(m)
 				// A synced copy could have the same ID. Never offer a delete
 				// target while displaying the local read-only history.
 				when := time.UnixMilli(m.TimeMS).Format("2006-01-02 15:04:05")
 				if cmd.archived {
-					_, err = fmt.Printf("%s  %s\n", when, safe(text))
+					_, err = fmt.Printf("%s  %s\n", when, text)
 				} else {
-					_, err = fmt.Printf("%s  %s  %s\n", short(m.ID), when, safe(text))
+					_, err = fmt.Printf("%s  %s  %s\n", short(m.ID), when, text)
 				}
 			}
 			if err != nil {
@@ -147,4 +152,15 @@ func (c *client) log(ctx context.Context, cmd command) error {
 			return nil
 		}
 	}
+}
+
+func logText(m *api.Message) string {
+	if m.File == "" {
+		return safe(m.Text)
+	}
+	text := tr("[File] ", "[文件] ") + m.File
+	if m.Text != "" {
+		text += "  " + m.Text
+	}
+	return safe(text)
 }

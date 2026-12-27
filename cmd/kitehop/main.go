@@ -21,11 +21,11 @@ import (
 var version = "dev"
 
 type command struct {
-	name, arg string
-	n         int
-	follow    bool
-	archived  bool
-	abandon   bool
+	name, arg, path string
+	n               int
+	follow          bool
+	archived        bool
+	abandon         bool
 }
 
 func parse(args []string) (command, bool) {
@@ -73,16 +73,24 @@ func parse(args []string) (command, bool) {
 		if len(args) == 0 {
 			return cmd, true
 		}
-	case "connect", "delete", "remove":
+	case "save":
+		if len(args) != 2 || args[1] == "" {
+			return cmd, false
+		}
+		cmd.path, args = args[1], args[:1]
+	case "connect", "delete", "remove", "send-file", "fetch":
 	default:
 		return cmd, false
 	}
-	if len(args) != 1 || args[0] == "" || !utf8.ValidString(args[0]) {
+	if len(args) != 1 || args[0] == "" || cmd.name != "send-file" && !utf8.ValidString(args[0]) {
 		return cmd, false
 	}
 	cmd.arg = args[0]
-	if cmd.name == "delete" && (len(cmd.arg) < 8 || len(cmd.arg) > 64 || strings.Trim(strings.ToLower(cmd.arg), "0123456789abcdef") != "") {
-		return cmd, false
+	switch cmd.name {
+	case "delete", "fetch", "save":
+		if len(cmd.arg) < 8 || len(cmd.arg) > 64 || strings.Trim(strings.ToLower(cmd.arg), "0123456789abcdef") != "" {
+			return cmd, false
+		}
 	}
 	return cmd, true
 }
@@ -217,6 +225,11 @@ func execute(ctx context.Context, cmd command) error {
 		}
 	case "log", "copy":
 		err = c.log(ctx, cmd)
+	case "send-file", "fetch", "save":
+		err = c.file(ctx, cmd, st)
+		if errors.Is(err, problem("expired")) {
+			return problem("file_expired")
+		}
 	case "delete":
 		err = c.action(ctx, "DELETE", "/messages/"+cmd.arg, nil)
 		if err == nil {

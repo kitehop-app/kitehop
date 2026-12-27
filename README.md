@@ -8,7 +8,7 @@ Send files, text and images between your own devices.
 
 The first version targets Windows, macOS and Linux. iOS, iPadOS and Android are planned.
 
-**Early development.** The command line and desktop interface currently support text. With Go installed, run `go install ./cmd/kitehop` from this checkout on each computer.
+**Early development.** The command line and desktop interface support text and files. With Go installed, run `go install ./cmd/kitehop` from this checkout on each computer.
 
 ## Try the interface from source
 
@@ -27,6 +27,13 @@ Run `kitehop send "Hello"` or `cat log.txt | kitehop`. On the other computer, ru
 
 Run `kitehop` to see **My devices**. The background service starts when needed. To stop it, run `kitehop stop`.
 
+## Send and save files
+
+1. Run `kitehop send-file photo.jpg` on the sending computer. This shares the file with all your paired devices.
+2. On the receiving computer, run `kitehop log` and find the file name. Use the first column as `ID` in the commands below.
+3. Files up to 100 MB download automatically while space allows. Run `kitehop fetch ID` for larger files or if the download would take your stored downloads over 20 GB. Keep a device with the file online until the download finishes. Interrupted transfers resume after reconnecting.
+4. Run `kitehop save ID photo-copy.jpg` to save a separate copy. Choose a new path. KiteHop won't overwrite an existing file.
+
 ## Re-pair a removed computer
 
 Run `kitehop add` on a trusted computer that still has access. On the removed computer, run `kitehop rejoin`, read the prompt and confirm. If discovery fails, use `kitehop rejoin HOST:PORT` with the address shown by `add`. Check the six digits as above.
@@ -41,7 +48,7 @@ KiteHop 用来在你自己的多台设备之间互传文件、文字和图片。
 
 第一版支持 Windows、macOS 和 Linux，之后会做 iOS、iPadOS 和 Android。
 
-**目前处于早期开发阶段**，命令行和桌面界面已支持文字互传。安装 Go 后，在每台电脑的源码目录运行 `go install ./cmd/kitehop`。
+**目前处于早期开发阶段**，命令行和桌面界面已支持文字和文件互传。安装 Go 后，在每台电脑的源码目录运行 `go install ./cmd/kitehop`。
 
 ## 从源码试用界面
 
@@ -59,6 +66,13 @@ KiteHop 用来在你自己的多台设备之间互传文件、文字和图片。
 运行 `kitehop send "你好"` 或 `cat log.txt | kitehop` 发送文字。在另一台电脑上运行 `kitehop log` 查看消息。离线设备重新连接后会自动补齐消息。
 
 直接运行 `kitehop` 查看**我的设备**。后台服务会按需启动，运行 `kitehop stop` 可停止服务。
+
+## 发送和保存文件
+
+1. 在发送端运行 `kitehop send-file photo.jpg`。文件会分享给所有已配对的设备。
+2. 在接收端运行 `kitehop log`，找到文件名。把下面命令中的 `ID` 换成该行第一列的编号。
+3. 空间充足时，100 MB 以内的文件会自动下载。文件更大，或下载后本机保存的接收文件将超过 20 GB 时，运行 `kitehop fetch ID` 手动下载。下载期间请保持至少一台有该文件的设备在线，断线后重连会继续下载。
+4. 运行 `kitehop save ID photo-copy.jpg` 另存一份。请使用新路径，KiteHop 不会覆盖已有文件。
 
 ## 重新配对已被移除的电脑
 
