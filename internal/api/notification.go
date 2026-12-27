@@ -72,8 +72,9 @@ func notificationContent(p Preferences, source string, m *node.Message) Notifica
 		n.Preview = "private"
 	} else if p.Preview == "full" {
 		n.Text = singleLine(m.Item.GetText())
-		if n.Text == "" {
-			n.Text = singleLine(m.Item.GetFileName())
+		if n.Text == "" && m.Item.GetFileName() != "" {
+			name := m.Item.GetFileName()
+			n.Text = singleLine(name[strings.LastIndexAny(name, "/\\")+1:])
 		}
 		if n.Text == "" {
 			n.Preview = "source"

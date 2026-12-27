@@ -5,6 +5,7 @@ import {Language, useT, describe} from './language'
 import {useLive, useLifetime} from './live'
 import {Modal, Pair, type Mode, type PairResult} from './dialog'
 import {Composer, History} from './messages'
+import {StorageNotice} from './files'
 import {Icon, Logo, Illustration} from './art'
 import {PreferenceButtons, PreferenceDialog} from './preferences'
 import './style.css'
@@ -28,8 +29,9 @@ function ConfirmDialog({choice, close, done}: {choice:Confirm,close:()=>void,don
     } catch (err) {if (!signal.aborted) {setError(err);setWorking(false)}}
   }
   return <Modal title={device?t('Remove device?','移除设备？'):t('Delete message?','删除消息？')} close={close}>
-    <blockquote dir="auto">{device ? choice.device.name + ' · ' + choice.device.id.slice(0,12) : content(choice.message).slice(0,200)}</blockquote>
+    <blockquote dir="auto">{device ? choice.device.name + ' · ' + choice.device.id.slice(0,12) : content(choice.message,t('Attachment','附件')).slice(0,200)}</blockquote>
     <p>{device ? t('This device will stop syncing. Copies it already has will remain there.', '此设备会停止同步。它已收到的内容仍会保留在该设备上。') :
+      choice.message.file ? t('This permanently deletes the message and its attachment from KiteHop on all your devices when they sync. Files saved separately are kept.', '同步后将从所有设备的 KiteHop 中永久删除这条消息和附件。另存的文件会保留。') :
       t('This will delete the message on all your devices when they sync. This cannot be undone.', '所有设备同步时都会删除这条消息。此操作无法撤销。')}</p>
     {!!error && <p role="alert">{describe(error,t)}</p>}
     <footer><button className="button" onClick={close}>{t('Cancel','取消')}</button>
@@ -41,7 +43,7 @@ function App({systemZh,setLanguage}:{systemZh:boolean,setLanguage:(value:Prefere
   const t = useT()
   const [archive,setArchive] = useState(false)
   const [revision,refresh] = useState(0)
-  const {status:s,items,error} = useLive(archive,revision)
+  const {status:s,items,error,files} = useLive(archive,revision)
   const [drawer,setDrawer] = useState(false)
   const [query,setQuery] = useState<string>()
   const [pair,setPair] = useState<Pairing>()
@@ -148,6 +150,7 @@ function App({systemZh,setLanguage}:{systemZh:boolean,setLanguage:(value:Prefere
           <Illustration/>
           <h2>{pending?t('Finish pairing','完成配对'):t('Connect your computers','连接你的电脑')}</h2>
           <p>{pending?t('Keep the other computer online to check the result of your last attempt.', '请让另一台电脑保持在线，以查询上次的配对结果。') :
+            s.attachments ? t('Send messages, photos and files on the same network. No account needed.', '无需账号，在同一局域网内互传消息、照片和文件。') :
             t('Send text between your devices on the same network. No account needed.', '无需账号，在同一局域网内互传文字。')}</p>
           <div className="choices">
             <button className="button primary" onClick={()=>open(pending?'join':'add')}><Icon name={pending?'link':'plus'}/>{actionLabel}</button>
@@ -156,10 +159,11 @@ function App({systemZh,setLanguage}:{systemZh:boolean,setLanguage:(value:Prefere
         </section>
         <div className="security"><Icon name="lock" size={15}/>{t('End-to-end encrypted','端到端加密')}</div>
       </> :
-      <History key={s.id+archive} status={s} items={items} archive={archive} query={query||''} remove={message=>setConfirm({owner:s.id,kind:'delete',message})} notify={setToast}/>}
+      <History key={s.id+archive+s.removed} status={s} items={items} files={files} archive={archive} query={query||''} remove={message=>setConfirm({owner:s.id,kind:'delete',message})} notify={setToast}/>}
       {ready && s.removed && <div className="recovery"><p>{t('This computer was removed. Add it again from a trusted computer.', '这台电脑已被移除，请通过仍有权限的可信电脑重新配对。')}</p>
         <button className="button primary" onClick={()=>open('rejoin')}>{actionLabel}</button></div>}
-      {s?.grouped && !s.removed && <Composer key={s.id} hidden={archive || !!error} sent={()=>setQuery(undefined)}/>}
+      <StorageNotice report={files}/>
+      {s?.grouped && !s.removed && <Composer key={s.id} status={s} hidden={archive || !!error} sent={()=>setQuery(undefined)}/>}
       {toast && <div className="toast" role="status">{toast}</div>}
     </main>
     {setting && s?.preferences && <PreferenceDialog field={setting} preferences={s.preferences} systemZh={systemZh} close={()=>setSetting(undefined)}/>}
@@ -198,5 +202,14 @@ function systemChinese() {
 
 const root = createRoot(document.getElementById('root')!)
 root.render(<Window/>)
+// Cancel browser navigation even before pairing or while disconnected.
+// The composer can still opt in to a copy on the bubbling dragover event.
+for (const event of ['dragover','drop'] as const) {
+  window.addEventListener(event,e=>{
+    if (!e.dataTransfer?.types.includes('Files')) return
+    e.preventDefault()
+    if (event==='dragover') e.dataTransfer.dropEffect = 'none'
+  },true)
+}
 window.addEventListener('pagehide',()=>{launch.abort();root.unmount()},{once:true})
 window.addEventListener('pageshow',e=>{if(e.persisted) location.reload()})

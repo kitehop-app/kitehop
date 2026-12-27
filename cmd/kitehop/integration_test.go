@@ -464,6 +464,7 @@ func TestCLI(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "1048576") || !strings.Contains(err.Error(), "1048593") {
 		t.Fatalf("size error: %v", err)
 	}
+	t.Run("files", func(t *testing.T) { testFileCommands(t, a, b) })
 	remove := a.start(t, "remove", bID)
 	remove.expect(t, "cannot be undone")
 	remove.enter(t, "n")

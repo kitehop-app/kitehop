@@ -44,10 +44,14 @@ func LocalTransport(dir string) *http.Transport {
 
 func allowed(method, path string) bool {
 	switch method + " " + path {
-	case "GET /status", "GET /addresses", "GET /events", "GET /messages", "GET /archives",
+	case "GET /files", "GET /status", "GET /addresses", "GET /events", "GET /messages", "GET /archives",
 		"POST /init", "POST /add", "POST /join", "POST /rejoin", "POST /rejoin/abandon",
 		"POST /answer", "POST /connect", "POST /messages", "POST /preferences":
 		return true
+	}
+	if method == "POST" {
+		_, action, ok := fileRoute(path)
+		return ok && (action == "fetch" || action == "clear")
 	}
 	if method != "DELETE" {
 		return false
@@ -61,6 +65,16 @@ func allowed(method, path string) bool {
 
 func (s *Server) proxy(w http.ResponseWriter, r *http.Request) {
 	path := strings.TrimPrefix(r.URL.Path, "/api")
+	if r.Method == "POST" {
+		if path == "/files" {
+			s.upload(w, r)
+			return
+		}
+		if id, action, ok := fileRoute(path); ok && action == "export" && r.URL.RawQuery == "" {
+			s.export(w, r, id)
+			return
+		}
+	}
 	if !allowed(r.Method, path) || r.URL.RawQuery != "" && (r.Method != "GET" || path != "/messages") {
 		fail(w, 404, "not_found")
 		return

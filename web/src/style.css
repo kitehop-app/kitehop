@@ -124,6 +124,36 @@ time { margin-left:3px; font-size:11px; font-weight:400; font-variant-numeric:ta
 .composer textarea { margin:6px 0; font-size:15px; line-height:24px; min-height:24px; outline:none; flex:1; resize:none; min-width:0 }
 .send { width:36px; height:36px; border-radius:12px; flex:none }
 .keyhint { margin-top:10px; font-size:11.5px }
+.composer input[hidden] { display:none }
+.composer:has(.attach) { gap:9px; padding-left:10px }
+.attach { align-self:flex-end; height:36px }
+.attachment-draft,.file-label,.file-actions { display:flex; align-items:center; gap:10px }
+.attachment-draft { margin:0 0 9px; padding:9px 11px; border-radius:13px; background:var(--panel); border:1px solid var(--hair); font-size:13px }
+.attachment-draft span[role=status] { color:var(--muted); font-size:12px }
+.file-label { flex:1; min-width:0 }
+.file-icon { display:grid; place-items:center; flex:none; width:36px; height:40px; color:var(--accent); background:var(--wash); border-radius:9px }
+.file-label span+span { min-width:0 }
+.file-label bdi,.file-label small { display:block }
+.file-label bdi { font-size:14px; font-weight:610; overflow-wrap:anywhere; white-space:pre-wrap }
+.attachment-draft bdi { overflow:hidden; white-space:nowrap; text-overflow:ellipsis }
+.drop-file { position:absolute; inset:12px; z-index:3; pointer-events:none; border:2px dashed var(--accent); border-radius:20px; display:flex; gap:14px; flex-direction:column; align-items:center; justify-content:center; color:var(--accent); background:color-mix(in srgb,var(--bg) 94%, transparent); font-size:17px; font-weight:600 }
+.bubble.attachment { width:340px }
+.mine .bubble.attachment { color:var(--ink); background:var(--wash); border-color:var(--active) }
+.mine .file-icon { background:var(--surface) }
+.file-card { display:grid; gap:5px; white-space:normal; line-height:1.42; font-size:13px; min-width:0; grid-template-columns:minmax(0,1fr) }
+.file-card .file-label { margin-bottom:3px }
+.file-card progress { width:100%; height:6px; accent-color:var(--primary) }
+.file-card+span { display:block; border-top:1px solid var(--hair); margin-top:10px; padding-top:8px }
+.storage-notice { color:var(--warn); font-size:12px; text-align:center; padding:8px 16px 0 }
+.upload-status { display:flex; justify-content:center; align-items:center; gap:10px; padding:8px; font-size:13px; color:var(--muted) }
+.copy-holders { margin:6px 0 0; padding-left:22px; max-height:22dvh; overflow:auto; overflow-wrap:anywhere; font-size:13px }
+.file-card .file-warning { color:var(--warn) }
+.file-actions { flex-wrap:wrap; margin:2px -4px -4px; gap:4px }
+.file-actions:empty { display:none }
+.file-actions button,.file-retry,.cancel-upload { font-size:12px; font-weight:600; padding:6px; gap:4px; color:var(--accent); border-radius:7px }
+.file-actions .file-clear { margin-left:auto; color:var(--muted); font-weight:500 }
+.file-clear:not(:disabled):hover,.cancel-upload:not(:disabled):hover { color:var(--warn) }
+.file-retry { justify-self:start }
 .recovery { justify-content:center; gap:14px; flex-wrap:wrap; padding:18px 24px; border-top:1px solid var(--hair) }
 .toast { position:absolute; top:88px; width:max-content; text-align:center; left:50%; transform:translateX(-50%); border-radius:12px; background:var(--ink); color:var(--bg); padding:11px 18px; box-shadow:var(--shadow); max-width:min(480px,90%); max-height:15vh; overflow:hidden; overflow-wrap:anywhere; pointer-events:none; z-index:5 }
 
@@ -163,7 +193,19 @@ dialog input,.addresses,blockquote { margin-top:10px }
   .intro .choices { flex-direction:column; align-items:stretch; margin-top:24px; width:min(100%,260px) }
   .intro .choices .button { margin-top:0 }
 }
+@media(max-width:420px) {
+  .top { gap:4px; padding-inline:9px }
+  .top .secondary { padding-inline:8px; gap:4px }
+  .title small { font-size:11px }
+  .line:has(.attachment) { align-items:flex-start }
+  .attachment+.tools { flex-direction:column }
+  .bubble.attachment { max-width:calc(100% - 35px) }
+  .file-actions .file-clear { margin-left:0 }
+  .file-actions { justify-content:space-between }
+}
 @media(max-height:560px) {
+  .composer textarea { max-height:18dvh }
+  .composer-area .warning { margin-block:4px }
   .brand { height:58px }
   .devices-label { margin-block:12px 6px }
   nav { padding-bottom:10px }

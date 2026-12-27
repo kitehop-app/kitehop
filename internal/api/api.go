@@ -71,6 +71,11 @@ func Start(ctx context.Context, cfg node.Config, version string) (*Server, error
 	s.mux.HandleFunc("POST /rejoin/abandon", s.abandonRejoin)
 	s.mux.HandleFunc("POST /answer", s.answer)
 	s.mux.HandleFunc("GET /archives", s.archives)
+	s.mux.HandleFunc("GET /files", s.files)
+	s.mux.HandleFunc("POST /files", s.upload)
+	s.mux.HandleFunc("GET /files/{id}/content", s.content)
+	s.mux.HandleFunc("POST /files/{id}/fetch", s.fileAction)
+	s.mux.HandleFunc("POST /files/{id}/clear", s.fileAction)
 	s.mux.HandleFunc("GET /messages", s.messages)
 	s.mux.HandleFunc("POST /messages", s.send)
 	s.mux.HandleFunc("DELETE /messages/{id}", s.delete)
@@ -107,6 +112,7 @@ type Device struct {
 }
 
 type Status struct {
+	Attachments   bool        `json:"attachments"`
 	Preferences   Preferences `json:"preferences"`
 	Version       string      `json:"version"`
 	ID            string      `json:"id"`
@@ -126,7 +132,7 @@ type Status struct {
 func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 	_, grouped := s.n.Group()
 	_, pending := s.n.Pending()
-	st := Status{Preferences: s.prefs.get(), Version: s.version, ID: id(s.n.ID()), Name: s.hostname, Address: s.n.Addr(), Grouped: grouped,
+	st := Status{Attachments: true, Preferences: s.prefs.get(), Version: s.version, ID: id(s.n.ID()), Name: s.hostname, Address: s.n.Addr(), Grouped: grouped,
 		Pending: pending, Fallback: s.fallback, Saved: s.n.SavedAddresses(), Devices: []Device{}}
 	if st.Saved == nil {
 		st.Saved = []string{}

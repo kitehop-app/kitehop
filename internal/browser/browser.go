@@ -34,6 +34,9 @@ type Server struct {
 	mu           sync.Mutex
 	session, key string
 	ready        atomic.Bool
+	tickets      map[string]download
+	choose       SaveDialog
+	saving       atomic.Bool
 }
 
 // Ready reports whether this window has authenticated and read device status.
@@ -44,6 +47,14 @@ func (s *Server) Done() <-chan struct{} { return s.done }
 
 // Start opens a new IPv4 loopback origin. It never starts or stops a device.
 func Start(ctx context.Context, dir string, assets fs.FS) (*Server, error) {
+	return StartWithSave(ctx, dir, assets, nil)
+}
+
+// SaveDialog lets a native window ask the user for a destination. An empty
+// path cancels the export. Web content never sees the local path.
+type SaveDialog func(name string) (string, error)
+
+func StartWithSave(ctx context.Context, dir string, assets fs.FS, choose SaveDialog) (*Server, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -63,7 +74,7 @@ func Start(ctx context.Context, dir string, assets fs.FS) (*Server, error) {
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	s := &Server{
-		host: ln.Addr().String(), token: rand.Text(), cookie: "kitehop-" + rand.Text(),
+		choose: choose, tickets: make(map[string]download), host: ln.Addr().String(), token: rand.Text(), cookie: "kitehop-" + rand.Text(),
 		expires: time.Now().Add(time.Minute), assets: assets, transport: LocalTransport(dir),
 		stop: cancel, done: make(chan struct{}),
 	}
@@ -129,6 +140,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case r.Method == "POST" && r.URL.Path == "/session" && r.URL.RawQuery == "":
 		s.login(w, r)
+	case r.Method == "GET" && strings.HasPrefix(r.URL.Path, "/api/download/"):
+		s.download(w, r)
 	case strings.HasPrefix(r.URL.Path, "/api/"):
 		if !s.authorized(r) {
 			fail(w, 403, "session")

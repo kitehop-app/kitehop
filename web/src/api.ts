@@ -20,6 +20,7 @@ export interface Status {
   rejoin_pending: boolean
   rejoin_token?: string
   preferences?: Preferences
+  attachments?: boolean
 }
 export interface Message {
   id: string
@@ -29,8 +30,26 @@ export interface Message {
   text?: string
   file?: string
 }
-export function content(message: Message) {
-  return message.text || message.file || ''
+export function content(message: Message, fallback='Attachment') {
+  if (!message.file) return message.text || ''
+  return fileName(message.file,fallback) + (message.text ? '\n'+message.text : '')
+}
+export interface FileState {
+  id: string
+  size?: number
+  saved: number
+  complete: boolean
+  cleared: boolean
+  local: boolean
+  holders: string[]
+  state: 'waiting' | 'downloading' | 'manual' | 'cleared' | 'ready' | 'space' | 'limit' | 'failed'
+}
+export interface FileListResponse {
+  device: string
+  usage: number
+  limit: number
+  auto_limit: number
+  files: FileState[]
 }
 export interface Packet {
   type: string
@@ -67,18 +86,68 @@ export async function login(signal: AbortSignal) {
   sessionStorage.setItem(sessionKey, key)
 }
 
-async function request(path: string, signal: AbortSignal, input?: Input, remove = false) {
+async function request(path: string, signal: AbortSignal, input?: Input | File, remove = false) {
+  const file = input instanceof File
   const response = await fetch('/api/' + path, {
     signal, cache: 'no-store', redirect: 'error', credentials: 'same-origin',
     method: remove ? 'DELETE' : input ? 'POST' : 'GET',
-    headers: { 'X-KiteHop': key, 'Content-Type': 'application/json' },
-    body: input && JSON.stringify(input),
+    headers: { 'X-KiteHop': key, 'Content-Type': file ? 'application/octet-stream' : 'application/json' },
+    body: file ? input : input && JSON.stringify(input),
   })
   if (!response.ok) {
     if (response.status === 403) throw Error('session')
     throw Error((await response.json()).error || 'service')
   }
   return response
+}
+
+export function fileName(name: string, fallback='') {
+  return (name.split(/[\\/]/).pop() || '').replace(/[\p{Cc}\p{Cf}]/gu, '').trim() || fallback
+}
+
+export function holderNames(devices: Device[]) {
+  const names = new Map<string,string>()
+  const seen = new Set<string>(), duplicates = new Set<string>()
+  for (const d of devices) {
+    if (!d.current) continue
+    const name = d.name.replace(/[\p{Cc}\p{Cf}]/gu, '').trim() || d.id.slice(0,12)
+    names.set(d.id,name)
+    if (seen.has(name)) duplicates.add(name)
+    seen.add(name)
+  }
+  for (const [id,name] of names) {
+    if (duplicates.has(name)) names.set(id,name+' · '+id.slice(0,12))
+  }
+  return names
+}
+
+export async function upload(device: string, file: File, caption: string, signal: AbortSignal) {
+  const name = fileName(file.name)
+  if (!name || name === '.' || name === '..') throw Error('input')
+  if (new TextEncoder().encode(caption).length > 2048) throw Error('caption')
+  const path = 'files?name=' + encodeURIComponent(name) + '&device=' + encodeURIComponent(device)
+    + (caption ? '&caption=' + encodeURIComponent(caption) : '')
+  const result = await (await request(path, signal, file)).json()
+  if (!result?.id) throw Error('service')
+}
+
+export type FileAction = 'fetch' | 'export' | 'clear'
+export async function fileAction(device: string, id: string, verb: FileAction, signal: AbortSignal) {
+  const result = await (await request('files/' + encodeURIComponent(id) + '/' + verb, signal, {device})).json()
+  if (!result || typeof result !== 'object') throw Error('service')
+  if (verb === 'clear' && result.cleanup) return 'cleanup'
+  if (verb !== 'export' || result.url === undefined || signal.aborted) return
+  // Only a same-origin, one-use download ticket can reach the browser.
+  // The native window saves directly and never needs a link.
+  if (typeof result.url !== 'string' || !/^\/api\/download\/[A-Za-z0-9_-]+$/.test(result.url)) throw Error('service')
+  const link = document.createElement('a')
+  link.href = result.url
+  link.download = ''
+  link.referrerPolicy = 'no-referrer'
+  document.body.append(link)
+  link.click()
+  link.remove()
+  return 'download'
 }
 
 export async function get<T>(path: string, signal: AbortSignal): Promise<T> {

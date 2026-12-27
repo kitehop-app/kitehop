@@ -14,6 +14,7 @@ import (
 	"github.com/kitehop-app/kitehop/internal/node"
 	"github.com/kitehop-app/kitehop/internal/record"
 	"github.com/kitehop-app/kitehop/internal/store"
+	"github.com/kitehop-app/kitehop/internal/transfer"
 )
 
 type Message struct {
@@ -99,8 +100,12 @@ func (s *Server) delete(w http.ResponseWriter, r *http.Request) {
 }
 
 func messageEvent(m node.Message) Event {
+	var name string
+	if m.Item.GetFileName() != "" {
+		name = transfer.Name(m.Item.GetFileName())
+	}
 	return Event{Type: "message", Message: &Message{ID: id(m.ID), TimeMS: m.TimeMS, Author: id(m.Author),
-		AuthorRemoved: m.AuthorRemoved, Text: m.Item.GetText(), File: m.Item.GetFileName()}}
+		AuthorRemoved: m.AuthorRemoved, Text: m.Item.GetText(), File: name}}
 }
 
 func (s *Server) archives(w http.ResponseWriter, r *http.Request) {

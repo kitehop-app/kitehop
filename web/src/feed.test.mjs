@@ -7,12 +7,12 @@ import {startFeed} from './feed.ts'
 
 // The real NDJSON reader consumes synthetic responses. Advance a frame
 // explicitly after pending stream reads to observe each published snapshot.
-function fixture(t) {
+function fixture(t,archive=false) {
   const frames = new Map()
   let ticket = 0
   globalThis.requestAnimationFrame = fn => { frames.set(++ticket, fn); return ticket }
   globalThis.cancelAnimationFrame = key => frames.delete(key)
-  const events = [], messages = [], requests = []
+  const events = [], messages = [], requests = [], files = []
   const state = {id:'before', items:undefined, current:undefined, errors:[]}
   t.mock.method(globalThis, 'fetch', (url, {signal,method}) => {
     assert.equal(method,'GET')
@@ -23,9 +23,18 @@ function fixture(t) {
         state.slow = null
         return next.promise
       }
-      return Response.json({id:state.id, grouped:true,preferences:state.preferences})
+      return Response.json({id:state.id, grouped:true,preferences:state.preferences,attachments:state.attachments,removed:state.removed})
     }
-    assert.ok(url === '/api/events' || url === '/api/messages?follow=true')
+    if (url === '/api/files') {
+      files.push(signal)
+      if (state.pending) {
+        const next = state.pending
+        state.pending = null
+        return next.promise
+      }
+      return Response.json({device:state.id, files:[{id:'example',saved:state.saved || 0}]})
+    }
+    assert.ok(url === '/api/events' || url === (archive ? '/api/archives' : '/api/messages?follow=true'))
     const streams = url === '/api/events' ? events : messages
     return new Response(new ReadableStream({
       start(c) {
@@ -37,9 +46,10 @@ function fixture(t) {
       },
     }))
   })
-  const stop = startFeed(false, api, {
+  const stop = startFeed(archive, api, {
     history: (_,items) => { state.items = items?.map(m=>m.id) },
     status: s => { state.current = s?.id; state.displayed = s?.preferences },
+    files: report => { state.report=report },
     error: e => state.errors.push(e),
   })
   t.after(() => {
@@ -52,7 +62,7 @@ function fixture(t) {
     for (const fn of frames.values()) fn()
     frames.clear()
   }
-  return {events,messages,requests,state,paint,stop}
+  return {events,messages,requests,files,state,paint,stop}
 }
 
 const ready = {type:'ready'}
@@ -264,4 +274,249 @@ test('a truncated line is never interpreted as a clean identity change',async t 
   t.mock.method(globalThis, 'fetch', () => new Response('{"type":"ready"'))
   await assert.rejects(api.stream('events', new AbortController().signal).next(),
     error => error.message === 'service' && !(error instanceof api.StreamEnded))
+})
+
+test('file progress is coalesced independently of history and refreshes after the last change',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']})
+  const {events,messages,requests,files,state,paint} = fixture(t)
+  state.attachments = true
+  const slow = state.pending = Promise.withResolvers()
+  events[0].push(ready)
+  await paint()
+  messages[0].push(message('retained'))
+  messages[0].push(ready)
+  await paint()
+  const snapshot = state.items
+  for (let i=0; i<30; i++) events[0].push({type:'files'})
+  await paint()
+  assert.equal(files.length,1)
+  assert.equal(requests.length,1)
+  state.saved = 8000
+  slow.resolve(Response.json({device:state.id,files:[]}))
+  await paint()
+  t.mock.timers.tick(250)
+  await paint()
+  assert.equal(files.length,2)
+  assert.equal(state.report.data.files.get('example').saved,8000)
+  events[0].push({type:'devices'})
+  await paint()
+  t.mock.timers.tick(250)
+  await paint()
+  assert.equal(files.length,3)
+  assert.equal(requests.length,2)
+  assert.equal(state.items,snapshot)
+  assert.equal(messages.length,1)
+  events[0].push({type:'refresh'})
+  await paint()
+  t.mock.timers.tick(250)
+  await paint()
+  assert.equal(files.length,4)
+  assert.equal(messages.length,2)
+  assert.deepEqual(state.errors,[])
+})
+
+test('late file status from a retired identity cannot repopulate a new window',async t=>{
+  const {events,messages,files,state,paint} = fixture(t)
+  state.attachments = true
+  const old = state.pending = Promise.withResolvers()
+  events[0].push(ready)
+  await paint()
+  state.id = 'new'
+  messages[0].end()
+  await paint()
+  assert.ok(files[0].aborted)
+  events[1].push(ready)
+  await paint()
+  const current = state.report
+  assert.equal(current.device,'new')
+  old.resolve(Response.json({device:'before',files:[{id:'old'}]}))
+  await paint()
+  assert.equal(state.report,current)
+  assert.equal(state.report.data.files.has('old'),false)
+})
+
+test('mismatched file status hides controls without taking down the text stream',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']})
+  const {events,messages,files,state,paint} = fixture(t)
+  state.attachments = true
+  state.pending = {promise:Response.json({device:'other',files:[{id:'private'}]})}
+  events[0].push(ready)
+  await paint()
+  messages[0].push(message('still here'))
+  messages[0].push(ready)
+  state.report.reload()
+  t.mock.timers.tick(250)
+  assert.equal(state.report.data,undefined)
+  await paint()
+  assert.equal(files.length,2)
+  assert.equal(state.report.data.device,state.id)
+  assert.deepEqual(state.items,['still here'])
+  assert.deepEqual(state.errors,[])
+})
+
+for (const mode of ['archive','legacy','removed']) {
+  test(mode+' history never requests file operations',async t=>{
+    const {events,files,state,paint} = fixture(t, mode==='archive')
+    state.attachments = mode !== 'legacy'
+    state.removed = mode === 'removed'
+    events[0].push(ready)
+    events[0].push({type:'files'})
+    await paint()
+    assert.equal(files.length,0)
+    assert.deepEqual(state.errors,[])
+  })
+}
+
+test('file uploads send the original bytes and one leaf name bound to the current device',async t=>{
+  const signal = new AbortController().signal
+  const file = new File(['abc'],'../../data\\图片 #&+.jpg')
+  const caption = '中'.repeat(682)+' !'
+  let calls = 0
+  t.mock.method(globalThis,'fetch',(url,init)=>{
+    calls++
+    const parsed = new URL(url,'http://localhost')
+    assert.equal(parsed.pathname,'/api/files')
+    assert.equal(parsed.searchParams.get('name'),'图片 #&+.jpg')
+    assert.equal(parsed.searchParams.get('caption'),caption)
+    assert.equal(parsed.searchParams.get('device'),'local')
+    assert.equal(init.method,'POST')
+    assert.equal(init.signal,signal)
+    assert.equal(init.headers['Content-Type'],'application/octet-stream')
+    assert.ok('X-KiteHop' in init.headers)
+    assert.equal(init.redirect,'error')
+    assert.equal(init.body,file)
+    return Response.json({id:'sent'})
+  })
+  await api.upload('local',file,caption,signal)
+  await assert.rejects(api.upload('local',file,caption+'!',signal),/caption/)
+  await assert.rejects(api.upload('local',new File([],'..'),'',signal),/input/)
+  assert.equal(calls,1)
+  assert.equal(api.content({file:'shore.png',text:'Weekend'}),'shore.png\nWeekend')
+})
+
+test('save only hands a valid local ticket to the browser, never a canceled result',async t=>{
+  const cancel = new AbortController()
+  let reply = {}
+  t.mock.method(globalThis,'fetch',(url,init)=>{
+    assert.equal(url,'/api/files/item/export')
+    assert.equal(init.signal,cancel.signal)
+    assert.equal(init.method,'POST')
+    assert.deepEqual(JSON.parse(init.body),{device:'local'})
+    return Response.json(reply)
+  })
+  const save = () => api.fileAction('local','item','export',cancel.signal)
+  assert.equal(await save(),undefined)
+  for (const url of ['https://example.org','//example.org','/download/ticket','/api/download/../session','/api/download/a?b','/api/download/','javascript:alert(1)']) {
+    reply={url}
+    await assert.rejects(save(),/service/)
+  }
+  reply={url:'/api/download/ticket'}
+  const late = save()
+  cancel.abort()
+  assert.equal(await late,undefined)
+})
+
+test('file metadata arriving before a history snapshot cannot strand a new attachment',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']})
+  const {events,messages,files,state,paint}=fixture(t)
+  state.attachments=true
+  for (const [index,type] of ['ready','refresh'].entries()) {
+    state.pending={promise:Response.json({device:state.id,files:index ? [] : null})}
+    events[0].push({type})
+    await paint()
+    assert.equal(state.report.data.files.size,0)
+    messages[index].push({type:'message',message:{id:'example',time_ms:1,file:'snapshot.txt'}})
+    messages[index].push(ready)
+    await paint()
+    assert.ok(state.report.pending)
+    assert.deepEqual(state.items,['example'])
+    t.mock.timers.tick(250)
+    await paint()
+    assert.ok(state.report.data.files.has('example'))
+    assert.equal(state.report.pending,false)
+    assert.equal(files.length,2*(index+1))
+    assert.equal(messages.length,index+1)
+    t.mock.timers.tick(250)
+  }
+  assert.deepEqual(state.errors,[])
+})
+
+test('a deletion before the history row arrives updates storage usage',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']})
+  const {events,messages,files,state,paint}=fixture(t)
+  state.attachments=true
+  events[0].push(ready)
+  await paint()
+  assert.ok(state.report.data.files.has('example'))
+  events[0].push({type:'deleted',id:'example'})
+  await paint()
+  state.pending={promise:Response.json({device:state.id,usage:0,files:[]})}
+  messages[0].push({type:'message',message:{id:'example',time_ms:1,file:'deleted.txt'}})
+  messages[0].push(ready)
+  await paint()
+  t.mock.timers.tick(250)
+  await paint()
+  assert.deepEqual(state.items,[])
+  assert.equal(state.report.data.files.size,0)
+  assert.equal(state.report.data.usage,0)
+  assert.equal(files.length,2)
+})
+
+test('a live attachment waits past an older file query and does not reload history',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']})
+  const {events,messages,files,state,paint}=fixture(t)
+  state.attachments=true
+  const slow=state.pending=Promise.withResolvers()
+  events[0].push(ready)
+  await paint()
+  messages[0].push(ready)
+  messages[0].push({type:'message',message:{id:'example',time_ms:1,file:'new.txt'}})
+  await paint()
+  slow.resolve(Response.json({device:state.id,files:[]}))
+  await paint()
+  assert.ok(state.report.pending)
+  t.mock.timers.tick(250)
+  await paint()
+  assert.equal(state.report.pending,false)
+  assert.ok(state.report.data.files.has('example'))
+  assert.deepEqual(state.items,['example'])
+  assert.equal(files.length,2)
+  assert.equal(messages.length,1)
+})
+
+test('duplicate holder names include a short ID even when one is this device',()=>{
+  const a='a'.repeat(64),b='b'.repeat(64),c='c'.repeat(64)
+  const labels=api.holderNames([{id:a,name:'Studio',current:true},{id:b,name:'Studio',current:true},
+    {id:c,name:'Work',current:true},{id:'retired',name:'Work',current:false}])
+  assert.equal(labels.get(a),'Studio · '+a.slice(0,12))
+  assert.equal(labels.get(b),'Studio · '+b.slice(0,12))
+  assert.equal(labels.get(c),'Work')
+  assert.equal(labels.has('retired'),false)
+  assert.equal(api.content({file:'old/path/\u202e',text:'OK'},'附件'),'附件\nOK')
+})
+
+test('a committed clear reports pending disk cleanup without repeating the action',async t=>{
+  let calls=0
+  t.mock.method(globalThis,'fetch',(url,init)=>{
+    calls++
+    assert.equal(url,'/api/files/item/clear')
+    assert.deepEqual(JSON.parse(init.body),{device:'local'})
+    return Response.json({cleanup:true})
+  })
+  assert.equal(await api.fileAction('local','item','clear',new AbortController().signal),'cleanup')
+  assert.equal(calls,1)
+})
+
+test('an authenticated browser save creates and removes a download-only link',async t=>{
+  const actions=[]
+  const link={click(){actions.push('clicked')},remove(){actions.push('removed')}}
+  globalThis.document={createElement:tag=>{assert.equal(tag,'a');return link},
+    body:{append:el=>{assert.equal(el,link);actions.push('appended')}}}
+  t.after(()=>{delete globalThis.document})
+  t.mock.method(globalThis,'fetch',()=>Response.json({url:'/api/download/one-use'}))
+  assert.equal(await api.fileAction('local','item','export',new AbortController().signal),'download')
+  assert.equal(link.href,'/api/download/one-use')
+  assert.equal(link.download,'')
+  assert.equal(link.referrerPolicy,'no-referrer')
+  assert.deepEqual(actions,['appended','clicked','removed'])
 })

@@ -1,8 +1,17 @@
-import type {Message, Status} from './api'
+import type {FileListResponse, FileState, Message, Status} from './api'
+
+export interface FileReport {
+  device: string
+  signal: AbortSignal
+  pending?: boolean
+  data?: Omit<FileListResponse, 'files'> & {files: Map<string, FileState>}
+  reload: () => void
+}
 
 interface View {
   status: (value?: Status) => void
   history: (id?: string, items?: Message[]) => void
+  files: (report?: FileReport) => void
   error: (reason: unknown) => void
 }
 
@@ -24,6 +33,39 @@ export function startFeed(archive: boolean, api: typeof import('./api'), view: V
     let ready = false
     let rows: Message[] = []
     const deleted = new Set<string>()
+    // File progress can arrive in bursts. Keep at most one read in flight
+    // and one trailing refresh, independent of the history subscription.
+    let loading = false, dirty = false
+    let report: FileReport | undefined
+    let timer: ReturnType<typeof setTimeout>
+    signal.addEventListener('abort', () => clearTimeout(timer), {once:true})
+    function reloadFiles(newAttachment=false) {
+      if (signal.aborted || archive || !snapshot?.attachments || !snapshot.grouped || snapshot.removed) return
+      if (newAttachment && report && !report.pending) {
+        report = {...report,pending:true}
+        view.files(report)
+      }
+      if (loading) { dirty = true; return }
+      loading = true
+      const device = snapshot.id
+      void api.get<FileListResponse>('files', signal).then(data => {
+        if (signal.aborted) return
+        if (data.device !== device) throw Error('expired')
+        const files = new Map((data.files ?? []).map(f=>[f.id,f]))
+        report = {device, signal, data:{...data,files}, pending:dirty, reload:()=>reloadFiles()}
+        view.files(report)
+      }).catch(() => {
+        if (signal.aborted) return
+        report = {device, signal, pending:dirty, reload:()=>reloadFiles()}
+        view.files(report)
+      }).finally(() => {
+        if (signal.aborted) return
+        timer = setTimeout(() => {
+          loading = false
+          if (dirty) {dirty = false; reloadFiles()}
+        }, 200)
+      })
+    }
     const publish = () => {
       if (ready && !frame) frame = requestAnimationFrame(() => {
         frame = 0
@@ -36,6 +78,8 @@ export function startFeed(archive: boolean, api: typeof import('./api'), view: V
         if (read.aborted) return
         if (e.type === 'done' || e.type === 'ready') {
           ready = true
+          // The parallel file snapshot can predate rows in this history.
+          if (rows.some(m=>m.file && !report?.data?.files.has(m.id))) reloadFiles(true)
           publish()
           if (e.type === 'done') return
         }
@@ -50,7 +94,10 @@ export function startFeed(archive: boolean, api: typeof import('./api'), view: V
           else hi = mid
         }
         rows.splice(lo, 0, m)
-        if (ready) publish()
+        if (ready) {
+          if (m.file) reloadFiles(true)
+          publish()
+        }
       }
     }
     function retire() {
@@ -58,6 +105,7 @@ export function startFeed(archive: boolean, api: typeof import('./api'), view: V
       cancelAnimationFrame(frame)
       frame = 0
       view.history()
+      view.files()
       view.status(undefined)
     }
     function disconnected(reason: unknown) {
@@ -91,8 +139,11 @@ export function startFeed(archive: boolean, api: typeof import('./api'), view: V
     async function watch() {
       for await (const e of api.stream('events', signal)) {
         if (signal.aborted) return
+        if (e.type === 'files') reloadFiles()
         if (!archive && e.type === 'deleted' && e.id) {
           deleted.add(e.id)
+          // A deletion can precede both the initial row and a live insert.
+          reloadFiles()
           rows = rows.filter(m => m.id !== e.id)
           publish()
         }
@@ -124,6 +175,7 @@ export function startFeed(archive: boolean, api: typeof import('./api'), view: V
           } else {ready = true; publish()}
         }
         snapshot = next
+        if (e.type !== 'preferences') reloadFiles()
       }
     }
     void watch().catch(disconnected)

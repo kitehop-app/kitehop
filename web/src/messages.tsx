@@ -1,7 +1,9 @@
-import {useCallback, useContext, useLayoutEffect, useMemo, useRef, useState} from 'react'
+import {useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react'
 import {useVirtualizer} from '@tanstack/react-virtual'
 import {useLifetime} from './live'
-import {action, content, type Status, type Message} from './api'
+import {action, content, holderNames, upload, type Status, type Message} from './api'
+import type {FileReport} from './feed'
+import {FileCard, FileLabel, fileError, useFileActions} from './files'
 import {Language, useT, describe} from './language'
 import {Icon, Illustration} from './art'
 
@@ -9,6 +11,7 @@ interface HistoryProps {
   items: Message[]
   status: Status
   archive: boolean
+  files?: FileReport
   query: string
   remove: (m: Message) => void
   notify: (text: string) => void
@@ -17,16 +20,18 @@ function day(ms:number) {
   return new Date(ms).toDateString()
 }
 
-export function History({items,status,archive,query,remove,notify}:HistoryProps) {
+export function History({items,status,archive,query,files,remove,notify}:HistoryProps) {
   const zh = useContext(Language)
   const t = useT()
+  const names = useMemo(()=>holderNames(status.devices),[status.devices])
+  const actions = useFileActions(files,notify,names,items)
   const [below,setBelow] = useState(false)
   const [expanded,setExpanded] = useState<string>()
   const list = useRef<HTMLDivElement>(null)
   const filtered = useMemo(() => {
     const needle = query.trim().toLowerCase()
-    return needle ? items.filter(m => content(m).toLowerCase().includes(needle)) : items
-  },[items,query])
+    return needle ? items.filter(m => content(m,zh?'附件':'Attachment').toLowerCase().includes(needle)) : items
+  },[items,query,zh])
   const authors = useMemo(()=>new Map(status.devices.map(d=>[d.id,d])),[status.devices])
   const locale = zh ? 'zh-CN' : 'en'
   const dates = useMemo(()=> new Intl.DateTimeFormat(locale,{dateStyle:'medium'}),[locale])
@@ -74,19 +79,20 @@ export function History({items,status,archive,query,remove,notify}:HistoryProps)
           const d = authors.get(m.author)
           const sender = d?.name || t('Device','设备') + ' ' + m.author.slice(0,8)
           const dateStart = row.index===0 || day(m.time_ms)!==day(filtered[row.index-1].time_ms)
-          const text = content(m)
+          const text = m.text || ''
           const long = text.length > 4096
           const open = expanded === row.key
           return <article key={row.key} data-index={row.index} ref={virtual.measureElement} className={own?'mine':''} style={{transform:'translateY('+row.start+'px)'}}>
             {dateStart && <div className="day">{day(m.time_ms)===day(Date.now())?t('Today','今天'):dates.format(m.time_ms)}</div>}
             <div className="meta"><bdi>{sender}</bdi>{own && t(' (you)','（本机）')}{(m.author_removed || d?.removed) && t(' · removed',' · 已移除')}<time dateTime={new Date(m.time_ms).toISOString()}>{times.format(m.time_ms)}</time></div>
             <div className="line">
-              <div className="bubble">
-                <span dir="auto">{long && !open ? text.slice(0,4096)+'…' : text}</span>
+              <div className={m.file?'bubble attachment':'bubble'}>
+                {m.file && <FileCard message={m} devices={names} report={files} actions={actions} readOnly={archive || status.removed || !status.attachments}/>}
+                {text && <span dir="auto">{long && !open ? text.slice(0,4096)+'…' : text}</span>}
                 {long && <button className="expand" onClick={()=>setExpanded(open?undefined:String(row.key))}>{open?t('Show less','收起'):t('Read more','展开全文')}</button>}
               </div>
               {!archive && <div className="tools">
-                <button className="icon" title={t('Copy text','复制文字')} onClick={()=>void copy(text)}><Icon name="copy" size={16}/></button>
+                {text && <button className="icon" title={t('Copy text','复制文字')} onClick={()=>void copy(text)}><Icon name="copy" size={16}/></button>}
                 {!status.removed && <button className="icon danger" title={t('Delete message','删除消息')} onClick={()=>remove(m)}><Icon name="trash" size={16}/></button>}
               </div>}
             </div>
@@ -95,15 +101,20 @@ export function History({items,status,archive,query,remove,notify}:HistoryProps)
       </div>
     </div>
     {below && <button className="icon bottom" title={t('Latest message','最新消息')} onClick={jump}><Icon name="down"/></button>}
+    {actions.dialog}
   </div>
 }
 
-export function Composer({sent,hidden}: {sent:()=>void,hidden:boolean}) {
+export function Composer({sent,hidden,status}: {sent:()=>void,hidden:boolean,status:Status}) {
   const t = useT()
   const [text,setText] = useState('')
+  const [file,setFile] = useState<File>()
+  const [dragging,setDragging] = useState(false)
   const [sending,setSending] = useState(false)
   const [error,setError] = useState<unknown>()
   const input = useRef<HTMLTextAreaElement>(null)
+  const picker = useRef<HTMLInputElement>(null)
+  const pending = useRef<AbortController | null>(null)
   const life = useLifetime()
   useLayoutEffect(()=>{
     const el = input.current
@@ -111,37 +122,113 @@ export function Composer({sent,hidden}: {sent:()=>void,hidden:boolean}) {
     el.style.height = '0'
     el.style.height = Math.min(el.scrollHeight,160)+'px'
   },[text,hidden])
+  const attach = useCallback((files:FileList)=>{
+    if (!files.length || pending.current || !status.attachments || hidden) return
+    if (files.length!==1 || file) {setError(Error('one_file')); return}
+    setFile(files[0])
+    setError(null)
+    input.current?.focus()
+  },[file,status.attachments,hidden])
+  useEffect(()=>{
+    if (hidden || !status.attachments) {
+      setDragging(false)
+      return
+    }
+    function acceptsFiles() {
+      return !pending.current && !document.querySelector('dialog[open]')
+    }
+    function over(e:DragEvent) {
+      if (!e.dataTransfer?.types.includes('Files')) return
+      const accepts = acceptsFiles()
+      e.dataTransfer.dropEffect = accepts ? 'copy' : 'none'
+      setDragging(accepts)
+    }
+    function leave(e:DragEvent) {
+      if (!e.relatedTarget) setDragging(false)
+    }
+    function drop(e:DragEvent) {
+      setDragging(false)
+      if (!e.dataTransfer?.types.includes('Files')) return
+      if (acceptsFiles()) attach(e.dataTransfer.files)
+    }
+    function paste(e:ClipboardEvent) {
+      if (!acceptsFiles() || !e.clipboardData?.files.length || e.target instanceof HTMLInputElement) return
+      e.preventDefault()
+      attach(e.clipboardData.files)
+    }
+    window.addEventListener('dragover',over)
+    window.addEventListener('dragleave',leave)
+    window.addEventListener('drop',drop)
+    window.addEventListener('paste',paste)
+    return ()=>{
+      window.removeEventListener('dragover',over)
+      window.removeEventListener('dragleave',leave)
+      window.removeEventListener('drop',drop)
+      window.removeEventListener('paste',paste)
+    }
+  },[attach,hidden,status.attachments])
   // Keep the draft in this identity's component, with no editable controls
   // mounted while a read-only archive or connection error is visible.
-  if (hidden) return null
+  const uploading = sending && file && <><span role="status">{t('Uploading…','正在上传…')}</span>
+    <button className="cancel-upload" onClick={()=>pending.current?.abort()}>{t('Cancel','取消')}</button></>
+  if (hidden) return uploading ? <div className="upload-status">{uploading}</div> : null
   async function send() {
-    const signal = life.current
-    if (!signal || signal.aborted || !text.trim() || sending) return
-    if (new TextEncoder().encode(text).length > 1048576) {setError(Error('text')); return}
+    const owner = life.current
+    if (!owner || owner.aborted || pending.current || !(file || text.trim())) return
+    if (!file && new TextEncoder().encode(text).length > 1048576) {setError(Error('text')); return}
+    if (file && !status.attachments) return
+    const request = pending.current = new AbortController()
+    const signal = AbortSignal.any([owner,request.signal])
     setSending(true)
     setError(null)
     try {
-      await action('messages',signal,{text})
+      if (file) await upload(status.id,file,text,signal)
+      else await action('messages',signal,{text})
       if (signal.aborted) return
       setText(current=>current===text?'':current)
-      input.current?.focus()
-      sent()
-    } catch (err) {if (!signal.aborted) setError(err)}
-    finally {if (!signal.aborted) setSending(false)}
+      setFile(undefined)
+      if (input.current) {
+        input.current.focus()
+        sent()
+      }
+    } catch (err) {
+      if (!signal.aborted) setError(err)
+    } finally {
+      pending.current = null
+      if (!owner.aborted) {
+        if (request.signal.aborted) setError(Error('upload_stopped'))
+        setSending(false)
+      }
+    }
   }
+  const label = t('Attach a file or photo','添加文件或照片')
   return <div className="composer-area">
-    {!!error && <p role="alert" className="warning">{describe(error,t)}</p>}
-    <form className="composer" onSubmit={e=>{e.preventDefault();void send()}}>
-      <textarea ref={input} value={text} rows={1} onChange={e=>{setText(e.target.value);setError(null)}}
-        placeholder={t('Write a message…','输入消息…')} aria-label={t('Message','消息')}
+    {dragging && <div className="drop-file"><Icon name="attach" size={32}/>{t('Drop a file to attach it','松开即可添加附件')}</div>}
+    {!!error && <p role="alert" className="warning">{file || status.attachments ? fileError(error,t) : describe(error,t)}</p>}
+    {file && <div className="attachment-draft">
+      <FileLabel name={file.name} size={file.size}/>
+      {uploading ||
+        <button className="icon attachment-remove" title={t('Remove attachment','移除附件')} onClick={()=>{setFile(undefined);setError(null);input.current?.focus()}}><Icon name="close"/></button>}
+    </div>}
+    <form className="composer" onSubmit={e=>{e.preventDefault();if (!file) void send()}}>
+      {status.attachments && <>
+        <input ref={picker} type="file" hidden aria-label={label} onChange={e=>{
+          if (e.target.files) attach(e.target.files)
+          e.target.value = ''
+        }}/>
+        <button type="button" className="icon attach" title={label} disabled={sending || !!file} onClick={()=>picker.current?.click()}><Icon name="attach" size={21}/></button>
+      </>}
+      <textarea ref={input} value={text} rows={1} readOnly={!!file && sending} onChange={e=>{setText(e.target.value);setError(null)}}
+        placeholder={file?t('Add a caption…','添加说明…'):t('Write a message…','输入消息…')} aria-label={file?t('Caption','说明'):t('Message','消息')}
         onKeyDown={e=>{
-          if (e.key==='Enter' && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode!==229) {
+          if (!file && e.key==='Enter' && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode!==229) {
             e.preventDefault()
             void send()
           }
         }}/>
-      <button className="send" title={t('Send message','发送消息')} disabled={!text.trim() || sending}><Icon name="send" size={20}/></button>
+      <button type={file?'button':'submit'} onClick={file?()=>void send():undefined}
+        className="send" title={file?t('Send attachment','发送附件'):t('Send message','发送消息')} disabled={!(file || text.trim()) || sending}><Icon name="send" size={20}/></button>
     </form>
-    <div className="keyhint">{t('Enter to send · Shift + Enter for a new line','Enter 发送 · Shift + Enter 换行')}</div>
+    <div className="keyhint">{file?t('Click Send to share this file','点击发送按钮分享文件'):t('Enter to send · Shift + Enter for a new line','Enter 发送 · Shift + Enter 换行')}</div>
   </div>
 }
