@@ -173,14 +173,24 @@ func (c *client) pair(ctx context.Context, cmd command, st api.Status) error {
 		}
 		pending = st.RejoinPending
 	}
+	// Only the decoder may read or close this response. A concurrent Close
+	// can leave a read waiting for the next request on the same connection.
+	ctx, cancel := context.WithCancel(ctx)
 	body, err := c.request(ctx, "POST", "/"+cmd.name, in)
 	if err != nil {
+		cancel()
 		return err
 	}
-	defer body.Close()
 	events := make(chan api.Event)
+	done := make(chan struct{})
+	defer func() {
+		cancel()
+		<-done
+	}()
 	go func() {
+		defer close(done)
 		defer close(events)
+		defer body.Close()
 		dec := json.NewDecoder(body)
 		for {
 			var ev api.Event
@@ -190,6 +200,10 @@ func (c *client) pair(ctx context.Context, cmd command, st api.Status) error {
 			select {
 			case events <- ev:
 			case <-ctx.Done():
+				return
+			}
+			switch ev.Type {
+			case "added", "joined", "error":
 				return
 			}
 		}
