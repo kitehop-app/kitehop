@@ -1,6 +1,7 @@
 package main
 
 import (
+	"crypto/sha256"
 	_ "embed"
 	"fmt"
 	"io/fs"
@@ -101,12 +102,6 @@ func (t target) layout(work string, o options) error {
 		if err := os.Symlink("../lib/kitehop/kitehop", link); err != nil {
 			return err
 		}
-	case "windows":
-		arch := map[string]string{"amd64": "x64compatible", "arm64": "arm64"}[t.arch]
-		script := strings.NewReplacer("@VERSION@", o.version, "@NAME@", t.name(o.version), "@ARCH@", arch).Replace(windowsInstaller)
-		if err := write(filepath.Join(work, "installer.iss"), script); err != nil {
-			return err
-		}
 	}
 	for _, name := range []string{"kitehop", "kitehop-desktop"} {
 		file := name + t.suffix()
@@ -125,7 +120,16 @@ func (t target) layout(work string, o options) error {
 	}
 	// Installer permissions must not depend on the builder's umask.
 	if t.os == "windows" {
-		return nil
+		receipt, err := assetReceipt(root)
+		if err != nil {
+			return err
+		}
+		if err := write(filepath.Join(root, "kitehop-assets.txt"), receipt); err != nil {
+			return err
+		}
+		arch := map[string]string{"amd64": "x64compatible", "arm64": "arm64"}[t.arch]
+		script := strings.NewReplacer("@VERSION@", o.version, "@NAME@", t.name(o.version), "@ARCH@", arch, "@RECEIPT@", fmt.Sprintf("%x", sha256.Sum256([]byte(receipt)))).Replace(windowsInstaller)
+		return write(filepath.Join(work, "installer.iss"), script)
 	}
 	return filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.Type()&os.ModeSymlink != 0 {
