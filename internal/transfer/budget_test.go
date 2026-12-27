@@ -339,3 +339,103 @@ func TestOwnFileRequiresDiskButNotDownloadQuota(t *testing.T) {
 	next(t, m, a, false)
 	state(t, m, 0, "space", Limit)
 }
+
+func TestBudgetCompletionRechecksSmallerFileInSameQueue(t *testing.T) {
+	t.Run("automatic", func(t *testing.T) { checkCompletion(t, false) })
+	t.Run("manual", func(t *testing.T) { checkCompletion(t, true) })
+}
+func checkCompletion(t *testing.T, manual bool) {
+	budget := NewBudget()
+	small := quotaFile(20, 0)
+	small.ID = second
+	waiting, _ := withBudget(budget.Account(), Limit-100, quotaFile(80, 30), small)
+	waiting.Peer(a, make(chan struct{}), []ID{first, second})
+	other, _ := withBudget(budget.Account(), 0, quotaFile(40, 0))
+	usage(t, waiting, Limit-70)
+	usage(t, other, Limit-70)
+	budget.Ready()
+
+	if manual {
+		if err := other.Fetch(t.Context(), first); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// This reservation leaves only 30 bytes. The partial file needs 50,
+	// so the queue must yield until the other download releases or commits.
+	request := next(t, other, a, true)
+	next(t, waiting, a, false)
+	if !budget.waiting[waiting.account] {
+		t.Fatal("queue did not wait for the competing reservation")
+	}
+	for block := range 4 {
+		if block > 0 {
+			request = next(t, other, a, true)
+		}
+		packet := &pb.Packet{Body: &pb.Packet_FileBlock{FileBlock: make([]byte, 10)}}
+		if err := other.Reply(t.Context(), a, request, packet); err != nil {
+			t.Fatal(err)
+		}
+		if block < 3 {
+			select {
+			case <-waiting.account.wake:
+				t.Fatal("ordinary block woke an unrelated queue")
+			default:
+			}
+		}
+	}
+	select {
+	case <-waiting.account.wake:
+	default:
+		t.Fatal("completed reservation left the smaller file asleep")
+	}
+	if budget.waiting[waiting.account] {
+		t.Fatal("completed reservation retained a previous waiter")
+	}
+	if req := next(t, waiting, a, true); ID(req.RecordId) != second {
+		t.Fatal("oversized partial file stalled a smaller download")
+	}
+	if !budget.waiting[waiting.account] {
+		t.Fatal("partial file must be waiting before the late release")
+	}
+	other.Release(a, request)
+	select {
+	case <-waiting.account.wake:
+		t.Fatal("late release woke the same waiter twice")
+	default:
+	}
+
+	// The partial file is still waiting on the global limit. Reclaiming
+	// the competing download must allow both files to fit.
+	if err := other.Clear(t.Context(), first); err != nil {
+		t.Fatal(err)
+	}
+	usage(t, other, Limit-70)
+	select {
+	case <-waiting.account.wake:
+	default:
+		t.Fatal("clearing another chat did not wake the partial file")
+	}
+	if req := next(t, waiting, a, true); ID(req.RecordId) != first {
+		t.Fatal("partial file did not resume")
+	}
+}
+
+func TestBudgetLocalLimitCannotBeFixedByAnotherChat(t *testing.T) {
+	budget := NewBudget()
+	full, _ := withBudget(budget.Account(), Limit-10, quotaFile(30, 0))
+	other, _ := withBudget(budget.Account(), 0, quotaFile(50, 50))
+	usage(t, full, Limit-10)
+	usage(t, other, Limit+40)
+	budget.Ready()
+	next(t, full, a, false)
+	if err := other.Clear(t.Context(), first); err != nil {
+		t.Fatal(err)
+	}
+	usage(t, other, Limit-10)
+	select {
+	case <-full.account.wake:
+		t.Fatal("unrelated cleanup cannot free this chat's own storage")
+	default:
+	}
+	next(t, full, a, false)
+}

@@ -237,7 +237,10 @@ func (m *Manager) settle(id ID, saved uint64, local bool) {
 	if !local {
 		a.used += saved
 		b.used += saved
-	} else {
+	}
+	// A finished reservation can make a temporarily blocked priority
+	// file permanently too large. Recheck the queue for smaller files.
+	if local || saved == held {
 		b.resume()
 	}
 }
