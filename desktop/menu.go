@@ -39,15 +39,14 @@ func (w *shell) menu(ctx context.Context, packaged bool) func() {
 	menu := app.NewMenu()
 	menu.Add(tr("Open KiteHop", "打开 KiteHop")).OnClick(func(*application.Context) { w.show() })
 	if runtime.GOOS == "darwin" {
-		tray.SetTemplateIcon(kiteIcon(true))
+		tray.SetTemplateIcon(kiteIcon(trayTemplate))
 		bar := app.NewMenu()
 		bar.AddRole(application.AppMenu)
 		bar.AddRole(application.EditMenu)
 		bar.AddRole(application.WindowMenu)
 		app.Menu.SetApplicationMenu(bar)
 	} else {
-		png := kiteIcon(false)
-		tray.SetIcon(png).SetDarkModeIcon(png)
+		tray.SetIcon(kiteIcon(trayLight)).SetDarkModeIcon(kiteIcon(trayDark))
 		if runtime.GOOS == "windows" {
 			tray.OnClick(w.show)
 		}
