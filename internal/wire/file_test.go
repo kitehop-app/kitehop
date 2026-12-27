@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"testing"
+	"testing/synctest"
 
 	"github.com/kitehop-app/kitehop/internal/manifest"
 	pb "github.com/kitehop-app/kitehop/proto/kitehop/v1"
@@ -112,17 +113,22 @@ func TestInterruptedFileBlock(t *testing.T) {
 	// before the last byte. Never deliver a partial packet.
 	second := 4 + MaxFragment
 	for _, cut := range []int{2, 4, second, second + 2, second + 4, frames.Len() - 1} {
-		a, b := net.Pipe()
-		done := make(chan error, 1)
-		go func() {
-			_, err := a.Write(frames.Bytes()[:cut])
-			a.Close()
-			done <- err
-		}()
-		got, err := New(b, File, 0).Read(false)
-		b.Close()
-		if writeErr := <-done; writeErr != nil || got != nil || !errors.Is(err, io.ErrUnexpectedEOF) {
-			t.Fatalf("cut at %d: write=%v read=%v delivered=%v", cut, writeErr, err, got != nil)
-		}
+		synctest.Test(t, func(t *testing.T) {
+			a, b := net.Pipe()
+			done := make(chan error, 1)
+			go func() {
+				_, err := a.Write(frames.Bytes()[:cut])
+				// Wait for the next read. Closing a pipe earlier can make
+				// SetReadDeadline fail before the reader sees EOF.
+				synctest.Wait()
+				a.Close()
+				done <- err
+			}()
+			got, err := New(b, File, 0).Read(false)
+			b.Close()
+			if writeErr := <-done; writeErr != nil || got != nil || !errors.Is(err, io.ErrUnexpectedEOF) {
+				t.Fatalf("cut at %d: write=%v read=%v delivered=%v", cut, writeErr, err, got != nil)
+			}
+		})
 	}
 }
