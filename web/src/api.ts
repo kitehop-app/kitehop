@@ -21,6 +21,7 @@ export interface Status {
   rejoin_token?: string
   preferences?: Preferences
   attachments?: boolean
+  relay?:boolean
   previews?: boolean
 }
 export interface Message {
@@ -86,6 +87,7 @@ export async function login(signal: AbortSignal) {
   if (signal.aborted || typeof data.key !== 'string' || !data.key) throw Error('session')
   // Cookies are shared across ports. Keep the second credential scoped
   // to this tab and origin, including when the user refreshes the page.
+  sessionStorage.setItem("kitehop.capture",data.capture===true?"1":"0")
   key = data.key
   sessionStorage.setItem(sessionKey, key)
 }
@@ -226,7 +228,10 @@ export function client(chat:string) {
     return url as string
   }
 
-  return {get, action, upload, fileAction, setPreference, remove, stream, readPreview, mediaURL, StreamEnded}
+  async function relay<T>(verb:'send'|'take'|'dismiss',input:Input,signal:AbortSignal):Promise<T>{
+    return (await request('relay/'+verb,signal,input)).json()
+  }
+  return {relay,get, action, upload, fileAction, setPreference, remove, stream, readPreview, mediaURL, StreamEnded}
 }
 export type Client = ReturnType<typeof client>
 export const {get, action, upload, fileAction, setPreference, remove, stream, readPreview, mediaURL}=client('')
@@ -250,4 +255,21 @@ export async function supportsChats(signal:AbortSignal) {
   await requireSuccess(response)
   await response.json()
   return response.headers.get('KiteHop-Chats')==='1'
+}
+
+export function canCapture(){return sessionStorage.getItem('kitehop.capture')==='1'}
+
+// Native operations are window-bound and never reach a peer or chat route.
+export async function screenRequest(verb:''|'present'|'permission'|'save'|'close',signal:AbortSignal,token='',image?:Blob){
+  const response=await fetch('/api/capture'+(verb?'/'+verb:''),{
+    method:'POST',signal,cache:'no-store',redirect:'error',credentials:'same-origin',
+    headers:{'X-KiteHop':key,'Content-Type':image?'image/png':'application/json',
+      ...(image?{'X-KiteHop-Capture':token}:{})},
+    body:image||JSON.stringify(token?{token}:{}),
+  })
+  if(!response.ok){
+    const body=await response.json().catch(()=>null)
+    throw Error(typeof body?.error==='string'&&body.error?body.error:'capture_unavailable')
+  }
+  return response
 }

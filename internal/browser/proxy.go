@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kitehop-app/kitehop/internal/api"
 	"github.com/kitehop-app/kitehop/internal/discovery"
 	"github.com/kitehop-app/kitehop/internal/record"
 	"github.com/kitehop-app/kitehop/internal/store"
@@ -44,7 +45,8 @@ func LocalTransport(dir string) *http.Transport {
 
 func allowed(method, path string) bool {
 	switch method + " " + path {
-	case "GET /files", "GET /status", "GET /addresses", "GET /events", "GET /messages", "GET /archives",
+	case "GET /relay", "POST /relay/send", "POST /relay/take", "POST /relay/dismiss",
+		"GET /files", "GET /status", "GET /addresses", "GET /events", "GET /messages", "GET /archives",
 		"POST /init", "POST /add", "POST /join", "POST /rejoin", "POST /rejoin/abandon",
 		"POST /answer", "POST /connect", "POST /messages", "POST /preferences":
 		return true
@@ -93,7 +95,7 @@ func (s *Server) proxy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method == "POST" {
-		if r.URL.RawQuery == "" && (path == "/capture" || strings.HasPrefix(path, "/capture/")) {
+		if scope == "" && r.URL.RawQuery == "" && (path == "/capture" || strings.HasPrefix(path, "/capture/")) {
 			s.captureRequest(w, r, path)
 			return
 		}
@@ -122,7 +124,13 @@ func (s *Server) proxy(w http.ResponseWriter, r *http.Request) {
 	}
 	var body io.Reader
 	if r.Method == "POST" && r.ContentLength != 0 {
-		const limit = 6*record.MaxTextSize + 4096
+		limit := int64(6*record.MaxTextSize + 4096)
+		switch path {
+		case "/relay/send":
+			limit = api.MaxRelayBody
+		case "/relay/take", "/relay/dismiss":
+			limit = api.MaxRelayAction
+		}
 		if r.ContentLength > limit {
 			fail(w, 413, "input")
 			return
@@ -136,7 +144,7 @@ func (s *Server) proxy(w http.ResponseWriter, r *http.Request) {
 				fail(w, 400, "input")
 				return
 			}
-			if len(data) > limit {
+			if int64(len(data)) > limit {
 				fail(w, 413, "input")
 				return
 			}

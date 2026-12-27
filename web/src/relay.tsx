@@ -1,0 +1,207 @@
+import {useEffect,useLayoutEffect,useRef,useState} from 'react'
+import {createPortal} from 'react-dom'
+import {client} from './api'
+import {Icon} from './art'
+import {useChats} from './chats'
+import {Modal} from './dialog'
+import {bytes} from './files'
+import {useLifetime} from './live'
+import {describe,useT} from './language'
+import {contents,packImage,packText,readClipboard,writeClipboard,type Clip} from './clipboard'
+import './relay.css'
+
+type Peer={id:string,name:string}
+type Offer=Peer & {peer:string,kind:Clip['kind'],size:number,expires:number}
+type Route={id:string,name:string,device:string,peers:Peer[],pending:Offer[]}
+type Value=string|Blob
+
+function named(item:Peer){
+  return typeof item?.id==='string'&&!!item.id&&typeof item.name==='string'
+}
+function validOffer(item:Offer){
+  return named(item)&&typeof item.peer==='string'&&!!item.peer&&
+    (item.kind==='text'||item.kind==='png')&&Number.isSafeInteger(item.size)&&item.size>0&&Number.isSafeInteger(item.expires)
+}
+async function readRoute(id:string,signal:AbortSignal){
+  const r=await client(id).get<Pick<Route,'device'|'peers'|'pending'>>('relay',signal)
+  if(typeof r?.device!=='string'||!r.device||!Array.isArray(r.peers)||!r.peers.every(named)||
+    !Array.isArray(r.pending)||!r.pending.every(validOffer))throw Error('service')
+  return r
+}
+
+function ClipPreview({value}:{value:Value}){
+  const [image,show]=useState('')
+  useLayoutEffect(()=>{
+    if(typeof value==='string'){show('');return}
+    const url=URL.createObjectURL(value)
+    show(url)
+    return ()=>URL.revokeObjectURL(url)
+  },[value])
+  return typeof value==='string'?<blockquote dir="auto" className="clip-text">{value.slice(0,700)}{value.length>700?'…':''}</blockquote>:
+    image?<img className="clip-image" src={image} alt=""/>:null
+}
+
+export function Relay({notify}:{notify:(s:string)=>void}){
+  const t=useT()
+  const {entries}=useChats()
+  const [open,setOpen]=useState(false)
+  const [routes,setRoutes]=useState<Route[]>([])
+  const [failed,setFailed]=useState(false)
+  const [version,refresh]=useState(0)
+  const [selection,select]=useState('')
+  const [outgoing,stage]=useState<{clip:Clip,value:Value}>()
+  const [incoming,take]=useState<{value:Value,expires:number}>()
+  const [busy,setBusy]=useState(false)
+  const pending=useRef(false)
+  const panel=useRef<HTMLDivElement>(null)
+  const [error,setError]=useState<unknown>()
+  const life=useLifetime()
+  useEffect(()=>{if(open)panel.current?.focus()},[open])
+  useEffect(()=>{
+    const ctl=new AbortController()
+    const signal=ctl.signal
+    let timer=0
+    async function poll(){
+      if(!document.hidden){
+        const list=await Promise.allSettled(entries.map(async c=>{
+          return {...await readRoute(c.id,signal),id:c.id,name:c.name}
+        }))
+        if(signal.aborted)return
+        setFailed(list.some(r=>r.status==='rejected'))
+        const live=list.flatMap(r=>r.status==='fulfilled'?[r.value]:[])
+        setRoutes(live)
+        select(key=>live.some(r=>r.peers.some(p=>r.id+'/'+r.device+'/'+p.id===key))?key:'')
+      }
+      if(!signal.aborted)timer=window.setTimeout(poll,open?2400:8000)
+    }
+    void poll()
+    const wake=()=>{
+      if(document.hidden){ctl.abort();setRoutes([])}
+      else refresh(n=>n+1)
+    }
+    document.addEventListener('visibilitychange',wake)
+    window.addEventListener('focus',wake)
+    return ()=>{
+      ctl.abort();clearTimeout(timer)
+      document.removeEventListener('visibilitychange',wake)
+      window.removeEventListener('focus',wake)
+    }
+  },[entries,version,open])
+  useEffect(()=>{
+    if(!incoming)return
+    const timer=window.setTimeout(()=>{take(undefined);setError(Error('relay_expired'))},Math.max(0,incoming.expires-Date.now()))
+    return ()=>clearTimeout(timer)
+  },[incoming])
+  const count=routes.reduce((n,r)=>n+r.pending.length,0)
+  const options=routes.flatMap(route=>route.peers.map(peer=>({route,peer,key:route.id+'/'+route.device+'/'+peer.id})))
+  const selected=options.find(p=>p.key===selection)
+  function close(){
+    setOpen(false);select('');stage(undefined);take(undefined);setError(undefined)
+  }
+  async function run(work:(signal:AbortSignal)=>Promise<void>){
+    const signal=life.current
+    if(!signal||signal.aborted||pending.current)return
+    pending.current=true
+    setBusy(true);setError(undefined)
+    try{await work(signal)}
+    catch(err){if(!signal.aborted)setError(err)}
+    finally{
+      pending.current=false
+      if(!signal.aborted){setBusy(false);refresh(n=>n+1)}
+    }
+  }
+  function prepare(get:()=>Promise<Clip>){
+    if(!selected)return
+    void run(async signal=>{
+      const clip=await get().catch(err=>{
+        if(err instanceof DOMException||err instanceof TypeError)throw Error('relay_clipboard')
+        throw err
+      })
+      const value=await contents(clip).catch(()=>{throw Error('relay_invalid')})
+      if(!signal.aborted)stage({clip,value})
+    })
+  }
+  function send(){
+    if(!selected||!outgoing)return
+    const {route,peer}=selected
+    void run(async signal=>{
+      const target=client(route.id)
+      const live=await readRoute(route.id,signal)
+      const current=live.peers.find(p=>p.id===peer.id)
+      if(live.device!==route.device||!current)throw Error('relay_unavailable')
+      await target.relay('send',{device:route.device,peer:peer.id,...outgoing.clip},signal)
+      if(!signal.aborted){close();notify(t('Delivered to ','已送达 ')+current.name)}
+    })
+  }
+  function receive(route:Route,offer:Offer,dismiss=false){
+    void run(async signal=>{
+      const clip=await client(route.id).relay<Clip>(dismiss?'dismiss':'take',{device:route.device,id:offer.id},signal)
+      if(dismiss||signal.aborted)return
+      const value=await contents(clip).catch(()=>{throw Error('relay_invalid')})
+      if(offer.expires<=Date.now())throw Error('relay_expired')
+      if(!signal.aborted)take({value,expires:offer.expires})
+    })
+  }
+  function copy(){
+    if(!incoming||incoming.expires<=Date.now()){take(undefined);setError(Error('relay_expired'));return}
+    void run(async signal=>{
+      try{await writeClipboard(incoming.value)}catch{throw Error('relay_clipboard')}
+      if(!signal.aborted){take(undefined);notify(t('Copied','已复制'));close()}
+    })
+  }
+  // Removing or disabling a focused button can return focus to the page.
+  // Only the sole open dialog can own a page-level paste.
+  useEffect(()=>{
+    if(!open||!selected||incoming||busy)return
+    const dialog=panel.current?.closest<HTMLDialogElement>('dialog[open]')
+    if(!dialog)return
+    function paste(e:ClipboardEvent){
+      if(e.defaultPrevented||!e.clipboardData||document.hidden||pending.current||!dialog?.open)return
+      const target=e.target
+      if(!dialog.contains(target as Node)){
+        if(target!==document&&target!==document.body&&target!==document.documentElement)return
+        if(document.querySelectorAll('dialog[open]').length!==1)return
+      }
+      e.preventDefault()
+      e.stopPropagation()
+      const image=e.clipboardData.files[0]
+      const text=e.clipboardData.getData('text/plain')
+      prepare(async()=>image?packImage(image):packText(text))
+    }
+    document.addEventListener('paste',paste)
+    return ()=>document.removeEventListener('paste',paste)
+  })
+  const title=t('Clipboard relay','剪贴板接力')
+  return <>
+    <button className="relay-link" onClick={()=>{setRoutes([]);setOpen(true)}}><Icon name="relay"/>{title}
+      {!!count&&<span>{count}</span>}</button>
+    {open&&createPortal(<Modal title={title} close={()=>{if(!pending.current)close()}}>
+      <div className="relay" ref={panel} tabIndex={-1} aria-busy={busy}>
+        {failed&&<p role="alert">{t('Some devices could not be checked.','部分设备状态暂时无法获取。')}</p>}
+        {incoming?<><ClipPreview value={incoming.value}/><button className="button primary" onClick={copy} disabled={busy}>
+          <Icon name="copy"/>{t('Copy to clipboard','复制到剪贴板')}</button></>:<>
+          {count>0&&<section><h3>{t('Received','待接收')}</h3>
+            {routes.map(r=>r.pending.map(o=><div className="offer" key={r.id+o.id}>
+              <span><bdi>{o.name}</bdi><small>{r.name||t('My devices','我的设备')} · {o.kind==='text'?t('Text','文字'):'PNG'} · {bytes(o.size)}</small></span>
+              <button className="button secondary" onClick={()=>receive(r,o)} disabled={busy}>{t('Receive','接收')}</button>
+              <button className="icon" title={t('Dismiss','忽略')} disabled={busy} onClick={()=>receive(r,o,true)}><Icon name="close"/></button>
+            </div>))}
+          </section>}
+          <p>{t('Choose one connected device. Items expire in one minute and stay out of chat history.','从所有已连接的设备中选一台。内容只保留一分钟，不写入聊天记录。')}</p>
+          <div className="relay-targets">
+            {options.map(({peer,route,key})=><button key={key} disabled={busy} aria-pressed={key===selection} onClick={()=>{select(key);panel.current?.focus()}}>
+              <Icon name="desktop"/><span><bdi>{peer.name}</bdi><small>{route.name||t('My devices','我的设备')} · {peer.id.slice(0,10)}</small></span>
+              {key===selection&&<Icon name="check"/>}
+            </button>)}
+          </div>
+          {!options.length?<p>{t('No compatible devices connected.','暂时没有已连接且支持接力的设备。')}</p>:
+            outgoing?<ClipPreview value={outgoing.value}/>:<button className="button" disabled={busy||!selected} onClick={()=>prepare(readClipboard)}>
+              <Icon name="copy"/>{t('Read clipboard or paste here','读取剪贴板，或在此粘贴')}</button>}
+          {outgoing&&<footer><button className="button" disabled={busy} onClick={()=>stage(undefined)}>{t('Clear','清空')}</button>
+            <button className="button primary" disabled={!selected||busy} onClick={send}>{t('Send once','发送一次')}</button></footer>}
+        </>}
+        {!!error&&<p role="alert">{describe(error,t)}</p>}
+      </div>
+    </Modal>,document.body)}
+  </>
+}

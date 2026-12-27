@@ -1,0 +1,5 @@
+dialog.screen-session { position:fixed; inset:0; padding:0; margin:0; width:100%; height:100%; max-height:none; max-width:none; border:none; border-radius:0; background:#11141c; color:white; overflow:hidden; --wails-draggable:no-drag }
+.screen-wait { display:flex; align-items:center; justify-content:center; flex-direction:column; gap:16px; height:100%; text-align:center; max-width:420px; margin:auto; padding:30px }
+.screen-wait span { color:#e3edff }
+.screen-wait button:not(.primary) { color:var(--ink) }
+@media(max-width:450px) { .composer:has(.screenshot) { gap:4px; padding-inline:7px } }

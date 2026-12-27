@@ -1,5 +1,6 @@
 import {useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore} from 'react'
 import {useVirtualizer} from '@tanstack/react-virtual'
+import {Screen} from './Screen'
 import {useChats} from './chats'
 import {useAPI, useLifetime} from './live'
 import {content, holderNames, type Status, type Message} from './api'
@@ -144,7 +145,7 @@ export function Composer({sent,hidden,status,suspended}: {sent:()=>void,hidden:b
     el.style.height = '0'
     el.style.height = Math.min(el.scrollHeight,160)+'px'
   },[text,hidden])
-  const attach = useCallback((files:FileList)=>{
+  const attach = useCallback((files:FileList|File[])=>{
     if (!files.length || pending.current || !status.attachments || hidden) return
     if (files.length!==1 || file) {setError(Error('one_file')); return}
     setFile(files[0])
@@ -239,6 +240,7 @@ export function Composer({sent,hidden,status,suspended}: {sent:()=>void,hidden:b
           e.target.value = ''
         }}/>
         <button type="button" className="icon attach" title={label} disabled={sending || !!file} onClick={()=>picker.current?.click()}><Icon name="attach" size={21}/></button>
+        {!suspended&&<Screen disabled={sending||!!file} attach={image=>attach([image])}/>}
       </>}
       <textarea ref={input} value={text} rows={1} readOnly={!!file && sending} onChange={e=>{setText(e.target.value);setError(null)}}
         placeholder={file?t('Add a caption…','添加说明…'):t('Write a message…','输入消息…')} aria-label={file?t('Caption','说明'):t('Message','消息')}

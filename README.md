@@ -6,7 +6,7 @@ Send files, text and images between your own devices.
 - Each chat has its own history. Only devices in that chat receive its messages and files, including when they come back online.
 - End-to-end encrypted.
 
-The first version targets Windows, macOS and Linux. iOS, iPadOS and Android are planned.
+The desktop app runs on Windows, macOS and Linux. The iOS, iPadOS and Android samples support pairing and a text sync check.
 
 **Early development.** The command line and desktop interface support text and files. With Go installed, run `go install ./cmd/kitehop` from this checkout on each computer.
 
@@ -16,6 +16,13 @@ Run `npm ci --prefix web` and `npm run build --prefix web` from the project root
 
 - In a browser, run `go run ./cmd/kitehop-web`. Open the printed link within one minute. It signs you in once, so keep it private. Press Ctrl+C to close the browser session.
 - For a native window, install the Wails v3 platform prerequisites. From `desktop`, run `go run -tags production . -assets ../web/dist`. Closing the window leaves the tray and sync service running. Reopen it from the tray to see the latest messages.
+
+### Try a mobile sample
+
+- On macOS, run `mobile/bind.sh ios`, then `cd mobile/ios && xcodegen generate`. Open `KiteHopSample.xcodeproj` in Xcode and select a development team to run on an iPhone or iPad.
+- With the Android SDK and NDK installed, run `mobile/bind.sh android`, then `gradle -p mobile/android assembleDebug`. The debug APK is under `mobile/android/build/outputs/apk/debug/`.
+
+Keep the sample open on the same network. Run `kitehop add` on a test computer, choose its address on the phone and compare the digits. Send a short message from the computer. Check its text and ID against `kitehop log` and use the sample to reopen the local database.
 
 ## Connect two computers
 
@@ -34,6 +41,16 @@ You can keep using **My devices** for everything. To share only selected files w
 On the command line, use `kitehop chat create Work` and `kitehop chats` to find its local ID. Run `kitehop --chat ID add` there and `kitehop chat join Work` on the other computer. With multiple chats, put `--chat ID` before commands such as `send`, `log`, `devices` and `rejoin`. IDs are local to each computer.
 
 Open **Settings** for language and notification previews. Select a downloaded file in Messages or Files to open a preview. Switch back to open another file, then use the tabs to move between them. Office previews focus on text and tables. Media playback depends on the system.
+
+## Pass a clipboard item to one device
+
+Open **Clipboard relay** and choose a connected device from any of your chats. Read the clipboard or paste text or a PNG image, check the preview, then press **Send once**. On the other device, choose **Receive**, then **Copy to clipboard**. Items expire after one minute and stay out of chat history.
+
+## Take a screenshot
+
+In the desktop app, click **Take a screenshot** beside the message box. KiteHop hides its window. Click a detected window or drag to select an area. Draw, add text or change colors, then copy, save or choose **Add to message**. Check the chat and click **Send** when ready. Press Escape to cancel.
+
+On macOS, allow screen recording when prompted. Exit full screen first on macOS and Linux. Window detection depends on the desktop environment. Wayland requires a compatible compositor and `grim` and only offers area selection.
 
 ## Send and save files
 
@@ -54,7 +71,7 @@ If the result is uncertain, run `kitehop rejoin` without an address to resume. T
 
 KiteHop 用来在你自己的多台设备之间互传文件、文字和图片。不需要账号，也不需要服务器，同一网络内的设备直接连接，全程端到端加密。每个聊天单独保存历史，只有加入这个聊天的设备会收到其中的消息和文件。
 
-第一版支持 Windows、macOS 和 Linux，之后会做 iOS、iPadOS 和 Android。
+桌面应用支持 Windows、macOS 和 Linux。iOS、iPadOS 和 Android 提供配对和文字同步验证样例。
 
 **目前处于早期开发阶段**，命令行和桌面界面已支持文字和文件互传。安装 Go 后，在每台电脑的源码目录运行 `go install ./cmd/kitehop`。
 
@@ -64,6 +81,13 @@ KiteHop 用来在你自己的多台设备之间互传文件、文字和图片。
 
 - 浏览器版运行 `go run ./cmd/kitehop-web`，在一分钟内打开终端显示的链接。链接包含一次性登录凭据，请勿分享。按 Ctrl+C 结束网页会话。
 - 原生窗口需要安装 Wails v3 对应平台的依赖。进入 `desktop` 目录，运行 `go run -tags production . -assets ../web/dist`。关窗后托盘和同步服务保持运行，从托盘重新打开即可查看最新消息。
+
+### 试用手机样例
+
+- iOS 和 iPadOS 在 Mac 上先运行 `mobile/bind.sh ios`，再运行 `cd mobile/ios && xcodegen generate`。用 Xcode 打开 `KiteHopSample.xcodeproj`，选择开发团队后在真机运行。
+- Android 需要 SDK 和 NDK。先运行 `mobile/bind.sh android`，再运行 `gradle -p mobile/android assembleDebug`。调试 APK 在 `mobile/android/build/outputs/apk/debug/`。
+
+手机和电脑连接同一网络，让样例保持在前台。在测试电脑上运行 `kitehop add`，手机选择电脑地址，核对配对数字。电脑发一条短消息，在手机核对正文和 `kitehop log` 显示的编号，再用样例重开本机数据库。
 
 ## 连接两台电脑
 
@@ -82,6 +106,16 @@ KiteHop 用来在你自己的多台设备之间互传文件、文字和图片。
 命令行可用 `kitehop chat create 工作` 创建聊天，再用 `kitehop chats` 查看本机的聊天编号。在这台电脑上运行 `kitehop --chat 编号 add`，另一台运行 `kitehop chat join 工作`。有多个聊天时，在 `send`、`log`、`devices`、`rejoin` 等命令前加 `--chat 编号`，编号以当前电脑显示的为准。
 
 在**设置**里选择语言和通知预览。点消息或文件列表中已下载的文件即可预览。切回列表打开更多文件，点页签在文件之间切换。Office 文档主要显示文字和表格，音视频播放能力取决于系统。
+
+## 把剪贴板内容传给一台设备
+
+打开**剪贴板接力**，从所有聊天里选一台已连接的设备。读取剪贴板或粘贴文字、PNG 图片，核对预览后点**发送一次**。在另一台设备上点**接收**，再点**复制到剪贴板**。内容一分钟后过期，不写入聊天记录。
+
+## 截图和标注
+
+在桌面应用里点输入框旁的**截图**，KiteHop 会先隐藏窗口。单击识别出的窗口，或拖动框选区域。画线、加文字或形状、选颜色后，可以复制、另存或**添加到消息**。确认当前聊天后再点**发送**。按 Esc 取消。
+
+macOS 首次使用时按提示允许录屏。在 macOS 和 Linux 上请先退出全屏。能否识别窗口取决于桌面环境。Wayland 需要兼容的合成器和 `grim`，仅支持框选。
 
 ## 发送和保存文件
 
