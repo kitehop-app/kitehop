@@ -80,6 +80,10 @@ func (s *Store) Append(ctx context.Context, logID [16]byte, build func(seq, time
 
 // AppendMessage is Append with the committed change for notification.
 func (s *Store) AppendMessage(ctx context.Context, logID [16]byte, build func(seq, timeMS int64) (Record, error)) ([32]byte, Change, error) {
+	return s.appendMessage(ctx, logID, build, nil)
+}
+
+func (s *Store) appendMessage(ctx context.Context, logID [16]byte, build func(seq, timeMS int64) (Record, error), file *StagedFile) ([32]byte, Change, error) {
 	var id [32]byte
 	var change Change
 	err := s.write(ctx, func(b *batch) error {
@@ -107,7 +111,13 @@ func (s *Store) AppendMessage(ctx context.Context, logID [16]byte, build func(se
 			return ErrInvalidRecord
 		}
 		id = r.ID
-		return b.put(ctx, r, true)
+		if err := b.put(ctx, r, true); err != nil {
+			return err
+		}
+		if file != nil {
+			return b.publishFile(ctx, r, file)
+		}
+		return nil
 	})
 	if err != nil && !errors.Is(err, ErrCleanupPending) {
 		return [32]byte{}, Change{}, err
@@ -186,6 +196,9 @@ func (s *Store) finishCleanup(ctx context.Context, id []byte) error {
 	if id == nil {
 		return nil
 	}
+	if err := s.cleanReleasedBlocks(ctx); err != nil {
+		return fmt.Errorf("%w: %w", ErrCleanupPending, err)
+	}
 	var busy, frames, copied int
 	if err := s.cleanupDB.QueryRowContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)").Scan(&busy, &frames, &copied); err != nil {
 		return fmt.Errorf("%w: %w", ErrCleanupPending, err)
@@ -250,6 +263,9 @@ func (b *batch) put(ctx context.Context, r Record, advance bool) error {
 			_, err = b.ExecContext(ctx, "UPDATE settings SET max_time = ? WHERE max_time IS NULL OR max_time < ?", r.TimeMS, r.TimeMS)
 		}
 	}
+	if err == nil && r.Kind == Item && r.Payload != nil {
+		return b.indexFile(ctx, r)
+	}
 	if err != nil || r.DeleteTarget == nil {
 		return err
 	}
@@ -260,6 +276,9 @@ func (b *batch) put(ctx context.Context, r Record, advance bool) error {
 	}
 	n, err := res.RowsAffected()
 	if n > 0 {
+		if err := b.deleteFile(ctx, *r.DeleteTarget); err != nil {
+			return err
+		}
 		if b.change != nil {
 			b.change.Deleted = true
 		}
