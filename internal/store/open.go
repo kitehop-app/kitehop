@@ -142,16 +142,20 @@ func checkPath(path string, want os.FileMode) error {
 }
 
 func connect(path string, timeoutMS int) (*sql.DB, error) {
+	// Apply connection-local settings even when database/sql replaces a connection.
+	return sql.Open("sqlite", sqliteURL(path, "mode=rw&_txlock=immediate"+
+		fmt.Sprintf("&_pragma=busy_timeout(%d)", timeoutMS)+
+		"&_pragma=secure_delete(ON)&_pragma=synchronous(FULL)"+
+		"&_pragma=temp_store(MEMORY)&_pragma=trusted_schema(OFF)&_pragma=journal_size_limit(16777216)"))
+}
+
+func sqliteURL(path, query string) string {
 	path = filepath.ToSlash(path)
 	if path[0] != '/' { // Windows drive letter.
 		path = "/" + path
 	}
-	// Apply connection-local settings even when database/sql replaces a connection.
-	u := url.URL{Scheme: "file", Path: path, RawQuery: "mode=rw&_txlock=immediate" +
-		fmt.Sprintf("&_pragma=busy_timeout(%d)", timeoutMS) +
-		"&_pragma=secure_delete(ON)&_pragma=synchronous(FULL)" +
-		"&_pragma=temp_store(MEMORY)&_pragma=trusted_schema(OFF)&_pragma=journal_size_limit(16777216)"}
-	return sql.Open("sqlite", u.String())
+	u := url.URL{Scheme: "file", Path: path, RawQuery: query}
+	return u.String()
 }
 
 // Only initialization needs a separate lock: the database cannot serialize
@@ -244,26 +248,9 @@ func (s *Store) unlock(ctx context.Context, keys keystore.Store) error {
 	if mode != "wal" {
 		return fmt.Errorf("%w: expected WAL mode, got %q", ErrSchema, mode)
 	}
-	var id, check, cleanupID []byte
-	if err := s.db.QueryRowContext(ctx, "SELECT key_id, key_check, cleanup_id FROM settings WHERE singleton = 1").Scan(&id, &check, &cleanupID); err != nil {
-		return fmt.Errorf("%w: key check: %w", ErrSchema, err)
-	}
-	if len(id) != 16 {
-		return ErrSchema
-	}
-	key, err := keys.Get(keyName(id))
-	if errors.Is(err, keystore.ErrNotFound) {
-		return ErrKeyMissing
-	}
+	id, check, cleanupID, box, err := readStorageBox(ctx, s.db, keys)
 	if err != nil {
-		return fmt.Errorf("store: reading storage key: %w", err)
-	}
-	box, err := seal.New(key)
-	if err != nil {
-		return ErrKeyMismatch
-	}
-	if p, err := box.Open(keyPurpose, id, check); err != nil || len(p) != 0 {
-		return ErrKeyMismatch
+		return err
 	}
 	if version != schemaVersion {
 		if err := migrate(ctx, s.db, version, id, check); err != nil {
@@ -273,4 +260,36 @@ func (s *Store) unlock(ctx context.Context, keys keystore.Store) error {
 	s.box = box
 	_ = s.finishCleanup(ctx, cleanupID) // A pinned WAL must not prevent opening the store.
 	return nil
+}
+
+// readStorageBox verifies the database's storage credential without changing
+// the schema, journal or cleanup state.
+func readStorageBox(ctx context.Context, db *sql.DB, keys keystore.Store) (id, check, cleanupID []byte, box *seal.Box, err error) {
+	if err = db.QueryRowContext(ctx, "SELECT key_id, key_check, cleanup_id FROM settings WHERE singleton = 1").Scan(&id, &check, &cleanupID); err != nil {
+		err = fmt.Errorf("%w: key check: %w", ErrSchema, err)
+		return
+	}
+	if len(id) != 16 {
+		err = ErrSchema
+		return
+	}
+	key, getErr := keys.Get(keyName(id))
+	if errors.Is(getErr, keystore.ErrNotFound) {
+		err = ErrKeyMissing
+		return
+	}
+	if getErr != nil {
+		err = fmt.Errorf("store: reading storage key: %w", getErr)
+		return
+	}
+	box, err = seal.New(key)
+	if err != nil {
+		err = ErrKeyMismatch
+		return
+	}
+	if p, openErr := box.Open(keyPurpose, id, check); openErr != nil || len(p) != 0 {
+		err = ErrKeyMismatch
+		return
+	}
+	return
 }
