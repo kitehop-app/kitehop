@@ -1,9 +1,9 @@
 import {useState} from 'react'
 import {setPreference, type Preferences, type Status} from './api'
 import {Icon} from './art'
-import {Modal} from './dialog'
 import {describe, useT} from './language'
 import {useLifetime} from './live'
+import pdfLicense from 'pdfjs-dist/LICENSE?raw'
 
 type Field = keyof Preferences
 interface Option<K extends Field> {
@@ -36,66 +36,46 @@ function useChoices(systemZh: boolean) {
   } satisfies {[K in Field]: {title:string, options:Option<K>[]}}
 }
 
-export function PreferenceButtons({status,systemZh,open}: {status?:Status,systemZh:boolean,open:(field:Field)=>void}) {
-  const t = useT()
-  const choices = useChoices(systemZh)
-  const values = status?.preferences
-  return <div className="sidebar-foot">
-    {(['preview','language'] as const).map(field=>{
-      const {title,options} = choices[field]
-      const selected = options.find(o=>o.value===values?.[field])
-      return <button key={field} className={field} disabled={!values} aria-haspopup="dialog" onClick={()=>open(field)}>
-        <Icon name={field==='language'?'globe':'bell'} size={17}/>
-        <span>{title}
-          {selected && <small>{selected.label}{selected.value==='system' && ' · '+selected.example}</small>}
-        </span>
-        <Icon name="next" size={15}/>
-      </button>
-    })}
-    {status && !values && <p>{t('Update and restart the KiteHop service to change these settings.','请更新并重启 KiteHop 后台服务以修改这些设置。')}</p>}
-  </div>
-}
-
-export function PreferenceDialog({field,preferences,systemZh,close}: {
-  field:Field, preferences:Preferences, systemZh:boolean, close:()=>void
-}) {
-  const t = useT()
-  const life = useLifetime()
-  const [error,setError] = useState<unknown>()
-  const [working,setWorking] = useState(false)
-  const {title,options} = useChoices(systemZh)[field]
-  async function choose(value: Preferences[Field]) {
-    const signal = life.current
-    if (!signal || signal.aborted || working) return
-    // The check mark may lag a previous save or a change in another window.
-    // Always submit an explicit choice, including a return to private mode.
-    setWorking(true)
-    setError(null)
-    try {
-      await setPreference(field,value,signal)
-      if (!signal.aborted) close()
-    } catch (err) {
-      if (signal.aborted) return
-      setError(err)
-      setWorking(false)
-    }
+export function Settings({open,status,systemZh,back}: {open:boolean,status?:Status,systemZh:boolean,back:()=>void}) {
+  const t=useT()
+  const choices=useChoices(systemZh)
+  const prefs=status?.preferences
+  const life=useLifetime()
+  const [error,setError]=useState<unknown>()
+  const [busy,setBusy]=useState(false)
+  async function choose(field:Field,value:Preferences[Field]){
+    const signal=life.current
+    if(!signal||signal.aborted||busy)return
+    setBusy(true);setError(null)
+    // A preference is local to this installation and survives navigation.
+    try{await setPreference(field,value,AbortSignal.timeout(8000))}
+    catch(err){if (!signal.aborted)setError(err)}
+    finally{if(!signal.aborted)setBusy(false)}
   }
-  return <Modal title={title} close={close}>
-    {field === 'preview' && <p className="preview-hint">{t(
-      'Enable notifications from the desktop tray. Full previews may show message text on the lock screen.',
-      '请在托盘中开启通知。完整预览可能在锁屏时显示消息正文。'
-    )}</p>}
-    <div className="preference-options" aria-busy={working}>
-      {options.map(({value,label,example})=>{
-        const selected = value === preferences[field]
-        return <button key={value} data-value={value} disabled={working} aria-pressed={selected}
-          aria-label={label} aria-describedby={example?'example-'+value:undefined} onClick={()=>void choose(value)}>
-          <span>{label}{example && <small id={'example-'+value}>{example}</small>}</span>
-          {selected && <Icon name="check"/>}
-        </button>
-      })}
-    </div>
-    {working && <p role="status">{t('Saving…','正在保存…')}</p>}
-    {!!error && <p role="alert">{describe(error,t)}</p>}
-  </Modal>
+  if(!open||!status)return null
+  return <section className="settings-page">
+    <header className="top"><button className="icon" onClick={back} title={t('Back','返回')}><Icon name="previous"/></button>
+      <h1>{t('Settings','设置')}</h1></header>
+    <div className="settings-scroll"><div className="settings-inner">
+      {!prefs ? <p>{t('Update and restart KiteHop to change these settings.','请更新并重启 KiteHop 以修改设置。')}</p> :
+        (['language','preview'] as const).map(field=><section key={field}>
+          <h2><Icon name={field==='language'?'globe':'bell'} size={18}/>{choices[field].title}</h2>
+          <div className="option-list" aria-busy={busy}>
+            {choices[field].options.map(({value,label,example})=>{
+              const current=value===prefs[field]
+              const hint=example?'setting-'+field+'-'+value:undefined
+              return <button key={value} data-value={value} aria-disabled={busy} aria-pressed={current}
+                aria-label={label} aria-describedby={hint} onClick={()=>void choose(field,value)}>
+                <span>{label}{example&&<small id={hint}>{example}</small>}</span>
+                <i>{current&&<Icon name="check" size={14}/>}</i>
+              </button>
+            })}
+          </div>
+          <p>{field==='language'?t('Only on this computer.','仅影响这台电脑。'):
+            t('Turn notifications on in the tray. Full previews can appear on your lock screen.','从托盘菜单开启通知。完整预览可能在锁屏时显示消息正文。')}</p>
+        </section>)}
+      {!!error&&<p role="alert">{describe(error,t)}</p>}
+      <details className="licenses"><summary>PDF.js · Apache License 2.0</summary><pre>{pdfLicense}</pre></details>
+    </div></div>
+  </section>
 }

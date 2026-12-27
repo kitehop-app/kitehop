@@ -7,8 +7,11 @@ import {Modal, Pair, type Mode, type PairResult} from './dialog'
 import {Composer, History} from './messages'
 import {StorageNotice} from './files'
 import {Icon, Logo, Illustration} from './art'
-import {PreferenceButtons, PreferenceDialog} from './preferences'
+import {Settings} from './preferences'
+import {usePages, usePanelFocus, TabBar, Viewer} from './viewer'
+import {Horizon} from './scenery'
 import './style.css'
+import './workspace.css'
 
 type Confirm = {kind:'remove', device:Device} | {kind:'delete', message:Message}
 type Pairing = {mode:Mode, status:Status}
@@ -48,11 +51,20 @@ function App({systemZh,setLanguage}:{systemZh:boolean,setLanguage:(value:Prefere
   const [query,setQuery] = useState<string>()
   const [pair,setPair] = useState<Pairing>()
   const [confirm,setConfirm] = useState<(Confirm & {owner:string})>()
-  const [setting,setSetting] = useState<keyof Preferences>()
+  const [setting,setSetting] = useState(false)
+  const [libraryDevice,setLibraryDevice] = useState<string>()
+  const canBrowse=!!(s?.attachments && s.grouped && !s.removed)
+  const library=canBrowse && libraryDevice===s?.id && !archive
+  useEffect(()=>{if(!library)setLibraryDevice(undefined)},[library])
+  const preview=canBrowse && !!s?.previews && !archive && !error
+  const tabs=usePages(files,items,preview)
+  const covered=!!tabs.active||setting
+  usePanelFocus(setting?'settings':tabs.active?.id||'',tabs.pages.length)
+  const select=(id:string)=>{setSetting(false);tabs.select(id);setDrawer(false)}
   const [toast,setToast] = useState('')
   useEffect(()=>{
     if (s) setLanguage(s.preferences?.language ?? 'system')
-    if (!s?.preferences) setSetting(undefined)
+    if (!s) setSetting(false)
   },[s,setLanguage])
   useEffect(()=>{
     if (!toast) return
@@ -61,21 +73,30 @@ function App({systemZh,setLanguage}:{systemZh:boolean,setLanguage:(value:Prefere
   },[toast])
   useEffect(()=>{
     function escape(e:KeyboardEvent) {
-      if (e.key==='Escape' && !pair && !confirm && !setting) {
+      if (pair||confirm||document.querySelector('dialog[open]'))return
+      if ((e.metaKey||e.ctrlKey) && e.key.toLowerCase()==='w'&&tabs.active&&!setting){
+        e.preventDefault()
+        tabs.close(tabs.active.id)
+      }
+      if(e.key==='Escape'){
         if (drawer) setDrawer(false)
+        else if(setting) setSetting(false)
+        else if(tabs.active) tabs.select('')
         else setQuery(undefined)
       }
     }
     document.addEventListener('keydown',escape)
     return ()=>document.removeEventListener('keydown',escape)
-  },[drawer,pair,confirm,setting])
+  },[drawer,pair,confirm,setting,tabs])
   useEffect(()=>{setConfirm(undefined);setQuery(undefined)},[s?.id])
 
   function open(mode: Mode) {
     if (s) setPair({mode,status:s})
     setDrawer(false)
   }
-  function navigate(history:boolean) {
+  function navigate(history:boolean,showFiles=false) {
+    select('')
+    setLibraryDevice(showFiles?s?.id:undefined)
     setArchive(history)
     setDrawer(false)
     setQuery(undefined)
@@ -115,28 +136,33 @@ function App({systemZh,setLanguage}:{systemZh:boolean,setLanguage:(value:Prefere
     <aside>
       <div className="brand"><Logo/>KiteHop<button className="mobile icon" onClick={()=>setDrawer(false)} title={t('Close','关闭')}><Icon name="close"/></button></div>
       <nav>
-        <button className={!archive?'selected':''} onClick={()=>navigate(false)}><Icon name="message"/>{t('Messages','消息')}</button>
-        {s && typeof s.removed==='boolean' && <button className={archive?'selected':''} onClick={()=>navigate(true)}><Icon name="archive"/>{archiveLabel}</button>}
+        <button className={!archive&&!library&&!covered?'selected':''} onClick={()=>navigate(false)}><Icon name="message"/>{t('Messages','消息')}</button>
+        {canBrowse && <button className={library&&!covered?'selected':''} onClick={()=>navigate(false,true)}><Icon name="folder"/>{t('Files','文件')}</button>}
+        {s && typeof s.removed==='boolean' && <button className={archive&&!covered?'selected':''} onClick={()=>navigate(true)}><Icon name="archive"/>{archiveLabel}</button>}
       </nav>
       <div className="devices-label">{t('Devices','设备')}<span>{s?others.length+1:''}</span></div>
       <div className="devices">
-        {local && [local,...others].map(d=>{
+        {local && [local,...others].map((d,i)=>{
           const self = d.id===s?.id
           return <div className="device" key={d.id}>
-            <span className="avatar"><Icon name="laptop" size={21}/><i className={d.online && !d.removed?'online':''}/></span>
+            <span className={'avatar tone'+(i%4)}><Icon name={self?'laptop':'desktop'} size={19}/><i className={d.online && !d.removed?'online':''}/></span>
             <div className="name"><bdi title={d.name+' · '+d.id.slice(0,12)}>{d.name.replace(/\.local$/i,'') || d.name}</bdi>
-              <small>{d.removed?t('Removed','已移除'):self?t('This computer','这台电脑'):d.online?t('Online','在线'):t('Offline','离线')}</small>
+              <small>{d.removed?t('Removed','已移除'):self?t('This computer','这台电脑'):d.online?t('Online','在线'):t('Offline','离线')}{others.filter(other=>other.name===d.name).length>1&&' · '+d.id.slice(0,6)}</small>
             </div>
             {s && !self && !archive && !s.removed && <button className="icon danger" title={t('Remove ','移除 ')+d.name} onClick={()=>setConfirm({owner:s.id,kind:'remove',device:d})}><Icon name="close" size={15}/></button>}
           </div>
         })}
       </div>
-      <PreferenceButtons status={s} systemZh={systemZh} open={setSetting}/>
+      <Horizon/>
+      <button disabled={!s} className={'settings-link'+(setting?' selected':'')} onClick={()=>{setSetting(true);setDrawer(false)}}><Icon name="gear" size={18}/>{t('Settings','设置')}<Icon name="next" size={15}/></button>
     </aside>
     <main>
+      {!!tabs.pages.length && <TabBar tabs={tabs} home={library?t('Files','文件'):t('Messages','消息')} select={select} settings={setting}/>}
+      <div className="work-area">
+      <div className="conversation" inert={covered}>
       <header className="top">
         <button className="mobile icon" title={t('Devices','设备')} onClick={()=>setDrawer(true)}><Icon name="menu"/></button>
-        <div className="title"><h1>{archive?archiveLabel:t('My devices','我的设备')}</h1>
+        <div className="title"><h1>{archive?archiveLabel:library?t('Files','文件'):t('My devices','我的设备')}</h1>
           <small>{activity}</small>
         </div>
         {(ready || archive) && <button className="icon" title={t('Search messages','搜索消息')} onClick={()=>setQuery(query===undefined?'':undefined)}><Icon name="search" size={20}/></button>}
@@ -159,14 +185,17 @@ function App({systemZh,setLanguage}:{systemZh:boolean,setLanguage:(value:Prefere
         </section>
         <div className="security"><Icon name="lock" size={15}/>{t('End-to-end encrypted','端到端加密')}</div>
       </> :
-      <History key={s.id+archive+s.removed} status={s} items={items} files={files} archive={archive} query={query||''} remove={message=>setConfirm({owner:s.id,kind:'delete',message})} notify={setToast}/>}
+      <History key={s.id+archive+s.removed+library} covered={covered} preview={preview?tabs.open:undefined} library={library} status={s} items={items} files={files} archive={archive} query={query||''} remove={message=>setConfirm({owner:s.id,kind:'delete',message})} notify={setToast}/>}
       {ready && s.removed && <div className="recovery"><p>{t('This computer was removed. Add it again from a trusted computer.', '这台电脑已被移除，请通过仍有权限的可信电脑重新配对。')}</p>
         <button className="button primary" onClick={()=>open('rejoin')}>{actionLabel}</button></div>}
       <StorageNotice report={files}/>
-      {s?.grouped && !s.removed && <Composer key={s.id} status={s} hidden={archive || !!error} sent={()=>setQuery(undefined)}/>}
+      {s?.grouped && !s.removed && <Composer key={s.id} status={s} suspended={covered} hidden={archive || library || !!error} sent={()=>setQuery(undefined)}/>}
+      </div>
+      <Settings open={setting} status={s} systemZh={systemZh} back={()=>setSetting(false)}/>
+      {!setting&&tabs.active&&<Viewer key={tabs.active.id} file={tabs.active} notify={setToast}/>}
+      </div>
       {toast && <div className="toast" role="status">{toast}</div>}
     </main>
-    {setting && s?.preferences && <PreferenceDialog field={setting} preferences={s.preferences} systemZh={systemZh} close={()=>setSetting(undefined)}/>}
     {pair && <Pair {...pair} active={pair.status.id===s?.id} close={()=>{setPair(undefined);refresh(v=>v+1)}} complete={finish}/>}
     {confirm && confirm.owner===s?.id && !s.removed && <ConfirmDialog choice={confirm} close={()=>setConfirm(undefined)} done={()=>{
       setToast(confirm.kind==='delete'?t('Message deleted','消息已删除'):t('Device removed','设备已移除'))

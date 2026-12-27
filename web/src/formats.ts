@@ -1,0 +1,105 @@
+export const types = {
+  image: 'jpg jpeg jpe jfif pjpeg pjp png apng gif webp avif bmp ico cur heif heic tif tiff jxl',
+  pdf: 'pdf',
+  sheet: 'xlsx xlsm xltx xltm ods ots',
+  slides: 'pptx pptm ppsx ppsm potx potm odp otp',
+  document: 'docx docm dotx dotm odt ott epub',
+  archive: 'zip jar war apk cbz tar tgz gz bz2 tbz tbz2',
+  video: 'mp4 m4v mp4v mov qt 3gp 3gpp 3g2 webm mkv ogv ogm avi mpeg mpg mpe',
+  audio: 'mp3 mp2 mpa m4a m4b mp4a m4r aac adts opus ogg oga wav wave flac weba mka aif aiff aifc caf',
+  table: 'csv tsv tab',
+  markdown: 'md markdown mdx',
+  text: 'txt log asc nfo me ini cfg conf env toml yaml yml json jsonl ndjson srt vtt ass lrc tex bib diff patch rst properties sql html htm xhtml svg xml plist css scss less js mjs cjs ts tsx jsx vue svelte py ipynb go java rs c h cpp cc hpp cs php rb lua swift dart kt kts m mm sh zsh bat cmd ps1 r scala graphql proto dockerfile makefile gitignore',
+}
+export type Kind = keyof typeof types | 'other'
+const extensions = new Map<string,Kind>()
+for (const [kind, names] of Object.entries(types)) {
+  for (const ext of names.split(' ')) extensions.set(ext,kind as Kind)
+}
+
+export function extension(name:string) {
+  const dot=name.lastIndexOf('.')
+  if (dot<0) return /^(dockerfile|makefile)$/i.test(name)?name.toLowerCase():''
+  return name.slice(dot+1).toLowerCase()
+}
+export function imageMime(name:string) {
+  const ext=extension(name)
+  const aliases:Record<string,string>={jpg:'jpeg',jpe:'jpeg',jfif:'jpeg',pjpeg:'jpeg',pjp:'jpeg',tif:'tiff',ico:'x-icon',cur:'x-icon'}
+  return 'image/'+(aliases[ext]||ext)
+}
+
+export const markdownLines = (source:string) => source.split(/\r?\n/,2001)
+export const format = (name:string) => extensions.get(extension(name)) ?? 'other'
+export const symbol = (kind:Kind) => ({
+  video:'film',audio:'music',image:'image',pdf:'file',sheet:'grid',slides:'desktop',document:'file',
+  table:'grid',markdown:'file',text:'code',archive:'archive',other:'file',
+} as const)[kind]
+
+export function decode(bytes:Uint8Array, known:boolean, truncated=false) {
+  if (bytes[0]===255 && bytes[1]===254) return new TextDecoder('utf-16le').decode(bytes)
+  if (bytes[0]===254 && bytes[1]===255) return new TextDecoder('utf-16be').decode(bytes)
+  const sample = bytes.subarray(0,8192)
+  if (sample.some(b=>b===0)) return
+  try {
+    return new TextDecoder('utf-8',{fatal:true}).decode(bytes,{stream:truncated})
+  } catch {
+    if (!known) return
+    try { return new TextDecoder('gb18030',{fatal:true}).decode(bytes,{stream:truncated}) }
+    catch { return new TextDecoder('windows-1252').decode(bytes) }
+  }
+}
+
+export function table(text:string, delimiter:string) {
+  const rows:string[][] = []
+  let row:string[] = [], field='', quoted=false, truncated=false
+  function cell() {
+    if (row.length<64) row.push(field.slice(0,4096))
+    else truncated=true
+    if (field.length>4096) truncated=true
+    field=''
+  }
+  for (let i=0;i<text.length;i++) {
+    const c=text[i]
+    if (c==='"' && (quoted || !field)) {
+      if (quoted && text[i+1]==='"') { field+=c; i++ }
+      else quoted=!quoted
+    } else if (!quoted && c===delimiter) cell()
+    else if (!quoted && (c==='\n'||c==='\r')) {
+      if (c==='\r' && text[i+1]==='\n') i++
+      cell()
+      rows.push(row)
+      row=[]
+      if (rows.length>=1000) return {rows,truncated:truncated||i+1<text.length}
+    } else field+=c
+  }
+  if (row.length||field) { cell(); rows.push(row) }
+  return {rows,truncated}
+}
+
+export function hexDump(bytes:Uint8Array) {
+  const result:string[]=[]
+  for(let i=0;i<bytes.length;i+=16) {
+    const row=[...bytes.subarray(i,i+16)]
+    result.push(i.toString(16).padStart(8,'0')+'  '+row.map(b=>b.toString(16).padStart(2,'0')).join(' ').padEnd(48)+'  '+
+      row.map(b=>b>=32&&b<=126?String.fromCharCode(b):'.').join(''))
+  }
+  return result.join('\n')
+}
+
+// Keep only view state between visits. The active tab owns the decoded data.
+export interface Page {
+  id:string
+  device:string
+  name:string
+  size:number
+  mark:{page:number,zoom:number,rotation:number,x:number,y:number,time:number}
+}
+export function addPage(pages:Page[],file:Omit<Page,'mark'>){
+  if (pages.some(p=>p.device===file.device && p.id===file.id)) return pages
+  return [...pages,{...file,mark:{page:0,zoom:1,rotation:0,x:0,y:0,time:0}}]
+}
+export function closePage(pages:Page[],active:string,id:string) {
+  const index=pages.findIndex(p=>p.id===id)
+  const rest=pages.filter(p=>p.id!==id)
+  return {pages:rest,active:active===id?(rest[index] || rest[index-1])?.id || '':active}
+}
