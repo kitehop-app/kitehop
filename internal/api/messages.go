@@ -97,6 +97,27 @@ func (s *Server) delete(w http.ResponseWriter, r *http.Request) {
 	write(w, Result{ID: id(v), Cleanup: pending})
 }
 
+func messageEvent(m node.Message) Event {
+	return Event{Type: "message", Message: &Message{ID: id(m.ID), TimeMS: m.TimeMS, Author: id(m.Author),
+		AuthorRemoved: m.AuthorRemoved, Text: m.Item.GetText(), File: m.Item.GetFileName()}}
+}
+
+func (s *Server) archives(w http.ResponseWriter, r *http.Request) {
+	if r.URL.RawQuery != "" {
+		fail(w, "input")
+		return
+	}
+	send := s.readStream(w, r.Context())
+	err := s.n.ArchivedHistory(r.Context(), func(m node.Message) error {
+		return send(messageEvent(m))
+	})
+	if err != nil {
+		send(Event{Type: "error", Error: problem(err)})
+		return
+	}
+	send(Event{Type: "done"})
+}
+
 func (s *Server) messages(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.n.Group(); !ok {
 		fail(w, problem(home.ErrState))
@@ -113,7 +134,7 @@ func (s *Server) messages(w http.ResponseWriter, r *http.Request) {
 		limit = n
 	}
 	follow, text := q.Get("follow") == "true", q.Get("text") == "true"
-	emit := streaming(w)
+	emit := s.readStream(w, r.Context())
 	ctx := r.Context()
 	// Subscribe before taking the snapshot. Deduplicate overlap by ID, not
 	// timestamp: an offline device can supply items from yesterday.
@@ -126,8 +147,7 @@ func (s *Server) messages(w http.ResponseWriter, r *http.Request) {
 		seen = make(map[node.ID]bool)
 	}
 	show := func(m node.Message) error {
-		return emit(Event{Type: "message", Message: &Message{ID: id(m.ID), TimeMS: m.TimeMS, Author: id(m.Author),
-			AuthorRemoved: m.AuthorRemoved, Text: m.Item.GetText(), File: m.Item.GetFileName()}})
+		return emit(messageEvent(m))
 	}
 	byID := func(v node.ID) error {
 		m, err := s.n.Message(ctx, v)
@@ -179,6 +199,8 @@ func (s *Server) messages(w http.ResponseWriter, r *http.Request) {
 		case <-ctx.Done():
 			return
 		case <-s.done:
+			return
+		case <-s.n.Changed(ctx):
 			return
 		case <-tick.C:
 			offline := s.events.offline()

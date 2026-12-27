@@ -135,9 +135,20 @@ func TestJoinNoticesNewAddressAfterStaleTarget(t *testing.T) {
 
 func openStream(t *testing.T, ctx context.Context, s *Server, path string) *json.Decoder {
 	t.Helper()
+	dec := requestStream(t, ctx, s, "POST", path, Input{})
+	nextEvent(t, dec, "waiting")
+	return dec
+}
+
+func requestStream(t *testing.T, ctx context.Context, s *Server, method, path string, in Input) *json.Decoder {
+	t.Helper()
 	host := httptest.NewServer(s)
 	t.Cleanup(host.Close)
-	req, err := http.NewRequestWithContext(ctx, "POST", host.URL+path, bytes.NewBufferString("{}"))
+	body, err := json.Marshal(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, host.URL+path, bytes.NewReader(body))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,9 +157,10 @@ func openStream(t *testing.T, ctx context.Context, s *Server, path string) *json
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { res.Body.Close() })
-	dec := json.NewDecoder(res.Body)
-	nextEvent(t, dec, "waiting")
-	return dec
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("%s: %d", path, res.StatusCode)
+	}
+	return json.NewDecoder(res.Body)
 }
 
 func TestCancelDuringMatch(t *testing.T) {

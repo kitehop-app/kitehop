@@ -77,8 +77,30 @@ func (h *Home) Join(ctx context.Context, attempt Attempt, g Group, set *link.Dev
 		!set.Members.Current[attempt.NewID] || !set.Members.Current[attempt.OldID] {
 		return ErrState
 	}
+	if h.recovering {
+		st.AdmittedAddress = st.Pending.Address
+	}
 	st.Group, st.Pending = &g, nil
+	st.AdmittedBy = &attempt.OldID
 	return h.save(ctx, st, set.Rows)
+}
+
+// AdmittedBy identifies the peer that returned the verified enrollment.
+func (h *Home) AdmittedBy() [32]byte {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.state.AdmittedBy != nil {
+		return *h.state.AdmittedBy
+	}
+	return [32]byte{}
+}
+
+// AdmittedAddress is the original recovery target if publication was
+// interrupted after admission. It is not a saved dial preference.
+func (h *Home) AdmittedAddress() string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.state.AdmittedAddress
 }
 
 // NotCommitted is the only negative answer that permits keeping the key.

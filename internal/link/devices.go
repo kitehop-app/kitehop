@@ -264,18 +264,35 @@ func sortedIDs[V any](items map[ID]V) []ID {
 }
 
 func (d *devices) proof(root, target ID, remove bool) map[ID]*device {
+	if remove {
+		return d.evidence(root, nil, func(id ID) bool { return id == target })
+	}
+	return d.evidence(root, []ID{target}, nil)
+}
+
+// PreserveRemovals keeps an offline sponsor from reviving revoked identities
+// during a local rejoin. Only signed removals and their proof chains cross.
+func (m *Manager) PreserveRemovals(ctx context.Context, old *Manager) error {
+	if m.cfg.GroupID != old.cfg.GroupID || m.cfg.RootID != old.cfg.RootID {
+		return wire.Membership
+	}
+	proof := old.snapshot().evidence(m.cfg.RootID, nil, func(ID) bool { return true })
+	rows := make([]*pb.Record, 0, len(proof))
+	for _, d := range proof {
+		rows = append(rows, d.packetRecord())
+	}
+	return m.ApplyDevices(ctx, rows...)
+}
+
+func (d *devices) evidence(root ID, todo []ID, removed func(ID) bool) map[ID]*device {
 	in := make(map[ID][]*device)
 	out := make(map[ID]*device)
-	var todo []ID
-	if !remove {
-		todo = append(todo, target)
-	}
 	for _, r := range d.rows {
 		if r.row.Kind == store.DeviceAdd {
 			if r.target != root || r.row.Author == root {
 				in[r.target] = append(in[r.target], r)
 			}
-		} else if remove && r.target == target {
+		} else if removed != nil && removed(r.target) {
 			out[r.row.ID] = r
 			todo = append(todo, r.row.Author)
 		}

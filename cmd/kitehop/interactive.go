@@ -117,14 +117,63 @@ func pairingHint(cmd command, pending bool) string {
 	case cmd.arg != "":
 		return tr("Still connecting. Check the address shown by kitehop add and the firewall on the other computer.",
 			"仍在连接。请核对另一台电脑上 kitehop add 显示的地址，并检查该电脑的防火墙。")
+	case cmd.name == "rejoin":
+		return tr("Keep kitehop add open on a trusted computer. To use its address, press Ctrl+C here and run kitehop rejoin HOST:PORT.",
+			"请让可信电脑保持运行 kitehop add。如需手动连接，请在这里按 Ctrl+C，再用那边显示的地址运行 kitehop rejoin 地址:端口。")
 	default:
 		return tr("Keep kitehop add open on the other computer. To try its address, press Ctrl+C here and run the full kitehop join command shown there.",
 			"请让另一台电脑保持运行 kitehop add。如需手动连接，请在这里按 Ctrl+C，再运行那边显示的完整 kitehop join 命令。")
 	}
 }
 
+func rejoinQuestion(st api.Status, cmd command) (string, error) {
+	switch {
+	case !st.Removed || st.RejoinToken == "":
+		return "", problem("rejoin_state")
+	case cmd.abandon:
+		if !st.RejoinPending {
+			return "", problem("rejoin_none")
+		}
+		return tr("Abandon this pairing? Your history will stay here. The other computer may have added this device already. Check kitehop devices there and remove any unused entry. [y/n] ",
+			"放弃这次重新配对？本机历史不变。另一台电脑可能已添加这台设备，请在那边运行 kitehop devices 检查并移除多余的记录。 [y/n] "), nil
+	case st.RejoinPending && cmd.arg != "":
+		return "", problem("rejoin_pending")
+	}
+	q := tr("Re-pair this computer?", "重新配对这台电脑？")
+	if st.RejoinPending {
+		q = tr("Resume the previous pairing and switch if it succeeded?", "继续上次的重新配对，并在确认成功后切换？")
+	}
+	return q + tr("\nAfter pairing succeeds, your old history will stay read-only on this computer and won't sync to other devices. Their copies of earlier messages may still sync back. If you cancel, pairing times out or the attempt fails, your history and connections stay unchanged.\nContinue? [y/n] ",
+		"\n配对成功后，旧历史会保留，但只能在本机查看，不会同步到其他设备。其他设备已有的消息仍可能同步回来。取消、超时或失败时，原来的连接和历史不变。\n继续配对？[y/n] "), nil
+}
+
 func (c *client) pair(ctx context.Context, cmd command, st api.Status) error {
-	body, err := c.request(ctx, "POST", "/"+cmd.name, &api.Input{Address: cmd.arg})
+	in := &api.Input{Address: cmd.arg}
+	pending := st.Pending
+	if cmd.name == "rejoin" {
+		q, err := rejoinQuestion(st, cmd)
+		if err != nil {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case v := <-ask(q, false):
+			if v != "y" {
+				return problem("cancel")
+			}
+		}
+		in.Prompt, in.Answer = st.RejoinToken, "y"
+		if cmd.abandon {
+			if err := c.action(ctx, "POST", "/rejoin/abandon", in); err != nil {
+				return err
+			}
+			notice(tr("Pairing abandoned. Check kitehop devices on the other computer.", "已放弃重新配对，请在另一台电脑运行 kitehop devices 检查设备列表。"))
+			return nil
+		}
+		pending = st.RejoinPending
+	}
+	body, err := c.request(ctx, "POST", "/"+cmd.name, in)
 	if err != nil {
 		return err
 	}
@@ -170,7 +219,7 @@ func (c *client) pair(ctx context.Context, cmd command, st api.Status) error {
 				switch {
 				case cmd.name == "add":
 					showJoinCommands(os.Stderr, discovery.JoinAddresses(st.Address))
-				case st.Pending:
+				case pending:
 					fmt.Fprintln(os.Stderr, tr("Checking the previous pairing result…", "正在查询上次配对结果…"))
 				case cmd.arg != "":
 					fmt.Fprintln(os.Stderr, tr("Connecting to the specified address…", "正在连接指定地址…"))
@@ -178,7 +227,7 @@ func (c *client) pair(ctx context.Context, cmd command, st api.Status) error {
 					fmt.Fprintln(os.Stderr, tr("Looking for the old device…", "正在查找旧设备…"))
 				}
 			case "network":
-				fmt.Fprintln(os.Stderr, pairingHint(cmd, st.Pending))
+				fmt.Fprintln(os.Stderr, pairingHint(cmd, pending))
 			case "digits":
 				answer = ask(tr("Enter the 6 digits from the new device: ", "请输入新设备上的 6 位数字："), true)
 			case "matched":
@@ -197,6 +246,9 @@ func (c *client) pair(ctx context.Context, cmd command, st api.Status) error {
 				return nil
 			case "joined":
 				fmt.Printf(tr("Connected to %s.\n", "已和%s连接。\n"), safe(ev.Name))
+				if cmd.name == "rejoin" {
+					fmt.Fprintln(os.Stderr, tr("Run kitehop log --archived to read the history kept on this computer.", "运行 kitehop log --archived 查看仅本机的历史。"))
+				}
 				return nil
 			case "error":
 				return problem(ev.Error)

@@ -35,8 +35,11 @@ func usage(w io.Writer) {
 	fmt.Fprintln(w, tr(`Usage: kitehop                       Show status (or send piped text)
        kitehop add                    Connect another device
        kitehop join [HOST[:PORT]]     Connect from the new device
+       kitehop rejoin [HOST[:PORT]]   Re-pair this computer after removal
+       kitehop rejoin --abandon       Abandon a pending re-pairing
        kitehop send [TEXT]            Send text or read stdin
        kitehop log [-n COUNT] [-f]    Show history, optionally follow new messages
+       kitehop log --archived         Read old history kept on this computer
        kitehop copy                   Write the latest text to stdout
        kitehop delete ID              Delete by the ID shown in log
        kitehop devices | remove NAME_OR_ID
@@ -44,8 +47,11 @@ func usage(w io.Writer) {
        kitehop run | stop | version`, `用法：kitehop                       查看状态，也可通过管道发送文字
       kitehop add                    连接其他设备
       kitehop join [地址[:端口]]     在新设备上连接
+      kitehop rejoin [地址[:端口]]   被移除后重新配对这台电脑
+      kitehop rejoin --abandon       放弃待确认的重新配对
       kitehop send [文字]            发送文字，省略时从标准输入读取
       kitehop log [-n 条数] [-f]     查看历史，-f 持续显示新消息
+      kitehop log --archived         查看仅本机的历史（只读）
       kitehop copy                   输出最新一条文字
       kitehop delete 编号            用 log 显示的编号删除消息
       kitehop devices | remove 名称或编号
@@ -105,9 +111,18 @@ func status(st api.Status, onlyDevices bool) {
 		}
 		fmt.Printf("%s  %s  %s\n", short(d.ID), safe(d.Name), state)
 	}
-	if st.Offline {
+	if st.Removed {
+		fmt.Fprintln(os.Stderr, removedHint(st))
+	} else if st.Offline {
 		hint()
 	}
+}
+
+func removedHint(st api.Status) problem {
+	if st.RejoinPending {
+		return problem("rejoin_pending")
+	}
+	return problem("removed")
 }
 
 type problem string
@@ -119,6 +134,18 @@ func (code problem) Error() string {
 		text = tr("Run kitehop add on one device and kitehop join on the other.", "请在一台电脑运行 kitehop add，在另一台运行 kitehop join。")
 	case "grouped":
 		text = tr("Already set up. Run kitehop add to connect another device.", "本机已设置。要连接其他设备，请运行 kitehop add。")
+	case "removed":
+		text = tr("This computer was removed. Run kitehop add on a trusted device that is still connected, then kitehop rejoin here.", "这台电脑已被移除。请在仍有权限的可信设备上运行 kitehop add，再在这里运行 kitehop rejoin。")
+	case "rejoin_state":
+		text = tr("Only a removed computer can re-pair. Run kitehop to check its current status.", "只有已被移除的电脑才能重新配对。请运行 kitehop 查看当前状态。")
+	case "rejoin_peer":
+		text = tr("Choose a trusted computer from My devices that still has access. Run kitehop add there, then kitehop rejoin here.", "请在“我的设备”中选择仍有权限的可信电脑，在那边运行 kitehop add，再在这里运行 kitehop rejoin。")
+	case "rejoin_pending":
+		text = tr("Re-pairing is pending. Your history is unchanged. Run kitehop rejoin without an address to resume or kitehop rejoin --abandon to give up this attempt.", "重新配对待确认，原来的历史不变。请直接运行 kitehop rejoin 继续上次配对，无需填写地址。也可运行 kitehop rejoin --abandon 放弃这次配对。")
+	case "rejoin_none":
+		text = tr("There is no pending re-pairing to abandon.", "没有待确认的重新配对。")
+	case "rejoin_failed":
+		text = tr("Re-pairing failed. Discard the digits. Run kitehop add on the trusted device, then kitehop rejoin here.", "重新配对未完成，请丢弃本次数字。在可信设备上重新运行 kitehop add，再在这里运行 kitehop rejoin。")
 	case "busy":
 		text = tr("Pairing is already in progress. Finish it or press Ctrl+C there first.", "已有配对正在进行，请先完成或在原窗口按 Ctrl+C 取消。")
 	case "pending":

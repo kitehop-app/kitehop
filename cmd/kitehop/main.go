@@ -24,6 +24,8 @@ type command struct {
 	name, arg string
 	n         int
 	follow    bool
+	archived  bool
+	abandon   bool
 }
 
 func parse(args []string) (command, bool) {
@@ -42,6 +44,10 @@ func parse(args []string) (command, bool) {
 		ok := flags.Parse(args) == nil && flags.NArg() == 0 && (flags.NFlag() == 0 || strings.TrimSpace(cmd.arg) != "")
 		return cmd, ok
 	case "log":
+		if len(args) == 1 && args[0] == "--archived" {
+			cmd.archived = true
+			return cmd, true
+		}
 		flags.IntVar(&cmd.n, "n", -1, "")
 		flags.BoolVar(&cmd.follow, "f", false, "")
 		if flags.Parse(args) != nil || flags.NArg() != 0 {
@@ -54,6 +60,15 @@ func parse(args []string) (command, bool) {
 			}
 		})
 		return cmd, ok
+	case "rejoin":
+		if len(args) == 1 && args[0] == "--abandon" {
+			cmd.abandon = true
+			return cmd, true
+		}
+		if len(args) > 0 && strings.HasPrefix(args[0], "-") {
+			return cmd, false
+		}
+		fallthrough
 	case "send", "join":
 		if len(args) == 0 {
 			return cmd, true
@@ -159,7 +174,10 @@ func execute(ctx context.Context, cmd command) error {
 		fmt.Fprintln(os.Stderr, problem("version"))
 	}
 	firstAdd := cmd.name == "add" && !st.Grouped
-	if st.Fallback && (cmd.name == "init" || cmd.name == "join" || firstAdd && !st.Pending) {
+	if st.Removed && (cmd.name == "add" || cmd.name == "join") {
+		return removedHint(st)
+	}
+	if st.Fallback && (cmd.name == "init" || cmd.name == "join" || cmd.name == "rejoin" && !cmd.abandon || firstAdd && !st.Pending) {
 		fmt.Fprintln(os.Stderr, tr("Warning: Secret Service is unavailable. Keys are stored in unencrypted files accessible to your user.", "注意：Secret Service 不可用。密钥保存在仅当前用户可读的未加密文件中。"))
 	}
 	switch cmd.name {
@@ -182,7 +200,7 @@ func execute(ctx context.Context, cmd command) error {
 		if err == nil {
 			notice(tr("Address saved.", "地址已保存。"))
 		}
-	case "add", "join":
+	case "add", "join", "rejoin":
 		if firstAdd {
 			if err := c.prepareAdd(ctx, st); err != nil {
 				return err
