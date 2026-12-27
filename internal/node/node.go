@@ -14,8 +14,11 @@ import (
 	"github.com/kitehop-app/kitehop/internal/home"
 	"github.com/kitehop-app/kitehop/internal/keystore"
 	"github.com/kitehop-app/kitehop/internal/link"
+	"github.com/kitehop-app/kitehop/internal/members"
 	"github.com/kitehop-app/kitehop/internal/pair"
+	"github.com/kitehop-app/kitehop/internal/store"
 	"github.com/kitehop-app/kitehop/internal/syncer"
+	"github.com/kitehop-app/kitehop/internal/transfer"
 	"github.com/kitehop-app/kitehop/internal/wire"
 )
 
@@ -61,6 +64,7 @@ type runtime struct {
 	links   *link.Manager
 	server  *pair.Server
 	syncer  *syncer.Syncer
+	files   *transfer.Manager
 	updates chan []string
 	home    *home.Home
 }
@@ -219,7 +223,16 @@ func (n *Node) prepare(ctx context.Context, h *home.Home) (*runtime, error) {
 		if n.ui != nil {
 			cfg.Handlers.Pair = r.server.Pair
 		}
-		r.syncer, err = syncer.Prepare(ctx, cfg)
+		r.files = transfer.New(cfg.Store, cfg.Key.ID(), func() members.Result { return r.links.Members() }, func(ctx context.Context) (uint64, error) {
+			var total uint64
+			err := n.slot.Archives(ctx, h, func(_ home.Group, a *store.Archive) error {
+				size, err := a.FileUsage(ctx)
+				total += size
+				return err
+			})
+			return total, err
+		})
+		r.syncer, err = syncer.PrepareFiles(ctx, cfg, r.files)
 	}
 	if err != nil {
 		return nil, err

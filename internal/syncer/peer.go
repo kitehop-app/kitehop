@@ -24,6 +24,9 @@ type peer struct {
 	aligning, afterAlign, afterNext, again bool
 	control                                []*pb.Packet
 	logCount, idCount, fileCount           int
+	holdings                               []ID
+	available                              chan bool
+	sharing                                <-chan error
 	turn, side                             <-chan error
 	need, preferPush                       bool
 	incoming, replies                      []ID
@@ -45,8 +48,13 @@ func (s *Syncer) handle(ctx context.Context, session *link.Session) error {
 	} else {
 		p.Expect(s.progress)
 	}
-	// No file content is available from the message store.
-	p.side = p.owner.launch(func() error { return p.sendIDs(pb.IdPurpose_IDS_FILES, nil, nil) })
+	if s.files == nil {
+		p.side = p.owner.launch(func() error { return p.sendIDs(pb.IdPurpose_IDS_FILES, nil, nil) })
+	} else {
+		p.available = make(chan bool, 1)
+		defer s.files.Peer(p.Peer, ctx.Done(), nil)
+		p.sharing = s.launch(p.shareFiles)
+	}
 	for {
 		if err := p.start(); err != nil {
 			return err
@@ -200,6 +208,8 @@ func (p *peer) poll(progress related) error {
 	case err := <-p.turn:
 		p.turn = nil
 		return err
+	case err := <-p.sharing:
+		return err
 	case err := <-p.side:
 		p.side, p.sending = nil, nil
 		return err
@@ -313,8 +323,7 @@ func (p *peer) packet(packet *pb.Packet, progress related) error {
 		}
 		p.again = true
 	case packet.GetIds().GetPurpose() == pb.IdPurpose_IDS_FILES:
-		page := packet.GetIds()
-		return countPage(&p.fileCount, len(page.RecordIds), page.GetMore())
+		return p.filePage(packet.GetIds())
 	case packet.GetIds().GetPurpose() == pb.IdPurpose_IDS_NEED_PAYLOAD:
 		page := packet.GetIds()
 		if len(page.RecordIds) > maxRequests-len(p.incoming) {

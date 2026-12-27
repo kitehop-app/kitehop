@@ -25,17 +25,23 @@ type client struct {
 
 func dialClient(t *testing.T, a, b *node) *client {
 	t.Helper()
+	return manualClient(t, a, b, wire.Sync)
+}
+
+func manualClient(t *testing.T, a, b *node, purpose wire.Purpose) *client {
+	t.Helper()
 	entered := make(chan *link.Session, 1)
 	cfg := link.Config{Key: a.key, GroupID: group, RootID: a.root, Store: a.db}
-	cfg.Handlers.Sync = func(ctx context.Context, session *link.Session) error {
+	handler := func(ctx context.Context, session *link.Session) error {
 		entered <- session
 		<-ctx.Done()
 		return ctx.Err()
 	}
+	cfg.Handlers.Sync, cfg.Handlers.File = handler, handler
 	m, err := link.New(t.Context(), cfg)
 	check(t, err)
 	ctx, cancel := context.WithCancel(t.Context())
-	result := dial(t, ctx, m, b)
+	result := dialPurpose(t, ctx, m, b, purpose)
 	t.Cleanup(func() { cancel(); <-result })
 	select {
 	case s := <-entered:

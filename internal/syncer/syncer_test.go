@@ -118,13 +118,18 @@ func (n *node) open(t testing.TB) {
 // ends before a one-shot dial can race the old connection in reverse.
 func dial(t testing.TB, ctx context.Context, client *link.Manager, b *node) <-chan error {
 	t.Helper()
+	return dialPurpose(t, ctx, client, b, wire.Sync)
+}
+
+func dialPurpose(t testing.TB, ctx context.Context, client *link.Manager, b *node, purpose wire.Purpose) <-chan error {
+	t.Helper()
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	check(t, err)
 	server, id := b.Links, b.key.ID()
 	ctx, cancel := context.WithCancel(ctx)
 	served := launch(func() error { return server.Serve(ctx, l) })
 	return launch(func() error {
-		err := client.Dial(ctx, wire.Sync, l.Addr().String(), &id)
+		err := client.Dial(ctx, purpose, l.Addr().String(), &id)
 		cancel()
 		if e := <-served; !errors.Is(e, context.Canceled) {
 			t.Errorf("serve: %v", e)

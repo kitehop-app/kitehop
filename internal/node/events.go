@@ -11,6 +11,7 @@ const (
 	Refresh EventKind = iota + 1 // state changed or events overflowed; reread snapshots
 	DevicesChanged
 	MessageChanged
+	FilesChanged
 	Discovery
 	Failure
 )
@@ -29,11 +30,16 @@ type Event struct {
 func (n *Node) Events() <-chan Event { return n.events }
 
 func (n *Node) forward(r *runtime) {
+	files, unsubscribe := r.files.Subscribe()
+	defer unsubscribe()
 	for {
 		select {
 		case <-r.ctx.Done():
 			return
+		case <-files:
+			n.emit(Event{Kind: FilesChanged, Retired: r.ctx.Done()})
 		case <-r.links.Changes():
+			r.files.Changed(ID{})
 			n.emit(Event{Kind: DevicesChanged})
 		case e := <-r.syncer.Events():
 			n.emit(Event{Kind: MessageChanged, Message: e, Retired: r.ctx.Done()})
