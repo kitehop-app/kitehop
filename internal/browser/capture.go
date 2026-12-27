@@ -1,0 +1,367 @@
+package browser
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"crypto/subtle"
+	"encoding/json"
+	"errors"
+	"image"
+	"image/png"
+	"io"
+	"mime"
+	"net/http"
+	"time"
+
+	"github.com/kitehop-app/kitehop/internal/transfer"
+)
+
+// CaptureBridge is available only in a native window. Raw images are not
+// routed to the device API, staged as files, or retained for later downloads.
+type CaptureBridge struct {
+	Take       func(context.Context) (*CapturedImage, error)
+	Permission func(context.Context) bool
+}
+
+type CapturedImage struct {
+	Image   *image.RGBA
+	Windows []image.Rectangle
+	Present func(context.Context) (func(), error)
+}
+
+var (
+	ErrCaptureFullscreen = errors.New("exit fullscreen before capture")
+	ErrCapturePermission = errors.New("capture permission required")
+	ErrCaptureDisplay    = errors.New("capture display unavailable")
+	ErrCaptureSize       = errors.New("capture size limit")
+)
+
+const captureHeader = "X-KiteHop-Capture"
+
+// Server.mu protects ownership and stage transitions. Only the handler that
+// entered fullscreen can release that slot, after it has requested restore.
+type captureSession struct {
+	token   string
+	ctx     context.Context
+	cancel  context.CancelFunc
+	size    image.Point
+	present func(context.Context) (func(), error)
+	timer   *time.Timer
+	editing bool
+	done    chan struct{}
+}
+
+func (s *Server) reserveCapture() *captureSession {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.shot != nil || s.saving.Load() {
+		return nil
+	}
+	ctx, cancel := context.WithDeadline(context.Background(), s.expires)
+	s.shot = &captureSession{token: rand.Text(), ctx: ctx, cancel: cancel, done: make(chan struct{})}
+	return s.shot
+}
+
+func (s *Server) releaseCapture(c *captureSession) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.shot == c {
+		s.clearCaptureLocked(c)
+	}
+}
+
+func (s *Server) clearCaptureLocked(c *captureSession) {
+	if c.timer != nil {
+		c.timer.Stop()
+	}
+	c.cancel()
+	close(c.done)
+	s.shot = nil
+}
+
+func (s *Server) matchCaptureLocked(token string) *captureSession {
+	if c := s.shot; c != nil && subtle.ConstantTimeCompare([]byte(token), []byte(c.token)) == 1 {
+		return c
+	}
+	return nil
+}
+
+// An empty token is reserved for server shutdown. A capture waiting for
+// presentation has no handler left to release it.
+func (s *Server) stopCapture(token string) <-chan struct{} {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c := s.shot
+	if c == nil || token != "" && s.matchCaptureLocked(token) == nil {
+		return nil
+	}
+	c.cancel()
+	if c.present != nil {
+		s.clearCaptureLocked(c)
+	}
+	return c.done
+}
+
+func captureError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, ErrCaptureFullscreen):
+		fail(w, 409, "capture_fullscreen")
+	case errors.Is(err, ErrCapturePermission):
+		fail(w, 409, "capture_permission")
+	case errors.Is(err, ErrCaptureDisplay):
+		fail(w, 409, "capture_display")
+	case errors.Is(err, ErrCaptureSize):
+		fail(w, 413, "capture_size")
+	default:
+		fail(w, 503, "capture_unavailable")
+	}
+}
+
+func (s *Server) captureRequest(w http.ResponseWriter, r *http.Request, path string) {
+	b := s.capture
+	if b == nil || b.Take == nil {
+		fail(w, 503, "capture_unavailable")
+		return
+	}
+	if path == "/capture/save" {
+		s.saveCapture(w, r)
+		return
+	}
+	tokenRequest := path == "/capture/present" || path == "/capture/close"
+	if path != "/capture" && path != "/capture/permission" && !tokenRequest {
+		fail(w, 404, "not_found")
+		return
+	}
+	var payload map[string]string
+	kind, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 512))
+	if err != nil || kind != "application/json" || d.Decode(&payload) != nil || payload == nil || d.Decode(new(any)) != io.EOF ||
+		tokenRequest && (len(payload) != 1 || payload["token"] == "") || !tokenRequest && len(payload) != 0 {
+		fail(w, 400, "input")
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	switch path {
+	case "/capture/present":
+		s.presentCapture(w, r, payload["token"])
+	case "/capture/close":
+		done := s.stopCapture(payload["token"])
+		if done == nil {
+			fail(w, 409, "capture_expired")
+			return
+		}
+		select {
+		case <-done:
+			io.WriteString(w, `{"ok":true}`)
+		case <-r.Context().Done():
+		case <-time.After(4 * time.Second):
+			fail(w, 409, "capture_busy")
+		}
+	default:
+		c := s.reserveCapture()
+		if c == nil {
+			fail(w, 409, "capture_busy")
+			return
+		}
+		if path == "/capture/permission" {
+			defer s.releaseCapture(c)
+			granted := b.Permission != nil && b.Permission(r.Context())
+			json.NewEncoder(w).Encode(map[string]bool{"granted": granted})
+			return
+		}
+		if !s.writeCapture(w, r, c) {
+			s.releaseCapture(c)
+		}
+	}
+}
+
+func (s *Server) writeCapture(w http.ResponseWriter, r *http.Request, c *captureSession) bool {
+	f, err := s.capture.Take(r.Context())
+	if err != nil || f == nil || f.Image == nil || f.Present == nil {
+		captureError(w, err)
+		return false
+	}
+	bounds := f.Image.Bounds()
+	if bounds.Empty() || bounds.Min != (image.Point{}) || bounds.Dx() > 32768 || bounds.Dy() > 32768 || bounds.Dx() > (40<<20)/bounds.Dy() {
+		captureError(w, ErrCaptureSize)
+		return false
+	}
+	rects := make([][4]int, 0, min(80, len(f.Windows)))
+	for _, b := range f.Windows {
+		b = b.Intersect(bounds)
+		if !b.Empty() {
+			rects = append(rects, [4]int{b.Min.X, b.Min.Y, b.Dx(), b.Dy()})
+		}
+		if len(rects) == 80 {
+			break
+		}
+	}
+	data, _ := json.Marshal(rects)
+	w.Header().Set("X-KiteHop-Windows", string(data))
+	w.Header().Set(captureHeader, c.token)
+	w.Header().Set("Content-Type", "image/png")
+	control := http.NewResponseController(w)
+	control.SetWriteDeadline(time.Now().Add(30 * time.Second))
+	defer control.SetWriteDeadline(time.Time{})
+	enc := png.Encoder{CompressionLevel: png.BestSpeed}
+	if enc.Encode(w, f.Image) != nil || control.Flush() != nil {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if r.Context().Err() != nil || c.ctx.Err() != nil {
+		return false
+	}
+	c.size = bounds.Size()
+	c.present = f.Present
+	c.timer = time.AfterFunc(30*time.Second, func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.shot == c && c.present != nil {
+			s.clearCaptureLocked(c)
+		}
+	})
+	return true
+}
+
+// An open response ties the fullscreen lease to the page even if pagehide
+// never runs. Closing the reader or losing the window also cancels a save.
+func (s *Server) presentCapture(w http.ResponseWriter, r *http.Request, token string) {
+	s.mu.Lock()
+	c := s.matchCaptureLocked(token)
+	if c == nil || c.ctx.Err() != nil || c.present == nil || r.Context().Err() != nil {
+		s.mu.Unlock()
+		fail(w, 409, "capture_expired")
+		return
+	}
+	show := c.present
+	c.present = nil
+	c.timer.Stop()
+	s.mu.Unlock()
+	defer s.releaseCapture(c)
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	stop := context.AfterFunc(c.ctx, cancel)
+	defer stop()
+	if ctx.Err() != nil || c.ctx.Err() != nil {
+		fail(w, 409, "capture_expired")
+		return
+	}
+	restore, err := show(ctx)
+	if restore != nil {
+		defer restore()
+	}
+	// Closing the stream must retire every pending operation before
+	// the window becomes usable again, including a pending save dialog.
+	defer c.cancel()
+	if err != nil {
+		captureError(w, err)
+		return
+	}
+	s.mu.Lock()
+	c.editing = true
+	s.mu.Unlock()
+	w.Header().Set("Content-Type", "application/x-ndjson")
+	control := http.NewResponseController(w)
+	tick := time.NewTicker(10 * time.Second)
+	defer tick.Stop()
+	line := "{\"presented\":true}\n"
+	for ctx.Err() == nil {
+		control.SetWriteDeadline(time.Now().Add(5 * time.Second))
+		_, err := io.WriteString(w, line)
+		if err == nil {
+			err = control.Flush()
+		}
+		control.SetWriteDeadline(time.Time{})
+		if err != nil {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+			line = "{\"keepalive\":true}\n"
+		}
+	}
+}
+
+func (s *Server) saveCapture(w http.ResponseWriter, r *http.Request) {
+	tokens := r.Header.Values(captureHeader)
+	if len(tokens) != 1 || tokens[0] == "" || r.Header.Get("Content-Type") != "image/png" {
+		fail(w, 400, "input")
+		return
+	}
+	s.mu.Lock()
+	c := s.matchCaptureLocked(tokens[0])
+	if c == nil || !c.editing || c.ctx.Err() != nil {
+		s.mu.Unlock()
+		fail(w, 409, "capture_expired")
+		return
+	}
+	s.mu.Unlock()
+	if s.choose == nil {
+		fail(w, 503, "capture_unavailable")
+		return
+	}
+	if !s.saving.CompareAndSwap(false, true) {
+		fail(w, 409, "capture_busy")
+		return
+	}
+	defer s.saving.Store(false)
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	stop := context.AfterFunc(c.ctx, cancel)
+	defer stop()
+	// A canvas export cannot exceed the original screen in either dimension.
+	limit := int64(c.size.X*c.size.Y)*4 + 1<<20
+	if r.ContentLength > limit {
+		fail(w, 413, "capture_size")
+		return
+	}
+	var data bytes.Buffer
+	if r.ContentLength > 0 {
+		data.Grow(int(r.ContentLength))
+	}
+	_, readErr := io.Copy(&data, http.MaxBytesReader(w, r.Body, limit))
+	var tooLarge *http.MaxBytesError
+	if errors.As(readErr, &tooLarge) {
+		fail(w, 413, "capture_size")
+		return
+	}
+	if readErr != nil || !validCapturePNG(data.Bytes(), c.size) {
+		fail(w, 400, "input")
+		return
+	}
+	if ctx.Err() != nil || c.ctx.Err() != nil {
+		fail(w, 409, "capture_expired")
+		return
+	}
+	path, err := s.choose(time.Now().Format("KiteHop-20060102-150405.000.png"))
+	if err != nil {
+		fail(w, 500, "capture_save")
+		return
+	}
+	if ctx.Err() != nil || c.ctx.Err() != nil {
+		fail(w, 409, "capture_expired")
+		return
+	}
+	if path != "" {
+		if err := transfer.Save(ctx, path, &data, int64(data.Len())); err != nil {
+			fail(w, 500, "capture_save")
+			return
+		}
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]bool{"saved": path != ""})
+}
+
+func validCapturePNG(data []byte, size image.Point) bool {
+	conf, err := png.DecodeConfig(bytes.NewReader(data))
+	if err != nil || conf.Width > size.X || conf.Height > size.Y || data[24] > 8 {
+		return false
+	}
+	src := bytes.NewReader(data)
+	_, err = png.Decode(src)
+	return err == nil && src.Len() == 0
+}

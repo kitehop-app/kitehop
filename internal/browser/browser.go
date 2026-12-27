@@ -40,6 +40,8 @@ type Server struct {
 	documents    chan struct{}
 	choose       SaveDialog
 	saving       atomic.Bool
+	capture      *CaptureBridge
+	shot         *captureSession
 }
 
 // Ready reports whether this window has authenticated and read device status.
@@ -58,6 +60,10 @@ func Start(ctx context.Context, dir string, assets fs.FS) (*Server, error) {
 type SaveDialog func(name string) (string, error)
 
 func StartWithSave(ctx context.Context, dir string, assets fs.FS, choose SaveDialog) (*Server, error) {
+	return StartWithCapture(ctx, dir, assets, choose, nil)
+}
+
+func StartWithCapture(ctx context.Context, dir string, assets fs.FS, choose SaveDialog, capture *CaptureBridge) (*Server, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -77,7 +83,8 @@ func StartWithSave(ctx context.Context, dir string, assets fs.FS, choose SaveDia
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	s := &Server{
-		choose: choose, tickets: make(map[string]download),
+		capture: capture,
+		choose:  choose, tickets: make(map[string]download),
 		media: make(map[string]*mediaTicket), lifetime: ctx, documents: make(chan struct{}, 2), host: ln.Addr().String(), token: rand.Text(), cookie: "kitehop-" + rand.Text(),
 		expires: time.Now().Add(time.Minute), assets: assets, transport: LocalTransport(dir),
 		stop: cancel, done: make(chan struct{}),
@@ -89,6 +96,7 @@ func StartWithSave(ctx context.Context, dir string, assets fs.FS, choose SaveDia
 	}
 	closed := make(chan struct{})
 	context.AfterFunc(ctx, func() {
+		s.stopCapture("")
 		h.Close()
 		s.transport.CloseIdleConnections()
 		close(closed)
@@ -186,7 +194,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	s.mu.Unlock()
 	http.SetCookie(w, &http.Cookie{Name: s.cookie, Value: session, Path: "/api/", HttpOnly: true, SameSite: http.SameSiteStrictMode, MaxAge: int(lifetime / time.Second)})
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]string{"key": key})
+	json.NewEncoder(w).Encode(map[string]any{"key": key, "capture": s.capture != nil})
 }
 
 func (s *Server) authorized(r *http.Request) bool {
