@@ -15,19 +15,20 @@ import (
 
 func exchangeFilePacket(t *testing.T, p *pb.Packet) *pb.Packet {
 	t.Helper()
+	if err := Validate(Sync, p); err != Protocol {
+		t.Fatalf("%T on sync stream: %v", p.Body, err)
+	}
 	a, b := net.Pipe()
-	defer b.Close()
 	done := make(chan error, 1)
 	go func() {
-		defer a.Close()
-		done <- New(a, File, 0).Write(p)
+		err := New(a, File, 0).Write(p)
+		a.Close()
+		done <- err
 	}()
-	got, err := New(b, File, 0).Read(false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := <-done; err != nil {
-		t.Fatal(err)
+	got, readErr := New(b, File, 0).Read(false)
+	b.Close()
+	if writeErr := <-done; readErr != nil || writeErr != nil {
+		t.Fatalf("%T: read=%v write=%v", p.Body, readErr, writeErr)
 	}
 	if !proto.Equal(got, p) {
 		t.Fatal("file packet changed in transit")
@@ -39,17 +40,16 @@ func TestFileRequestIndexPresence(t *testing.T) {
 	// Both requests return zero from GetBlockIndex. Only an absent index
 	// requests the manifest; an explicit zero requests the first block.
 	id := bytes.Repeat([]byte{7}, 32)
-	short := &pb.Packet{Body: &pb.Packet_FileRequest{FileRequest: &pb.FileRequest{RecordId: id[:31]}}}
-	if err := Validate(File, short); err != Protocol {
-		t.Fatalf("short record ID: %v", err)
+	for _, n := range []int{31, 33} {
+		bad := &pb.Packet{Body: &pb.Packet_FileRequest{FileRequest: &pb.FileRequest{RecordId: make([]byte, n)}}}
+		if err := Validate(File, bad); err != Protocol {
+			t.Fatalf("%d-byte record ID: %v", n, err)
+		}
 	}
 	for _, index := range []*uint32{nil, proto.Uint32(0), proto.Uint32(1)} {
 		p := &pb.Packet{Body: &pb.Packet_FileRequest{FileRequest: &pb.FileRequest{
 			RecordId: id, BlockIndex: index,
 		}}}
-		if err := Validate(Sync, p); err != Protocol {
-			t.Fatalf("file request on sync stream: %v", err)
-		}
 		got := exchangeFilePacket(t, p).GetFileRequest()
 		if (got.BlockIndex == nil) != (index == nil) || index != nil && got.GetBlockIndex() != *index {
 			t.Fatal("lost file request index presence or value")
@@ -82,15 +82,18 @@ func TestFilePacketBoundaries(t *testing.T) {
 		{Body: &pb.Packet_FileManifest{FileManifest: append(maximum, 0)}},
 		{Body: &pb.Packet_FileBlock{FileBlock: append(full, 0)}},
 	} {
+		if err := Validate(Sync, oversized); err != Protocol {
+			t.Fatalf("%T on sync stream: %v", oversized.Body, err)
+		}
 		if err := Validate(File, oversized); err != Limit {
-			t.Fatalf("outbound: %v", err)
+			t.Fatalf("outbound %T: %v", oversized.Body, err)
 		}
 		raw, err := proto.Marshal(oversized)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if _, err := Parse(File, raw); err != Limit {
-			t.Fatalf("inbound: %v", err)
+			t.Fatalf("inbound %T: %v", oversized.Body, err)
 		}
 	}
 }
@@ -105,9 +108,10 @@ func TestInterruptedFileBlock(t *testing.T) {
 	if err := writeFrames(&frames, raw); err != nil {
 		t.Fatal(err)
 	}
-	// Break in the first header, between frames, in the next header and
-	// immediately before the last byte. Never deliver a partial packet.
-	for _, cut := range []int{2, 4 + MaxFragment, 6 + MaxFragment, frames.Len() - 1} {
+	// Break in and immediately after each header, between frames and
+	// before the last byte. Never deliver a partial packet.
+	second := 4 + MaxFragment
+	for _, cut := range []int{2, 4, second, second + 2, second + 4, frames.Len() - 1} {
 		a, b := net.Pipe()
 		done := make(chan error, 1)
 		go func() {
