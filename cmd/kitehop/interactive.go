@@ -104,7 +104,26 @@ func showJoinCommands(w io.Writer, addresses []netip.AddrPort) {
 	}
 }
 
-func (c *client) pair(ctx context.Context, cmd command, listen string) error {
+// A delay is not evidence that discovery failed. Even a direct connection
+// can be waiting for the other computer's firewall or pairing window.
+func pairingHint(cmd command, pending bool) string {
+	switch {
+	case cmd.name == "add":
+		return tr("Still waiting. Keep this window open and run kitehop join on the new computer.",
+			"仍在等待。请保持此窗口打开，在新电脑上运行 kitehop join。")
+	case pending:
+		return tr("Still checking the pairing result. Keep the original computer online.",
+			"仍在查询配对结果，请保持原电脑在线。")
+	case cmd.arg != "":
+		return tr("Still connecting. Check the address shown by kitehop add and the firewall on the other computer.",
+			"仍在连接。请核对另一台电脑上 kitehop add 显示的地址，并检查该电脑的防火墙。")
+	default:
+		return tr("Keep kitehop add open on the other computer. To try its address, press Ctrl+C here and run the full kitehop join command shown there.",
+			"请让另一台电脑保持运行 kitehop add。如需手动连接，请在这里按 Ctrl+C，再运行那边显示的完整 kitehop join 命令。")
+	}
+}
+
+func (c *client) pair(ctx context.Context, cmd command, st api.Status) error {
 	body, err := c.request(ctx, "POST", "/"+cmd.name, &api.Input{Address: cmd.arg})
 	if err != nil {
 		return err
@@ -148,13 +167,18 @@ func (c *client) pair(ctx context.Context, cmd command, listen string) error {
 			prompt = ev.Prompt
 			switch ev.Type {
 			case "waiting":
-				if cmd.name == "add" {
-					showJoinCommands(os.Stderr, discovery.JoinAddresses(listen))
-				} else {
+				switch {
+				case cmd.name == "add":
+					showJoinCommands(os.Stderr, discovery.JoinAddresses(st.Address))
+				case st.Pending:
+					fmt.Fprintln(os.Stderr, tr("Checking the previous pairing result…", "正在查询上次配对结果…"))
+				case cmd.arg != "":
+					fmt.Fprintln(os.Stderr, tr("Connecting to the specified address…", "正在连接指定地址…"))
+				default:
 					fmt.Fprintln(os.Stderr, tr("Looking for the old device…", "正在查找旧设备…"))
 				}
 			case "network":
-				hint()
+				fmt.Fprintln(os.Stderr, pairingHint(cmd, st.Pending))
 			case "digits":
 				answer = ask(tr("Enter the 6 digits from the new device: ", "请输入新设备上的 6 位数字："), true)
 			case "matched":
