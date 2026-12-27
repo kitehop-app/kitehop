@@ -1,6 +1,6 @@
 // Package core exposes a small mobile smoke test through gomobile bind.
 // The native app owns discovery, credentials, and the user interface.
-// Node owns the encrypted database, pairing, transport and synchronization.
+// Node owns local storage, pairing, transport and synchronization.
 package core
 
 import (
