@@ -4,6 +4,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"mime"
 	"net"
@@ -154,7 +155,7 @@ func (s *Server) fileAction(w http.ResponseWriter, r *http.Request) {
 }
 
 // The content endpoint is private to the local service. The web bridge
-// requires an explicit export action before it streams any plaintext.
+// requires an explicit preview or export action to stream plaintext.
 func (s *Server) content(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	q, err := url.ParseQuery(r.URL.RawQuery)
@@ -188,20 +189,59 @@ func (s *Server) content(w http.ResponseWriter, r *http.Request) {
 	h := w.Header()
 	h.Set("Content-Type", "application/octet-stream")
 	h.Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": transfer.Name(msg.Item.GetFileName())}))
-	h.Set("Content-Length", strconv.FormatUint(m.Size(), 10))
 	h.Set("X-Content-Type-Options", "nosniff")
-	w.WriteHeader(http.StatusOK)
+	h.Set("Accept-Ranges", "bytes")
+	start, end, status := uint64(0), m.Size(), http.StatusOK
+	if ranges := r.Header.Values("Range"); len(ranges) != 0 {
+		start, end, ok = byteRange(ranges[0], m.Size())
+		if len(ranges) != 1 || !ok {
+			h.Set("Content-Range", fmt.Sprintf("bytes */%d", m.Size()))
+			w.WriteHeader(http.StatusRequestedRangeNotSatisfiable)
+			return
+		}
+		h.Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", start, end-1, m.Size()))
+		status = http.StatusPartialContent
+	}
+	h.Set("Content-Length", strconv.FormatUint(end-start, 10))
+	w.WriteHeader(status)
 	if r.Method == "HEAD" {
 		return
 	}
-	for i := uint32(0); i < m.Blocks(); i++ {
+	for start < end {
+		i := uint32(start / manifest.BlockSize)
 		block, err := s.n.FilePart(ctx, key, &i)
 		// Content-Length makes a deletion or disk error an incomplete download.
 		if err != nil || m.VerifyBlock(i, block) != nil {
 			return
 		}
-		if _, err = w.Write(block); err != nil {
+		offset := start % manifest.BlockSize
+		n := min(end-start, uint64(len(block))-offset)
+		start += n
+		if _, err = w.Write(block[offset : offset+n]); err != nil {
 			return
 		}
 	}
+}
+
+// byteRange accepts a single HTTP range and returns a half-open interval.
+// Verify whole blocks even when the requested data spans only a few bytes.
+func byteRange(raw string, size uint64) (uint64, uint64, bool) {
+	span, ok := strings.CutPrefix(raw, "bytes=")
+	first, last, found := strings.Cut(span, "-")
+	if !ok || !found || size == 0 {
+		return 0, 0, false
+	}
+	if first == "" {
+		suffix, err := strconv.ParseUint(last, 10, 64)
+		return size - min(size, suffix), size, err == nil && suffix != 0
+	}
+	start, err := strconv.ParseUint(first, 10, 64)
+	if err != nil || start >= size {
+		return 0, 0, false
+	}
+	if last == "" {
+		return start, size, true
+	}
+	stop, err := strconv.ParseUint(last, 10, 64)
+	return start, min(stop, size-1) + 1, err == nil && stop >= start
 }

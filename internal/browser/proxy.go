@@ -65,14 +65,24 @@ func allowed(method, path string) bool {
 
 func (s *Server) proxy(w http.ResponseWriter, r *http.Request) {
 	path := strings.TrimPrefix(r.URL.Path, "/api")
+	if r.Method == "DELETE" && strings.HasPrefix(path, "/media/") && r.URL.RawQuery == "" {
+		s.revokeMedia(w, strings.TrimPrefix(path, "/media/"))
+		return
+	}
 	if r.Method == "POST" {
 		if path == "/files" {
 			s.upload(w, r)
 			return
 		}
-		if id, action, ok := fileRoute(path); ok && action == "export" && r.URL.RawQuery == "" {
-			s.export(w, r, id)
-			return
+		if id, action, ok := fileRoute(path); ok && r.URL.RawQuery == "" {
+			switch action {
+			case "preview":
+				s.preview(w, r, id)
+				return
+			case "export":
+				s.export(w, r, id)
+				return
+			}
 		}
 	}
 	if !allowed(r.Method, path) || r.URL.RawQuery != "" && (r.Method != "GET" || path != "/messages") {

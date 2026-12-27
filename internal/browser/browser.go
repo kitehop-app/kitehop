@@ -35,6 +35,9 @@ type Server struct {
 	session, key string
 	ready        atomic.Bool
 	tickets      map[string]download
+	media        map[string]*mediaTicket
+	lifetime     context.Context
+	documents    chan struct{}
 	choose       SaveDialog
 	saving       atomic.Bool
 }
@@ -74,7 +77,8 @@ func StartWithSave(ctx context.Context, dir string, assets fs.FS, choose SaveDia
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	s := &Server{
-		choose: choose, tickets: make(map[string]download), host: ln.Addr().String(), token: rand.Text(), cookie: "kitehop-" + rand.Text(),
+		choose: choose, tickets: make(map[string]download),
+		media: make(map[string]*mediaTicket), lifetime: ctx, documents: make(chan struct{}, 2), host: ln.Addr().String(), token: rand.Text(), cookie: "kitehop-" + rand.Text(),
 		expires: time.Now().Add(time.Minute), assets: assets, transport: LocalTransport(dir),
 		stop: cancel, done: make(chan struct{}),
 	}
@@ -112,6 +116,7 @@ func (s *Server) Close() error {
 
 const policy = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; " +
 	"img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; base-uri 'none'; " +
+	"media-src 'self' blob:; worker-src 'self'; " +
 	"form-action 'none'; frame-ancestors 'none'"
 
 func fail(w http.ResponseWriter, status int, code string) {
@@ -142,6 +147,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.login(w, r)
 	case r.Method == "GET" && strings.HasPrefix(r.URL.Path, "/api/download/"):
 		s.download(w, r)
+	case read && strings.HasPrefix(r.URL.Path, "/api/media/"):
+		s.play(w, r)
 	case strings.HasPrefix(r.URL.Path, "/api/"):
 		if !s.authorized(r) {
 			fail(w, 403, "session")
