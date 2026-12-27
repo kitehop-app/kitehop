@@ -223,6 +223,28 @@ func TestRejoin(t *testing.T) {
 	if files, _, err := c.n.Files(ctx); err != nil || len(files) != 0 {
 		t.Fatal("stale upload reached the new device", err)
 	}
+	// Even a replacement's valid device ID cannot rebind relay operations
+	// whose request body started under the previous identity.
+	for _, path := range []string{"/relay", "/relay/send", "/relay/take", "/relay/dismiss"} {
+		body := map[string]string{"device": active.ID, "id": "00112233445566778899aabbccddeeff"}
+		if path == "/relay/send" {
+			body = map[string]string{"device": active.ID, "peer": id(d.n.ID()), "kind": "text", "data": "eA=="}
+		}
+		b, err := json.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res := httptest.NewRecorder()
+		if path == "/relay" {
+			c.relayList(res, httptest.NewRequestWithContext(originalRequest, "GET", path, nil))
+		} else {
+			c.relayAction(res, httptest.NewRequestWithContext(originalRequest, "POST", path, bytes.NewReader(b)))
+		}
+		var got Result
+		if res.Code != http.StatusConflict || json.Unmarshal(res.Body.Bytes(), &got) != nil || got.Error != "relay_expired" {
+			t.Fatalf("retired identity accepted for %s: %d", path, res.Code)
+		}
+	}
 	if active.Preferences != prefs {
 		t.Fatal("lost local preferences on re-pairing")
 	}

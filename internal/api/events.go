@@ -52,6 +52,8 @@ func (e *events) start(n *node.Node, stopped func()) {
 				} else {
 					e.notify(Event{Type: "devices"})
 				}
+			case node.RelayChanged:
+				e.notifyUntil(Event{Type: "relay"}, change.Retired)
 			case node.FilesChanged:
 				e.notifyUntil(Event{Type: "files"}, change.Retired)
 			case node.MessageChanged:
