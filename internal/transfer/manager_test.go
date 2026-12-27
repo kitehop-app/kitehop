@@ -165,6 +165,7 @@ func TestReserveBetweenBlocksAndReleaseUnusedSpace(t *testing.T) {
 	next(t, m, b, true)
 
 	f.Saved = 72
+	g.Size = 25
 	m, _ = manager(Limit-100, f, g)
 	next(t, m, b, false)
 	state(t, m, 1, "limit", Limit-28)
@@ -209,4 +210,41 @@ func TestMembershipAndUnavailableBlock(t *testing.T) {
 	if ids, err := m.Holdings(ctx); err != nil || len(ids) != 0 {
 		t.Fatal(ids, err)
 	}
+}
+
+func TestPriorityIsIndependentOfRequestingPeer(t *testing.T) {
+	// F needs 50 more bytes, G needs 20. While a third download holds
+	// 20 bytes out of 60, only G would fit. It must not steal F's place.
+	third := ID{6}
+	h := store.FileState{ID: third, Author: b, HasManifest: true, Size: 20}
+	f := store.FileState{ID: first, Author: a, HasManifest: true, Size: 80, Saved: 30}
+	g := store.FileState{ID: second, Author: a, HasManifest: true, Size: 20}
+	for _, quota := range []bool{true, false} {
+		m, d := manager(0, h)
+		m.Peer(b, make(chan struct{}), []ID{third})
+		if quota {
+			m.archive = func(context.Context) (uint64, error) { return Limit - 90, nil }
+		} else {
+			d.free = 60
+		}
+		r := next(t, m, b, true)
+		d.rows = append(d.rows, f, g)
+		m.Peer(a, make(chan struct{}), []ID{first, second})
+		next(t, m, a, false)
+		m.Release(b, r)
+		m.paused[first] = "limit"
+		m.Peer(a, make(chan struct{}), []ID{first})
+		m.Peer(b, make(chan struct{}), []ID{second})
+		next(t, m, b, false)
+		if req := next(t, m, a, true); ID(req.RecordId) != first {
+			t.Fatal("lost priority")
+		}
+	}
+	// A file that no longer fits on its own must not block the queue.
+	m, d := manager(0, f, g)
+	d.free = 40
+	if req := next(t, m, b, true); ID(req.RecordId) != second {
+		t.Fatal("small file stalled")
+	}
+	state(t, m, 0, "space", 30)
 }

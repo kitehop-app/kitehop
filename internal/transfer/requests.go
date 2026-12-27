@@ -82,45 +82,58 @@ func (m *Manager) Next(ctx context.Context, peer ID) (*pb.FileRequest, error) {
 		if m.paused[id] == "failed" || m.paused[id] == "space" {
 			continue
 		}
-		if !report.files[id] {
-			// A partially received file on another connection retains its place
-			// between blocks, as long as there is still a source for it.
-			if f.Saved > 0 && m.paused[id] == "" && (m.manual[id] || f.Size <= AutoLimit && used+reserved+f.Size-f.Saved <= Limit) {
-				for _, r := range reports {
-					if r.files[id] {
-						reserved += f.Size - f.Saved
-						break
-					}
-				}
+		// All connections walk the same priority order. Protect work that
+		// has started (or the user chose) wherever its source happens to be.
+		priority := m.manual[id] || f.Saved != 0
+		offered := report.files[id]
+		if !offered && (!priority || !available(reports, id)) {
+			continue
+		}
+		needed := uint64(0)
+		if f.HasManifest {
+			needed = f.Size - f.Saved
+		}
+		if !m.manual[id] {
+			if f.HasManifest && f.Size > AutoLimit {
+				continue
+			}
+			if used+needed > Limit {
+				m.pause(id, "limit")
+				continue
+			}
+		}
+		// Skip items that cannot fit even on their own. A genuine disk
+		// shortage needs a user retry, a competing reservation does not.
+		if err := m.db.CheckFileSpace(needed); err != nil {
+			if !errors.Is(err, store.ErrFileSpace) {
+				return nil, err
+			}
+			m.pause(id, "space")
+			continue
+		}
+		err := m.db.CheckFileSpace(reserved + needed)
+		if err != nil && !errors.Is(err, store.ErrFileSpace) {
+			return nil, err
+		}
+		over := !m.manual[id] && used+needed+reserved > Limit
+		if err != nil || over {
+			if priority {
+				// An earlier reservation is temporary. Do not let a later
+				// item consume these bytes while we wait for it to settle.
+				return nil, nil
+			}
+			if over {
+				m.pause(id, "limit")
 			}
 			continue
 		}
-		req := &pb.FileRequest{RecordId: id[:]}
-		needed := uint64(0)
-		if f.HasManifest {
-			if !m.manual[id] {
-				if f.Size > AutoLimit {
-					continue
-				}
-				if used+reserved+f.Size-f.Saved > Limit {
-					m.pause(id, "limit")
-					continue
-				}
-			}
-			needed = f.Size - f.Saved
-			req.BlockIndex = &f.Next
+		if !offered {
+			reserved += needed
+			continue
 		}
-		if err := m.db.CheckFileSpace(reserved + needed); err != nil {
-			if errors.Is(err, store.ErrFileSpace) {
-				// Another request's reservation is temporary. Its release will
-				// wake us, so don't require a manual retry for this file.
-				if reserved > 0 && m.db.CheckFileSpace(needed) == nil {
-					continue
-				}
-				m.pause(id, "space")
-				continue
-			}
-			return nil, err
+		req := &pb.FileRequest{RecordId: id[:]}
+		if f.HasManifest {
+			req.BlockIndex = &f.Next
 		}
 		delete(m.paused, id)
 		m.pending[id] = flight{author: f.Author, report: report, peer: peer, req: req}
@@ -230,4 +243,13 @@ func (m *Manager) Serve(ctx context.Context, peer ID, req *pb.FileRequest) (*pb.
 		return nil, ctx.Err()
 	}
 	return &pb.Packet{Body: &pb.Packet_Signal{Signal: pb.Signal_SIGNAL_UNAVAILABLE}}, nil
+}
+
+func available(reports map[ID]*source, id ID) bool {
+	for _, r := range reports {
+		if r.files[id] {
+			return true
+		}
+	}
+	return false
 }
