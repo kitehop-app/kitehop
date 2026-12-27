@@ -506,6 +506,8 @@ func TestCLI(t *testing.T) {
 	a.call(t, "", "stop")
 	t.Run("rejoin", func(t *testing.T) { testRejoin(t, bin) })
 	t.Run("pending rejoin", func(t *testing.T) { testPendingRejoin(t, bin) })
+	t.Run("chats", func(t *testing.T) { testChats(t, bin) })
+	t.Run("implicit chat", func(t *testing.T) { testImplicitChat(t, bin) })
 }
 
 func testRejoin(t *testing.T, bin string) {
@@ -638,6 +640,14 @@ func testPendingRejoin(t *testing.T, bin string) {
 	})}
 	defer server.Close()
 	go server.Serve(ln)
+	// This older service does not advertise the conversation directory.
+	// Never send a new management action or silently ignore a selector.
+	c.call(t, "", "devices")
+	for _, args := range [][]string{{"chats"}, {"chat", "create", "Work"}, {"--chat", "12345678", "log"}} {
+		if _, err := c.exec("", args...); err == nil || !strings.Contains(err.Error(), "Service version differs") {
+			t.Fatal("missing compatibility warning", args, err)
+		}
+	}
 	for _, args := range [][]string{{"add"}, {"join"}, {"rejoin", "desk.local"}} {
 		if _, err := c.exec("y\n", args...); err == nil || !strings.Contains(err.Error(), "kitehop rejoin --abandon") {
 			t.Fatal("missing pending guidance", args, err)

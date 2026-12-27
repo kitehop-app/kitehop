@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -59,9 +60,9 @@ func (c *client) file(ctx context.Context, cmd command, st api.Status) error {
 			if err := c.action(ctx, "POST", "/files/"+f.ID+"/fetch", map[string]string{"device": st.ID}); err != nil {
 				return err
 			}
-			notice(tr("Download requested. Once ready, run kitehop save ID PATH.", "已请求下载。下载完成后，运行 kitehop save 编号 路径。"))
+			notice(fmt.Sprintf(tr("Download requested. Once ready, run %s ID PATH.", "已请求下载。下载完成后，运行 %s 编号 路径。"), c.invocation("save")))
 		} else {
-			notice(tr("Already downloaded. Run kitehop save ID PATH.", "已下载。运行 kitehop save 编号 路径 另存为文件。"))
+			notice(fmt.Sprintf(tr("Already downloaded. Run %s ID PATH.", "已下载。运行 %s 编号 路径 另存为文件。"), c.invocation("save")))
 		}
 		return nil
 	}

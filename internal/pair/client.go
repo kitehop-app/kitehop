@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"crypto/subtle"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/kitehop-app/kitehop/internal/home"
@@ -16,10 +17,27 @@ import (
 	pb "github.com/kitehop-app/kitehop/proto/kitehop/v1"
 )
 
+var ErrDuplicate = errors.New("pair: already joined on this device")
+
+type excludedKey struct{}
+
+// Excluding prevents a new admission from duplicating an existing membership.
+// Match the peer's binding before making a commitment or showing any digits.
+func Excluding(ctx context.Context, bindings [][32]byte) context.Context {
+	return context.WithValue(ctx, excludedKey{}, slices.Clone(bindings))
+}
+
 // Join makes one attempt. A failure with a pending result requires Query or
 // explicit abandonment, never a fresh automatic handshake.
 func Join(ctx context.Context, h *home.Home, address, name string, ui NewUI) error {
-	return join(ctx, h, address, name, ui, nil)
+	bindings, _ := ctx.Value(excludedKey{}).([][32]byte)
+	err := join(ctx, h, address, name, ui, func(_ link.ID, binding [32]byte) bool {
+		return !slices.Contains(bindings, binding)
+	})
+	if errors.Is(err, ErrDestination) {
+		return ErrDuplicate
+	}
+	return err
 }
 
 var ErrDestination = errors.New("pair: wrong destination")

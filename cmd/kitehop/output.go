@@ -47,6 +47,13 @@ func usage(w io.Writer) {
        kitehop delete ID              Delete by the ID shown in log
        kitehop devices | remove NAME_OR_ID
        kitehop connect HOST[:PORT]    Save a device address
+       kitehop chats                  List this computer's chats and IDs
+       kitehop chat create NAME       Start another chat
+       kitehop chat join NAME [HOST[:PORT]]
+                                      Pair with an existing chat
+       kitehop --chat ID [COMMAND]    Select a chat when you have more than one
+       kitehop --chat ID chat rename NAME
+       kitehop --chat ID chat discard Remove an empty, unpaired chat
        kitehop run | stop | version`, `用法：kitehop                       查看状态，也可通过管道发送文字
       kitehop add                    连接其他设备
       kitehop join [地址[:端口]]     在新设备上连接
@@ -62,6 +69,13 @@ func usage(w io.Writer) {
       kitehop delete 编号            用 log 显示的编号删除消息
       kitehop devices | remove 名称或编号
       kitehop connect 地址[:端口]    保存设备地址
+      kitehop chats                  查看本机对话和编号
+      kitehop chat create 名称        新建对话
+      kitehop chat join 名称 [地址[:端口]]
+                                     配对加入已有对话
+      kitehop --chat 编号 [命令]      有多个对话时指定一个
+      kitehop --chat 编号 chat rename 名称
+      kitehop --chat 编号 chat discard 移除空的未配对对话
       kitehop run | stop | version`))
 }
 
@@ -89,18 +103,24 @@ func hint() {
 	fmt.Fprintln(os.Stderr, tr("No other device found. Check your firewall and Local Network permission on macOS, or try kitehop connect HOST:PORT.", "还没找到其他设备。请检查防火墙和 macOS 的“本地网络”权限，或试试 kitehop connect 地址:端口。"))
 }
 
-func status(st api.Status, onlyDevices bool) {
+func (c *client) status(st api.Status, onlyDevices bool, name string) {
+	if name == "" {
+		name = tr("My devices", "我的设备")
+	}
 	if !st.Grouped {
-		fmt.Printf(tr("My devices · %s (this device only)\n", "我的设备 · %s（仅本机）\n"), safe(st.Name))
+		fmt.Printf(tr("%s · %s (this device only)\n", "%s · %s（仅本机）\n"), safe(name), safe(st.Name))
 		if st.Pending {
-			fmt.Fprintln(os.Stderr, problem("pending"))
+			fmt.Fprintf(os.Stderr, tr("Pairing result unknown. Keep the other device online and run %s to check.\n", "配对结果待确认。请保持另一台设备在线，运行 %s 查询。\n"), c.invocation("join"))
+		} else if c.explicit {
+			fmt.Fprintf(os.Stderr, tr("To connect another device, run %s here. To join an existing chat, run %s here.\n",
+				"要连接其他设备，请在本机运行 %s。要加入已有对话，请运行 %s。\n"), c.invocation("add"), c.invocation("join"))
 		} else {
 			notice(tr("Run kitehop add on one device and kitehop join on the other.", "在一台电脑运行 kitehop add，在另一台运行 kitehop join。"))
 		}
 		return
 	}
 	if !onlyDevices {
-		fmt.Printf(tr("My devices · %s\n", "我的设备 · %s\n"), safe(st.Name))
+		fmt.Printf("%s · %s\n", safe(name), safe(st.Name))
 	}
 	for _, d := range st.Devices {
 		state := tr("offline", "离线")
@@ -136,6 +156,18 @@ type problem string
 func (code problem) Error() string {
 	var text string
 	switch code {
+	case "chat_required":
+		text = tr("Choose a chat with kitehop --chat ID COMMAND. Run kitehop chats to see the IDs.", "请用 kitehop chats 查看对话编号，再用 kitehop --chat 编号 命令 指定对话。")
+	case "chat_missing":
+		text = tr("Chat not found. Check the ID in kitehop chats.", "找不到此对话，请用 kitehop chats 核对编号。")
+	case "chat_name":
+		text = tr("Use a nonempty chat name up to 128 UTF-8 bytes without control characters.", "对话名称不能为空，最多 128 个 UTF-8 字节，不能包含控制字符。")
+	case "chat_discard":
+		text = tr("Only an empty, unpaired chat without a pending result can be discarded. The default chat stays on this computer.", "只能移除尚未配对且没有待确认结果的空对话。本机默认对话会保留。")
+	case "chat_join":
+		text = tr("Could not pair. Discard the digits. Run kitehop add on the other device, then kitehop chat join NAME [address] here.", "配对未完成，请丢弃本次数字。在另一台设备运行 kitehop add，再在这里运行 kitehop chat join 名称 [地址]。")
+	case "duplicate_chat":
+		text = tr("This chat is already on this computer. Run kitehop chats to find it.", "本机已有这个对话，请用 kitehop chats 查看。")
 	case "ungrouped":
 		text = tr("Run kitehop add on one device and kitehop join on the other.", "请在一台电脑运行 kitehop add，在另一台运行 kitehop join。")
 	case "grouped":

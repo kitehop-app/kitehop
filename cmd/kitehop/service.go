@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/kitehop-app/kitehop/internal/api"
+	"github.com/kitehop-app/kitehop/internal/chats"
 	"github.com/kitehop-app/kitehop/internal/home"
 	"github.com/kitehop-app/kitehop/internal/node"
 	"github.com/kitehop-app/kitehop/internal/store"
@@ -75,7 +76,7 @@ func run(ctx context.Context, dir string) error {
 	cfg := node.Config{Dir: dir, Keys: keys, Listen: os.Getenv("KITEHOP_LISTEN"), NoDiscovery: os.Getenv("KITEHOP_NO_DISCOVERY") == "1"}
 	// Close the HTTP listener and interrupt outstanding prompts before releasing
 	// the device, port and process lock, in that order.
-	s, err := api.Start(context.Background(), cfg, version)
+	s, err := chats.Start(context.Background(), cfg, version)
 	if err != nil {
 		var addr *net.OpError
 		switch {

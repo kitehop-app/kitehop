@@ -51,13 +51,16 @@ func (m *Manager) Next(ctx context.Context, peer ID) (*pb.FileRequest, error) {
 	if report == nil {
 		return nil, nil
 	}
-	var reserved uint64
+	var reserved, charged, ahead uint64
 	rows = slices.DeleteFunc(rows, func(f store.FileState) bool {
 		if f.Cleared || f.Complete || !members.Reachable[f.Author] {
 			return true
 		}
 		if m.pending[f.ID].req != nil {
 			reserved += f.Size - f.Saved
+			if !f.Local {
+				charged += f.Size - f.Saved
+			}
 			return true
 		}
 		return false
@@ -65,6 +68,14 @@ func (m *Manager) Next(ctx context.Context, peer ID) (*pb.FileRequest, error) {
 	slices.SortStableFunc(rows, func(a, b store.FileState) int {
 		if m.manual[a.ID] != m.manual[b.ID] {
 			if m.manual[a.ID] {
+				return -1
+			}
+			return 1
+		}
+		// Finish work that already owns a reservation before admitting a
+		// larger partial file. Otherwise each can wait on the other.
+		if (m.held[a.ID] > 0) != (m.held[b.ID] > 0) {
+			if m.held[a.ID] > 0 {
 				return -1
 			}
 			return 1
@@ -97,7 +108,8 @@ func (m *Manager) Next(ctx context.Context, peer ID) (*pb.FileRequest, error) {
 			if f.HasManifest && f.Size > AutoLimit {
 				continue
 			}
-			if used+needed > Limit {
+			if !f.Local && used+needed > Limit {
+				m.settle(id, 0, false)
 				m.pause(id, "limit")
 				continue
 			}
@@ -108,6 +120,7 @@ func (m *Manager) Next(ctx context.Context, peer ID) (*pb.FileRequest, error) {
 			if !errors.Is(err, store.ErrFileSpace) {
 				return nil, err
 			}
+			m.settle(id, 0, false)
 			m.pause(id, "space")
 			continue
 		}
@@ -115,8 +128,9 @@ func (m *Manager) Next(ctx context.Context, peer ID) (*pb.FileRequest, error) {
 		if err != nil && !errors.Is(err, store.ErrFileSpace) {
 			return nil, err
 		}
-		over := !m.manual[id] && used+needed+reserved > Limit
+		over := !m.manual[id] && !f.Local && used+needed+charged > Limit
 		if err != nil || over {
+			m.settle(id, 0, false)
 			if priority {
 				// An earlier reservation is temporary. Do not let a later
 				// item consume these bytes while we wait for it to settle.
@@ -127,6 +141,24 @@ func (m *Manager) Next(ctx context.Context, peer ID) (*pb.FileRequest, error) {
 			}
 			continue
 		}
+		if !f.Local {
+			if ok, temporary := m.reserve(id, needed, ahead, offered); !ok {
+				// A manual download can make an earlier claim unaffordable
+				// even between blocks. Never keep a claim while blocked.
+				m.settle(id, 0, false)
+				m.pause(id, "limit")
+				if priority && temporary {
+					return nil, nil
+				}
+				continue
+			}
+			if !offered {
+				if m.held[id] == 0 {
+					ahead += needed
+				}
+				charged += needed
+			}
+		}
 		if !offered {
 			reserved += needed
 			continue
@@ -136,8 +168,8 @@ func (m *Manager) Next(ctx context.Context, peer ID) (*pb.FileRequest, error) {
 			req.BlockIndex = &f.Next
 		}
 		delete(m.paused, id)
-		m.pending[id] = flight{author: f.Author, report: report, peer: peer, req: req}
-		m.Changed(id)
+		m.pending[id] = flight{local: f.Local, author: f.Author, report: report, peer: peer, req: req}
+		m.notify()
 		return req, nil
 	}
 	return nil, nil
@@ -149,7 +181,8 @@ func (m *Manager) Release(peer ID, req *pb.FileRequest) {
 	id := ID(req.RecordId)
 	if f := m.pending[id]; f.peer == peer && f.req == req {
 		delete(m.pending, id)
-		m.Changed(id)
+		m.settle(id, 0, false)
+		m.notify()
 	}
 }
 
@@ -162,8 +195,17 @@ func (m *Manager) Reply(ctx context.Context, peer ID, req *pb.FileRequest, p *pb
 		return nil
 	}
 	delete(m.pending, id)
-	defer m.Changed(id)
+	defer m.notify()
+	var saved uint64
 	members := m.members()
+	defer func() {
+		m.settle(id, saved, f.local)
+		// The offer may have been withdrawn while the requested block
+		// was in flight. No later peer update is guaranteed.
+		if m.held[id] != 0 && !m.has(peer, id) && !m.offered(id, members.Current) {
+			m.settle(id, 0, false)
+		}
+	}()
 	if !members.Current[peer] || !members.Current[m.self] {
 		return wire.Membership
 	}
@@ -186,6 +228,9 @@ func (m *Manager) Reply(ctx context.Context, peer ID, req *pb.FileRequest, p *pb
 			return wire.Protocol
 		}
 		err = m.db.SaveFileBlock(ctx, id, *req.BlockIndex, b.FileBlock)
+		if err == nil {
+			saved = uint64(len(b.FileBlock))
+		}
 	default:
 		return wire.Protocol
 	}

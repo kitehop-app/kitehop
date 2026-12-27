@@ -219,6 +219,10 @@ func (c *client) pair(ctx context.Context, cmd command, st api.Status) error {
 				switch {
 				case cmd.name == "add":
 					showJoinCommands(os.Stderr, discovery.JoinAddresses(st.Address))
+					if c.hasChats {
+						fmt.Fprintln(os.Stderr, tr("If the other device already has a chat, use kitehop chat join NAME [address] there.",
+							"如果另一台设备已有对话，请在那台设备运行 kitehop chat join 名称 [地址]。"))
+					}
 				case pending:
 					fmt.Fprintln(os.Stderr, tr("Checking the previous pairing result…", "正在查询上次配对结果…"))
 				case cmd.arg != "":
@@ -242,12 +246,12 @@ func (c *client) pair(ctx context.Context, cmd command, st api.Status) error {
 			case "confirm":
 				answer = ask(tr("Does the old device say the digits match? [y/n] ", "旧设备是否显示数字一致？[y/n] "), false)
 			case "added":
-				fmt.Printf(tr("Connected to %s. If it resets, remove it with kitehop remove.\n", "已和%s连接。若新设备重置，请用 kitehop remove 移除。\n"), safe(ev.Name))
+				fmt.Printf(tr("Connected to %s. If it resets, remove it with %s.\n", "已和%s连接。若新设备重置，请用 %s 移除。\n"), safe(ev.Name), c.invocation("remove"))
 				return nil
 			case "joined":
 				fmt.Printf(tr("Connected to %s.\n", "已和%s连接。\n"), safe(ev.Name))
 				if cmd.name == "rejoin" {
-					fmt.Fprintln(os.Stderr, tr("Run kitehop log --archived to read the history kept on this computer.", "运行 kitehop log --archived 查看仅本机的历史。"))
+					fmt.Fprintf(os.Stderr, tr("Run %s to read the history kept on this computer.\n", "运行 %s 查看仅本机的历史。\n"), c.invocation("log --archived"))
 				}
 				return nil
 			case "error":

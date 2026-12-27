@@ -29,13 +29,18 @@ type Server struct {
 	done              <-chan struct{}
 	stop              func()
 	events            events
-	prefs             preferences
+	prefs             *preferences
 	old               oldUI
 	answers           sync.Map // one-use prompt ID -> chan string
 	joining           sync.Mutex
 }
 
 func Start(ctx context.Context, cfg node.Config, version string) (*Server, error) {
+	return StartShared(ctx, cfg, version, nil)
+}
+
+// StartShared starts an independent device sharing only installation settings.
+func StartShared(ctx context.Context, cfg node.Config, version string, primary *Server) (*Server, error) {
 	dir, err := home.DataDir(cfg.Dir)
 	if err != nil {
 		return nil, err
@@ -57,7 +62,12 @@ func Start(ctx context.Context, cfg node.Config, version string) (*Server, error
 		return nil, err
 	}
 	s.n = n
-	s.prefs.load(dir)
+	if primary == nil {
+		s.prefs = &preferences{}
+		s.prefs.load(dir)
+	} else {
+		s.prefs = primary.prefs
+	}
 	s.events.start(n, s.stop)
 	s.mux.HandleFunc("GET /status", s.status)
 	s.mux.HandleFunc("GET /preferences", s.getPreferences)

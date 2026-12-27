@@ -24,6 +24,7 @@ import (
 )
 
 type Config struct {
+	Downloads   *transfer.Budget // optional installation-wide automatic download quota
 	Dir         string
 	Keys        keystore.Store // nil uses the system store; pass a fallback only after warning the user
 	Listen      string         // default :45873
@@ -46,6 +47,7 @@ type Node struct {
 	eventMu sync.Mutex
 	events  chan Event
 
+	downloads  *transfer.Account
 	changing   sync.Mutex // only one outgoing enrollment or identity change at a time
 	mu         sync.RWMutex
 	run        *runtime
@@ -112,6 +114,7 @@ func Start(ctx context.Context, cfg Config) (*Node, error) {
 	n := &Node{ctx: ctx, cancel: cancel, done: make(chan struct{}), l: l, h: h, ui: cfg.PairUI,
 		slot: slot, token: rand.Text(),
 		manual: manual, saved: saved, events: make(chan Event, 256)}
+	n.downloads = cfg.Downloads.Account()
 	n.generation, n.retire = context.WithCancel(ctx)
 	if !cfg.NoDiscovery {
 		n.browse = &discovery.Config{Port: uint16(l.Addr().(*net.TCPAddr).Port), Interface: cfg.Interface}
@@ -182,6 +185,7 @@ func (r *runtime) stop() {
 	r.wg.Wait()
 	if r.syncer != nil {
 		r.syncer.Close()
+		r.files.DetachBudget()
 	}
 }
 
@@ -257,6 +261,10 @@ func (n *Node) prepare(ctx context.Context, h *home.Home) (*runtime, error) {
 func (n *Node) startLocked(r *runtime, adder string) {
 	var candidates chan discovery.Event
 	if r.syncer != nil {
+		if n.downloads != nil {
+			r.files.AttachBudget(n.downloads)
+			r.wg.Go(func() { r.files.WatchBudget(r.ctx) })
+		}
 		r.syncer.StartCleanup()
 		if adder != "" && len(n.manual) < wire.MaxCandidates && !slices.Contains(n.manual, adder) {
 			n.manual = append(n.manual, adder)
