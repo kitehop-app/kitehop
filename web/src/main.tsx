@@ -85,7 +85,7 @@ function App({zh,switchLanguage}:{zh:boolean,switchLanguage:()=>void}) {
   }
   const local = s?.devices.find(d=>d.id===s.id) || (s && {id:s.id,name:s.name,current:true,online:true,removed:false})
   const others = s?.devices.filter(d=>d.id!==s.id && d.current) || []
-  const online = others.filter(d=>d.online).length
+  const connected = others.filter(d=>d.online).length
   const pending = s?.pending || s?.rejoin_pending
   const ready = s?.grouped && !archive
   const canAdd = ready && !s.removed
@@ -95,7 +95,10 @@ function App({zh,switchLanguage}:{zh:boolean,switchLanguage:()=>void}) {
   const activity = archive ? t('Read-only · Only on this computer','只读 · 仅本机可见')
     : !s ? t('Connecting…','连接中…')
     : s.removed ? t('Removed','已移除')
-    : online ? <><i className="online"/>{online+1}{t(' online',' 台在线')}</>
+    : connected ? <><i className="online"/>{t(
+      connected === 1 ? 'Connected to 1 device' : `Connected to ${connected} devices`,
+      `已连接 ${connected} 台设备`
+    )}</>
     : others.length ? t('Other devices offline','其他设备离线')
     : t('This computer only','仅本机')
   const actionLabel = pending?t('Resume pairing','继续配对'):s?.removed?t('Re-pair this computer','重新配对这台电脑'):addLabel
