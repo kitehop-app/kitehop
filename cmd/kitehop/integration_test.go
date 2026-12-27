@@ -209,6 +209,26 @@ func TestCLI(t *testing.T) {
 		t.Fatalf("build: %v %s", err, b)
 	}
 	a, b := newComputer(t, bin), newComputer(t, bin)
+	t.Run("startup failure", func(t *testing.T) {
+		c := newComputer(t, bin)
+		lock, err := serviceLock(c.dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := lock.Close(); err != nil {
+			t.Fatal(err)
+		}
+		// Prevent initialization without depending on OS credentials.
+		if err := os.Mkdir(filepath.Join(c.dir, "local", "store.db.lock"), 0700); err != nil {
+			t.Fatal(err)
+		}
+		for _, args := range [][]string{{"run"}, {}} {
+			out, err := c.exec("", args...)
+			if err == nil || out != "" || !strings.Contains(err.Error(), "Can't lock the new database") || strings.Contains(err.Error(), c.dir) {
+				t.Fatalf("%v: %q, %v", args, out, err)
+			}
+		}
+	})
 	for _, locale := range []string{"C", "zh_CN.UTF-8"} {
 		localized := a
 		localized.env = append(localized.env, "LC_ALL="+locale)
