@@ -6,6 +6,7 @@ import (
 	"errors"
 	"image/png"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
@@ -34,12 +35,23 @@ func TestProductionInputs(t *testing.T) {
 			if got, err := production(name, info); err != nil || got != (target{row.platform, "amd64"}) {
 				t.Fatalf("%s/%s: %v, %v", row.platform, name, got, err)
 			}
-			for key, bad := range map[string]string{"-tags": tags + ",kitehop_testkeys", "-race": "true", "-trimpath": "false", "GOARCH": "386"} {
+			badTags := "kitehop_testkeys"
+			if name == "kitehop-desktop" {
+				badTags = ""
+			}
+			for key, bad := range map[string]string{"-tags": badTags, "-race": "true", "-cover": "true", "-trimpath": "false", "GOARCH": "386", "CGO_ENABLED": "invalid"} {
 				info.Settings = append(info.Settings, debug.BuildSetting{Key: key, Value: bad})
 				if _, err := production(name, info); err == nil {
 					t.Errorf("accepted %s %s=%q", name, key, bad)
 				}
 				info.Settings = info.Settings[:len(info.Settings)-1]
+			}
+			if row.platform == "linux" && name == "kitehop-desktop" {
+				info.Settings[3].Value = "purego,production"
+				if _, err := production(name, info); err != nil {
+					t.Fatal(err)
+				}
+				info.Settings[3].Value = tags
 			}
 			info.Path += "-web"
 			if _, err := production(name, info); err == nil {
@@ -72,7 +84,7 @@ func fixture(t *testing.T, target target) options {
 	t.Helper()
 	root := t.TempDir()
 	t.Chdir(root)
-	o := options{bin: "built programs", assets: "web/dist", version: "0.4.2"}
+	o := options{bin: "built programs", assets: "web/dist", license: "LICENSE", version: "0.4.2"}
 	for _, name := range []string{"kitehop", "kitehop-desktop", "kitehop-web"} {
 		must(t, write(filepath.Join(o.bin, name+target.suffix()), name))
 	}
@@ -112,9 +124,17 @@ func TestInstallerLayout(t *testing.T) {
 				}
 			case "windows":
 				setup := string(read(t, filepath.Join(work, "installer.iss")))
-				for _, token := range []string{"PrivilegesRequired=lowest", `{localappdata}\Programs\KiteHop`, `{userprograms}\KiteHop`, "ArchitecturesAllowed=x64compatible", "AppVersion=0.4.2", "OutputBaseFilename=" + target.name(o.version)} {
+				for _, token := range []string{"PrivilegesRequired=lowest", `{localappdata}\Programs\KiteHop`, `{userprograms}\KiteHop`, "ArchitecturesAllowed=x64compatible", "ArchitecturesInstallIn64BitMode=x64compatible", "AppMutex=wails-app-app.kitehop.desktop-sim", "function InitializeUninstall", "function PrepareToInstall", "AppVersion=0.4.2", "OutputBaseFilename=" + target.name(o.version)} {
 					if !strings.Contains(setup, token) {
 						t.Fatalf("missing setup value %q", token)
+					}
+				}
+				if strings.Contains(setup, "filesandordirs") || strings.Contains(setup, "CloseApplications=force") || strings.Contains(setup, "[UninstallDelete]") {
+					t.Fatal("unexpected destructive installer operation")
+				}
+				for _, ext := range []string{"js", "css"} {
+					if !strings.Contains(setup, `Type: files; Name: "{app}\web\dist\assets\index-*.`+ext+`"; Check: ExistingInstall`) {
+						t.Fatalf("missing upgrade cleanup for %s", ext)
 					}
 				}
 				ico := read(t, filepath.Join(root, "KiteHop.ico"))
@@ -126,15 +146,25 @@ func TestInstallerLayout(t *testing.T) {
 			case "linux":
 				bin = filepath.Join(root, "usr", "lib", "kitehop")
 				dist = bin
-				if string(read(t, filepath.Join(root, "usr", "bin", "kitehop"))) != "kitehop" {
-					t.Fatal("broken CLI link")
+				link, err := os.Readlink(filepath.Join(root, "usr", "bin", "kitehop"))
+				if err != nil || link != "../lib/kitehop/kitehop" {
+					t.Fatal("broken CLI link", link, err)
 				}
+				_, err = png.DecodeConfig(bytes.NewReader(read(t, filepath.Join(root, "usr", "share", "icons", "hicolor", "256x256", "apps", "app.kitehop.png"))))
+				must(t, err)
 				if control := string(read(t, filepath.Join(root, "DEBIAN", "control"))); !strings.Contains(control, "Architecture: amd64") || !strings.Contains(control, "libwebkitgtk-6.0-4") {
 					t.Fatal("incorrect package metadata")
 				}
 				if entry := string(read(t, filepath.Join(root, "usr", "share", "applications", "app.kitehop.desktop"))); !strings.Contains(entry, "Exec=/usr/lib/kitehop/kitehop-desktop") {
 					t.Fatal("invalid desktop command")
 				}
+			}
+			license := filepath.Join(dist, "LICENSE")
+			if target.os == "linux" {
+				license = filepath.Join(root, "usr", "share", "doc", "kitehop", "copyright")
+			}
+			if string(read(t, license)) != "License text" {
+				t.Fatal("missing product license")
 			}
 			for _, name := range []string{"kitehop", "kitehop-desktop"} {
 				path := filepath.Join(bin, name+target.suffix())
@@ -208,4 +238,91 @@ func TestCompilerSearch(t *testing.T) {
 	all := t.TempDir()
 	t.Setenv("ProgramFiles(x86)", all)
 	check(filepath.Join(all, "Inno Setup 6"))
+}
+
+func TestRejectUnbundledDependencies(t *testing.T) {
+	for _, tc := range []struct{ file, extra string }{
+		{"index.html", `<link rel="modulepreload" href="/assets/chunk-X.js">`},
+		{"index.html", `<img src='/logo.svg'>`},
+		{"assets/index-A1.js", `import("./chunk-X.js")`},
+		{"assets/index-A1.js", `import{a}from"./chunk.js"`},
+		{"assets/index-A2.css", `@font-face{src:url(/assets/font.woff2)}`},
+	} {
+		o := fixture(t, target{"windows", "amd64"})
+		path := filepath.Join(o.assets, tc.file)
+		must(t, write(path, string(read(t, path))+";\n"+tc.extra))
+		if err := copyWeb(o.assets, t.TempDir()); err == nil {
+			t.Errorf("silently dropped %q", tc.extra)
+		}
+	}
+}
+
+func TestInspectAndAssemble(t *testing.T) {
+	// Cross-compile two inert executables. Use the real Go and PE readers on
+	// every host without building Wails or executing either fixture.
+	win := target{"windows", "amd64"}
+	o := fixture(t, win)
+	o.out, o.stageOnly = t.TempDir(), true
+	t.Setenv("GOOS", win.os)
+	t.Setenv("GOARCH", win.arch)
+	t.Setenv("CGO_ENABLED", "0")
+	t.Setenv("GOFLAGS", "")
+	t.Setenv("GOWORK", "off")
+	t.Setenv("GOPROXY", "off")
+	t.Setenv("GOTOOLCHAIN", "local")
+	must(t, write("go.mod", "module github.com/kitehop-app/kitehop\n\ngo 1.25\n"))
+	build := func(pkg, exe string, flags ...string) {
+		t.Helper()
+		must(t, write(filepath.Join(pkg, "main.go"), "package main\nfunc main() {}\n"))
+		args := append([]string{"build", "-trimpath", "-buildvcs=false", "-o", exe}, flags...)
+		cmd := exec.CommandContext(t.Context(), "go", append(args, "./"+pkg)...)
+		if log, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("building fixture: %v\n%s", err, log)
+		}
+	}
+	cli := filepath.Join(o.bin, "kitehop.exe")
+	desktop := filepath.Join(o.bin, "kitehop-desktop.exe")
+	must(t, os.Remove(cli))
+	must(t, os.Remove(desktop))
+	build("cmd/kitehop", cli)
+	build("desktop", desktop, "-tags=production", "-ldflags=-H=windowsgui")
+	if got, err := inspect(o.bin); err != nil || got != win {
+		t.Fatal(got, err)
+	}
+	out, err := assemble(o)
+	must(t, err)
+	if !bytes.Equal(read(t, filepath.Join(out, "payload", "kitehop.exe")), read(t, cli)) {
+		t.Fatal("published unexpected program")
+	}
+	if _, err := assemble(o); err == nil || !strings.Contains(err.Error(), "already exists") {
+		t.Fatal("allowed overwrite", err)
+	}
+	o.out = t.TempDir()
+	o.assets = "missing"
+	if _, err := assemble(o); err == nil {
+		t.Fatal("accepted missing assets")
+	}
+	if entries, err := os.ReadDir(o.out); err != nil || len(entries) != 0 {
+		t.Fatalf("left incomplete staging contents: %v, %v", entries, err)
+	}
+	mixed := filepath.Join(o.bin, "kitehop")
+	must(t, write(mixed, "other build"))
+	if _, err := inspect(o.bin); err == nil {
+		t.Fatal("mixed binary directories accepted")
+	}
+	must(t, os.Remove(mixed))
+	t.Setenv("GOARCH", "arm64")
+	build("desktop", desktop, "-tags=production", "-ldflags=-H=windowsgui")
+	t.Setenv("GOARCH", win.arch)
+	if _, err := inspect(o.bin); err == nil || !strings.Contains(err.Error(), "architecture") {
+		t.Fatal("mixed architectures accepted", err)
+	}
+	build("desktop", desktop, "-tags=production")
+	if _, err := inspect(o.bin); err == nil || !strings.Contains(err.Error(), "windowsgui") {
+		t.Fatal("console desktop accepted", err)
+	}
+	build("cmd/kitehop", cli, "-tags=kitehop_testkeys")
+	if _, err := inspect(o.bin); err == nil || !strings.Contains(err.Error(), "production kitehop ") {
+		t.Fatal("test credential binary accepted", err)
+	}
 }

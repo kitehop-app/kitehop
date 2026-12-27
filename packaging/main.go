@@ -18,14 +18,15 @@ import (
 )
 
 type options struct {
-	bin, assets, version, out string
-	stageOnly                 bool
+	bin, assets, license, version, out string
+	stageOnly                          bool
 }
 
 func main() {
 	var opts options
 	flag.StringVar(&opts.bin, "bin", "", "directory with the production kitehop and kitehop-desktop binaries")
 	flag.StringVar(&opts.assets, "assets", "web/dist", "Vite production output")
+	flag.StringVar(&opts.license, "license", "LICENSE", "product license file")
 	flag.StringVar(&opts.version, "version", "", "three-part product version, e.g. 0.1.0")
 	flag.StringVar(&opts.out, "out", "", "directory for the new installer")
 	flag.BoolVar(&opts.stageOnly, "stage-only", false, "write the isolated installer layout without running native tools")
@@ -58,8 +59,8 @@ func (t target) name(version string) string {
 }
 
 func assemble(o options) (string, error) {
-	if o.bin == "" || o.out == "" || !versionPattern.MatchString(o.version) {
-		return "", errors.New("provide -bin, -out and a numeric -version X.Y.Z")
+	if o.bin == "" || o.out == "" || o.assets == "" || o.license == "" || !versionPattern.MatchString(o.version) {
+		return "", errors.New("provide nonempty paths and a numeric -version X.Y.Z")
 	}
 	t, err := inspect(o.bin)
 	if err != nil {
@@ -87,6 +88,15 @@ func assemble(o options) (string, error) {
 	if err := t.layout(work, o); err != nil {
 		return "", err
 	}
+	// A concurrent rebuild can replace the input between inspection and
+	// copying. Validate the actual private copies before invoking any tools.
+	staged, err := inspect(t.binaryDir(filepath.Join(work, "payload")))
+	if err != nil {
+		return "", fmt.Errorf("checking copied programs: %w", err)
+	}
+	if staged != t {
+		return "", errors.New("the build target changed during packaging")
+	}
 	if o.stageOnly {
 		return out, os.Rename(work, out)
 	}
@@ -113,7 +123,10 @@ func assemble(o options) (string, error) {
 		return "", err
 	}
 	// Publish only a finished installer and never replace a previous one.
-	return out, os.Link(artifact, out)
+	if err := os.Link(artifact, out); err != nil {
+		return "", fmt.Errorf("publish in a local directory supporting hard links: %w", err)
+	}
+	return out, nil
 }
 
 // Inno Setup may be installed for all users or just the builder. Never
@@ -221,7 +234,16 @@ func production(name string, info *debug.BuildInfo) (target, error) {
 			tags = "production,purego"
 		}
 	}
-	if info.Path != path || settings["-trimpath"] != "true" || settings["-tags"] != tags || settings["CGO_ENABLED"] != cgo || settings["-race"] == "true" {
+	gotTags := settings["-tags"]
+	if gotTags == "purego,production" {
+		gotTags = "production,purego"
+	}
+	for _, flag := range []string{"-race", "-cover", "-asan", "-msan"} {
+		if settings[flag] == "true" {
+			return t, fmt.Errorf("unexpected instrumentation %s on %s", flag, name)
+		}
+	}
+	if info.Path != path || settings["-trimpath"] != "true" || gotTags != tags || settings["CGO_ENABLED"] != cgo {
 		return t, fmt.Errorf("expected a production %s with -trimpath, CGO_ENABLED=%s and tags %q", name, cgo, tags)
 	}
 	return t, nil
@@ -247,8 +269,12 @@ func copyFile(src, dest string, mode os.FileMode) error {
 	return errors.Join(err, out.Close())
 }
 
-// Follow only the entry bundles referenced by the production page. Never
-// include an entire working directory, source maps or stale build output.
+// The current build emits one self-contained script and stylesheet. Reject
+// extra page dependencies, lazy chunks and linked assets rather than silently
+// shipping an incomplete app or copying unrelated files from the build tree.
+var pageRefs = regexp.MustCompile(`(?i)\b(?:href|src|srcset|poster)\s*=`)
+var bundleRefs = regexp.MustCompile(`(?i)/assets/|\bimport\s*[({"'*]|\bfrom\s*["']\.|\burl\s*\(|@import\b`)
+
 func copyWeb(src, dest string) error {
 	index := filepath.Join(src, "index.html")
 	if err := regular(index); err != nil {
@@ -261,6 +287,9 @@ func copyWeb(src, dest string) error {
 	if !strings.Contains(string(page), "<title>KiteHop</title>") {
 		return errors.New("expected the KiteHop production page")
 	}
+	if len(pageRefs.FindAll(page, 3)) != 2 {
+		return errors.New("expected one script and one stylesheet on the production page")
+	}
 	dir := filepath.Join(src, "assets")
 	if st, err := os.Lstat(dir); err != nil || !st.IsDir() {
 		return errors.New("expected a regular Vite assets directory")
@@ -271,8 +300,16 @@ func copyWeb(src, dest string) error {
 			return errors.New("rebuild the web interface with npm run build --prefix web")
 		}
 		name := string(matches[0][1])
-		if err := copyFile(filepath.Join(dir, name), filepath.Join(dest, "assets", name), 0o644); err != nil {
+		copied := filepath.Join(dest, "assets", name)
+		if err := copyFile(filepath.Join(dir, name), copied, 0o644); err != nil {
 			return err
+		}
+		data, err := os.ReadFile(copied)
+		if err != nil {
+			return err
+		}
+		if bundleRefs.Match(data) {
+			return fmt.Errorf("unsupported additional web dependency in %s", name)
 		}
 	}
 	return os.WriteFile(filepath.Join(dest, "index.html"), page, 0o644)

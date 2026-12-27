@@ -60,13 +60,24 @@ func write(path, data string) error {
 	return os.WriteFile(path, []byte(data), 0o644)
 }
 
+func (t target) binaryDir(root string) string {
+	switch t.os {
+	case "darwin":
+		return filepath.Join(root, "KiteHop.app", "Contents", "MacOS")
+	case "linux":
+		return filepath.Join(root, "usr", "lib", "kitehop")
+	default:
+		return root
+	}
+}
+
 func (t target) layout(work string, o options) error {
 	root := filepath.Join(work, "payload")
-	bin, resources, license := root, root, filepath.Join(root, "LICENSE")
+	bin := t.binaryDir(root)
+	resources, license := bin, filepath.Join(root, "LICENSE")
 	switch t.os {
 	case "darwin":
 		contents := filepath.Join(root, "KiteHop.app", "Contents")
-		bin = filepath.Join(contents, "MacOS")
 		resources = filepath.Join(contents, "Resources")
 		license = filepath.Join(resources, "LICENSE")
 		if err := write(filepath.Join(contents, "Info.plist"), fmt.Sprintf(macInfo, o.version)); err != nil {
@@ -76,8 +87,6 @@ func (t target) layout(work string, o options) error {
 			return err
 		}
 	case "linux":
-		bin = filepath.Join(root, "usr", "lib", "kitehop")
-		resources = bin
 		license = filepath.Join(root, "usr", "share", "doc", "kitehop", "copyright")
 		if err := write(filepath.Join(root, "DEBIAN", "control"), fmt.Sprintf(debControl, o.version, t.arch)); err != nil {
 			return err
@@ -105,7 +114,7 @@ func (t target) layout(work string, o options) error {
 			return err
 		}
 	}
-	if err := copyFile("LICENSE", license, 0o644); err != nil {
+	if err := copyFile(o.license, license, 0o644); err != nil {
 		return err
 	}
 	if err := copyWeb(o.assets, filepath.Join(resources, "web", "dist")); err != nil {
