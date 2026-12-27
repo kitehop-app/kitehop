@@ -93,6 +93,10 @@ func (s *Server) proxy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method == "POST" {
+		if r.URL.RawQuery == "" && (path == "/capture" || strings.HasPrefix(path, "/capture/")) {
+			s.captureRequest(w, r, path)
+			return
+		}
 		if path == "/files" {
 			s.upload(w, r, scope)
 			return

@@ -192,7 +192,10 @@ func (s *Server) export(w http.ResponseWriter, r *http.Request, id, scope string
 	meta.Body.Close()
 	w.Header().Set("Content-Type", "application/json")
 	if s.choose != nil {
-		if !s.saving.CompareAndSwap(false, true) {
+		s.mu.Lock()
+		free := s.shot == nil && s.saving.CompareAndSwap(false, true)
+		s.mu.Unlock()
+		if !free {
 			fail(w, 409, "busy")
 			return
 		}

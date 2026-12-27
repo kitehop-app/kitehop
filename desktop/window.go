@@ -149,13 +149,13 @@ func (w *shell) reveal(ctx context.Context) error {
 		}
 	}
 	v := &view{closed: make(chan struct{})}
-	s, err := browser.StartWithSave(ctx, w.dir, w.assets, func(name string) (string, error) {
+	s, err := browser.StartWithCapture(ctx, w.dir, w.assets, func(name string) (string, error) {
 		win, ok := w.app.Window.GetByName(mainWindow)
 		if !ok || w.current.Load() != v {
 			return "", nil
 		}
 		return w.app.Dialog.SaveFile().AttachToWindow(win).SetFilename(name).CanCreateDirectories(true).PromptForSingleSelection()
-	})
+	}, w.screenBridge(v))
 	if err != nil {
 		return err
 	}
