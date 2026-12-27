@@ -25,9 +25,10 @@ RestartApplications=no
 Source: "payload\kitehop.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "payload\kitehop-desktop.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "payload\KiteHop.ico"; DestDir: "{app}"; Flags: ignoreversion
-Source: "payload\kitehop-assets.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "payload\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "payload\web\dist\*"; DestDir: "{app}\web\dist"; Flags: ignoreversion recursesubdirs
+; Preserve the previous receipt if copying the new web files is interrupted.
+Source: "payload\kitehop-assets.txt"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{userprograms}\KiteHop"; Filename: "{app}\kitehop-desktop.exe"; IconFilename: "{app}\KiteHop.ico"
@@ -72,7 +73,7 @@ end;
 function AssetName(Line: String): String;
 var
   I: Integer;
-  Name: String;
+  Name, Stem: String;
 begin
   Result := '';
   if (Length(Line) < 67) or (Length(Line) > 305) then Exit;
@@ -81,6 +82,12 @@ begin
   if (Name[1] = '.') or (Name[Length(Name)] = '.') then Exit;
   for I := 1 to Length(Name) do
     if Pos(Name[I], 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-') = 0 then Exit;
+  Stem := Copy(Name, 1, Pos('.', Name) - 1);
+  if (Stem = '') or (CompareText(Stem, 'CON') = 0) or (CompareText(Stem, 'PRN') = 0) or
+     (CompareText(Stem, 'NUL') = 0) or (CompareText(Stem, 'AUX') = 0) then Exit;
+  if (Length(Stem) = 4) and (Pos(Copy(Stem, 4, 1), '123456789') > 0) and
+     ((CompareText(Copy(Stem, 1, 3), 'COM') = 0) or
+      (CompareText(Copy(Stem, 1, 3), 'LPT') = 0)) then Exit;
   Result := Name;
 end;
 

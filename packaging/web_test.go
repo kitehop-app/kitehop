@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -60,6 +61,8 @@ func TestInvalidManifest(t *testing.T) {
 		"assets/a%2Fb-X.js", "/assets/app-X.js", "C:/assets/app-X.js", "assets/target-X.js:stream",
 		`assets\index-X.js`, "assets/app-X.js.map", "assets/secret-X.db", "assets/a-X.html",
 		"assets/sub/app-X.mjs", "assets/index-X.js?mode=raw", "assets/test.js",
+		"assets/CoN.worker-X.js", "assets/nul.min-X.mjs", "assets/PRN.extra-X.png", "assets/aux.font-X.woff2",
+		"assets/cOm1.a-X.js", "assets/LpT9.a-X.css",
 	} {
 		m := basicBuild()
 		e := m["index.html"]
@@ -98,5 +101,85 @@ func TestNoLinkedBuildInputs(t *testing.T) {
 				t.Fatal("packaged a link")
 			}
 		})
+	}
+}
+
+func TestPortableAssetNames(t *testing.T) {
+	for _, tc := range []struct {
+		names []string
+		ok    bool
+	}{
+		{[]string{"assets/Icon-A1.svg", "assets/icon-a1.svg"}, false},
+		{[]string{"assets/INDEX-A1.js"}, false},
+		{[]string{"assets/index-a2.css"}, false},
+		{[]string{"assets/worker-Ab.mjs", "assets/worker-aB.mjs"}, false},
+		{[]string{"assets/worker-Ab.mjs", "assets/worker-Ab.mjs"}, true},
+		{[]string{"assets/CON-X.js", "assets/com10.worker-X.js", "assets/null.min-X.mjs"}, true},
+	} {
+		m := basicBuild()
+		e := m["index.html"]
+		e.Assets = tc.names
+		m["index.html"] = e
+		if _, err := inventory(m); (err == nil) != tc.ok {
+			t.Errorf("assets %q: %v", tc.names, err)
+		}
+	}
+}
+
+func TestPageReferencesEntryAssets(t *testing.T) {
+	m := basicBuild()
+	e := m["index.html"]
+	e.Assets = []string{"assets/other-B.js", "assets/extra-C.css"}
+	m["index.html"] = e
+	files, err := inventory(m)
+	must(t, err)
+	const (
+		title  = `<title>KiteHop</title>`
+		script = `<script src="/assets/index-A1.js"></script>`
+		style  = `<link rel="stylesheet" href="/assets/index-A2.css">`
+	)
+	for _, invalid := range []string{
+		script,
+		script + `<link rel="stylesheet" href="/assets/extra-C.css">`,
+		script + `<link rel="preload" href="/assets/index-A2.css">`,
+		script + `<link rel="stylesheet" href="/assets/extra-C.css" HREF="/assets/index-A2.css">`,
+		style + `<script src="/assets/other-B.js" SRC="/assets/index-A1.js"></script>`,
+	} {
+		if err := checkPage([]byte(title+invalid), e, files); err == nil {
+			t.Errorf("accepted malformed entry %q", invalid)
+		}
+	}
+	must(t, checkPage([]byte(title+script+style), e, files))
+	// A later duplicate doesn't replace the first browser-visible URL.
+	must(t, checkPage([]byte(title+style+`<script src="/assets/index-A1.js" src="/assets/other-B.js"></script>`), e, files))
+}
+
+func TestWebDirectoryHandlesSurviveReplacement(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows may prohibit renaming an open directory")
+	}
+	o := fixture(t, target{"windows", "amd64"})
+	root, err := webDir(nil, o.assets)
+	must(t, err)
+	defer root.Close()
+	assets, err := webDir(root, "assets")
+	must(t, err)
+	defer assets.Close()
+	// Both old paths now resolve to different directories. Enumeration and
+	// copying should still use the same original, pinned asset directory.
+	must(t, os.Rename(o.assets, o.assets+"-old"))
+	must(t, write(filepath.Join(o.assets, "assets", "foreign-A.js"), "foreign"))
+	old := filepath.Join(o.assets+"-old", "assets")
+	must(t, os.Rename(old, old+"-old"))
+	must(t, write(filepath.Join(old, "foreign-B.js"), "foreign"))
+	entries, err := fs.ReadDir(assets.FS(), ".")
+	must(t, err)
+	if len(entries) != 4 || entries[0].Name() != "index-A1.js" {
+		t.Fatalf("enumerated replacement: %v", entries)
+	}
+	data, err := readWeb(assets, "index-A1.js")
+	must(t, err)
+	if string(data) != "index-A1.js" {
+		t.Fatal("copied a replacement")
 	}
 }

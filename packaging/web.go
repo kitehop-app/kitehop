@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -28,6 +29,9 @@ type chunk struct {
 // Keep the allowed types aligned with the window's static file handler.
 // A flat, hashed filename also rules out drive prefixes, ADS and traversal.
 var assetName = regexp.MustCompile(`^assets/[a-zA-Z0-9_][a-zA-Z0-9_.-]*-[a-zA-Z0-9_-]+\.(js|mjs|css|png|svg|webp|jpg|jpeg|ico|woff|woff2)$`)
+
+// Windows recognizes device names even when another extension follows.
+var windowsDevice = regexp.MustCompile(`(?i)^(con|prn|aux|nul|com[1-9]|lpt[1-9])\.`)
 
 func inventory(manifest map[string]chunk) (map[string]bool, error) {
 	entry := manifest["index.html"]
@@ -61,10 +65,18 @@ func inventory(manifest map[string]chunk) (map[string]bool, error) {
 		todo = append(todo, c.Imports...)
 		todo = append(todo, c.DynamicImports...)
 	}
+	// Fail even on case-sensitive builders. These all-ASCII paths may
+	// later be installed on a case-insensitive filesystem.
+	folded := make(map[string]string)
 	for file := range files {
-		if !assetName.MatchString(file) || len(file) > 240 {
+		if !assetName.MatchString(file) || len(file) > 240 || windowsDevice.MatchString(path.Base(file)) {
 			return nil, fmt.Errorf("invalid web asset %q", file)
 		}
+		key := strings.ToLower(file)
+		if prior, ok := folded[key]; ok {
+			return nil, fmt.Errorf("conflicting web assets %q and %q", prior, file)
+		}
+		folded[key] = file
 	}
 	return files, nil
 }
@@ -73,6 +85,7 @@ func inventory(manifest map[string]chunk) (map[string]bool, error) {
 // from string literals in minified code.
 func checkPage(page []byte, entry chunk, files map[string]bool) error {
 	z := html.NewTokenizer(bytes.NewReader(page))
+	styles := make(map[string]bool)
 	var scripts int
 	for {
 		switch z.Next() {
@@ -83,10 +96,17 @@ func checkPage(page []byte, entry chunk, files map[string]bool) error {
 			if scripts != 1 || !bytes.Contains(page, []byte("<title>KiteHop</title>")) {
 				return errors.New("expected the KiteHop production page")
 			}
+			for _, css := range entry.CSS {
+				if !styles[css] {
+					return fmt.Errorf("page is missing stylesheet %q", css)
+				}
+			}
 			return nil
 		case html.StartTagToken, html.SelfClosingTagToken:
 			tok := z.Token()
-			var scriptFile string
+			// The tokenizer keeps the first occurrence of each attribute,
+			// matching the URL a browser will load.
+			var src, href, rel string
 			for _, a := range tok.Attr {
 				switch a.Key {
 				case "src", "href", "poster":
@@ -95,14 +115,21 @@ func checkPage(page []byte, entry chunk, files map[string]bool) error {
 						return fmt.Errorf("unexpected page dependency %q", a.Val)
 					}
 					if a.Key == "src" {
-						scriptFile = file
+						src = file
+					} else if a.Key == "href" {
+						href = file
 					}
+				case "rel":
+					rel = strings.ToLower(a.Val)
 				case "srcset":
 					return errors.New("unsupported page source set")
 				}
 			}
+			if tok.Data == "link" && slices.Contains(strings.Fields(rel), "stylesheet") {
+				styles[href] = true
+			}
 			if tok.Data == "script" {
-				if scriptFile != entry.File {
+				if src != entry.File {
 					return errors.New("page and Vite manifest have different entry points")
 				}
 				scripts++
@@ -144,21 +171,45 @@ func readWeb(root *os.Root, name string) ([]byte, error) {
 	return b, err
 }
 
-func copyWeb(src, dest string) error {
-	if st, err := os.Lstat(src); err != nil || !st.IsDir() {
-		return errors.New("expected a regular web build directory")
+// Pin each directory for both enumeration and reads. A replaced path
+// must not redirect one of those operations to a different build.
+func webDir(parent *os.Root, name string) (*os.Root, error) {
+	lstat, open := os.Lstat, os.OpenRoot
+	if parent != nil {
+		lstat, open = parent.Lstat, parent.OpenRoot
 	}
-	root, err := os.OpenRoot(src)
+	info, err := lstat(name)
+	if err != nil || !info.IsDir() {
+		return nil, fmt.Errorf("expected web build directory %q; rebuild with npm run build --prefix web", name)
+	}
+	root, err := open(name)
+	if err != nil {
+		return nil, err
+	}
+	if st, err := root.Stat("."); err != nil || !os.SameFile(info, st) {
+		root.Close()
+		return nil, fmt.Errorf("web build directory changed during packaging: %s", name)
+	}
+	return root, nil
+}
+
+func copyWeb(src, dest string) error {
+	root, err := webDir(nil, src)
 	if err != nil {
 		return err
 	}
 	defer root.Close()
-	for _, dir := range []string{".vite", "assets"} {
-		if st, err := root.Lstat(dir); err != nil || !st.IsDir() {
-			return errors.New("rebuild the web interface with npm run build --prefix web")
-		}
+	vite, err := webDir(root, ".vite")
+	if err != nil {
+		return err
 	}
-	b, err := readWeb(root, ".vite/manifest.json")
+	defer vite.Close()
+	assetDir, err := webDir(root, "assets")
+	if err != nil {
+		return err
+	}
+	defer assetDir.Close()
+	b, err := readWeb(vite, "manifest.json")
 	if err != nil {
 		return err
 	}
@@ -179,14 +230,14 @@ func copyWeb(src, dest string) error {
 	}
 	// An unknown output may be an untracked dependency. Never silently
 	// publish a bundle missing a new kind of resource.
-	entries, err := os.ReadDir(src)
+	entries, err := fs.ReadDir(root.FS(), ".")
 	if err != nil {
 		return err
 	}
 	if len(entries) != 3 {
 		return errors.New("unexpected files at the root of the web build")
 	}
-	assets, err := os.ReadDir(filepath.Join(src, "assets"))
+	assets, err := fs.ReadDir(assetDir.FS(), ".")
 	if err != nil {
 		return err
 	}
@@ -203,7 +254,7 @@ func copyWeb(src, dest string) error {
 		return err
 	}
 	for name := range files {
-		in, err := openWeb(root, name)
+		in, err := openWeb(assetDir, path.Base(name))
 		if err != nil {
 			return err
 		}

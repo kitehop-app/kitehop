@@ -103,7 +103,7 @@ func fixture(t *testing.T, target target) options {
 		must(t, write(filepath.Join(o.bin, name+target.suffix()), name))
 	}
 	must(t, write("LICENSE", "License text"))
-	must(t, write("web/dist/index.html", `<title>KiteHop</title><script src="/assets/index-A1.js"></script><link href="/assets/index-A2.css">`))
+	must(t, write("web/dist/index.html", `<title>KiteHop</title><script src="/assets/index-A1.js"></script><link rel="stylesheet" href="/assets/index-A2.css">`))
 	writeManifest(t, o, basicBuild())
 	for _, file := range []string{"index-A1.js", "index-A2.css", "index-A1.js.map", "notes.md"} {
 		must(t, write(filepath.Join(o.assets, "assets", file), file))
@@ -154,6 +154,13 @@ func TestInstallerLayout(t *testing.T) {
 					if !strings.Contains(setup, token) {
 						t.Fatalf("missing upgrade guard %q", token)
 					}
+				}
+				_, sources, ok := strings.Cut(setup, "[Files]")
+				sources, _, end := strings.Cut(sources, "[Icons]")
+				if !ok || !end || strings.Count(sources, `Source: "payload\kitehop-assets.txt"`) != 1 ||
+					!strings.Contains(sources, `Source: "payload\web\dist\*"`) ||
+					!strings.HasSuffix(strings.TrimSpace(sources), `Source: "payload\kitehop-assets.txt"; DestDir: "{app}"; Flags: ignoreversion`) {
+					t.Fatal("upgrade receipt must be the last file installed")
 				}
 				receipt := string(read(t, filepath.Join(root, "kitehop-assets.txt")))
 				if !strings.Contains(setup, fmt.Sprintf("%x", sha256.Sum256([]byte(receipt)))) || strings.Contains(setup, "@RECEIPT@") {
