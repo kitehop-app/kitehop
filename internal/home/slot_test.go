@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/kitehop-app/kitehop/internal/keystore"
@@ -17,9 +18,16 @@ import (
 type slotKeys struct {
 	values      map[string][]byte
 	blockDelete string
+	onSet       func(string)
 }
 
-func (k *slotKeys) Set(name string, b []byte) error { k.values[name] = b; return nil }
+func (k *slotKeys) Set(name string, b []byte) error {
+	k.values[name] = b
+	if k.onSet != nil {
+		k.onSet(name)
+	}
+	return nil
+}
 func (k *slotKeys) Get(name string) ([]byte, error) {
 	if b, ok := k.values[name]; ok {
 		return b, nil
@@ -154,7 +162,7 @@ func TestSlotPublication(t *testing.T) {
 		t.Fatal("lost switch or pending retirement")
 	}
 	n := 0
-	checkSlot(t, s.Archives(ctx, func(g Group, a *store.Archive) error {
+	checkSlot(t, s.Archives(ctx, active, func(g Group, a *store.Archive) error {
 		n++
 		rows, err := a.Devices(ctx)
 		checkSlot(t, err)
@@ -188,7 +196,7 @@ func TestSlotAbandon(t *testing.T) {
 	checkSlot(t, err)
 	defer s.Close()
 	defer h.Close()
-	if !s.HasCandidate() || s.Existing() != nil {
+	if !s.HasCandidate() || s.Existing() != nil || !s.RejoinPending() {
 		t.Fatal("unavailable candidate lost")
 	}
 	if _, err := s.Candidate(ctx); !errors.Is(err, ErrKey) {
@@ -211,5 +219,147 @@ func TestSlotAbandon(t *testing.T) {
 		if s.HasCandidate() || s.Existing() != nil || len(keys.values) != 3 {
 			t.Fatal("abandoned keys", len(keys.values))
 		}
+	}
+}
+
+func TestSlotInterruptedReservation(t *testing.T) {
+	for _, failure := range []string{"cancel creation", "index write"} {
+		t.Run(failure, func(t *testing.T) {
+			ctx := t.Context()
+			s, h, keys := createSlot(t)
+			attempt, cancel := context.WithCancel(ctx)
+			defer cancel()
+			var signing string
+			keys.onSet = func(name string) {
+				if !strings.HasPrefix(name, "device/") {
+					return
+				}
+				signing = name
+				if failure == "cancel creation" {
+					cancel()
+				} else {
+					// The reservation is durable. Fail only the write that
+					// would attach credential names to it.
+					checkSlot(t, s.index.Close())
+				}
+			}
+			_, err := s.Candidate(attempt)
+			keys.onSet = nil
+			if err == nil || signing == "" || !s.HasCandidate() || s.RejoinPending() || s.state.Next.Storage != "" {
+				t.Fatalf("interrupted initialization reported pending: %v", err)
+			}
+			if failure == "cancel creation" && !errors.Is(err, context.Canceled) {
+				t.Fatal(err)
+			}
+			dir := s.state.Next.Dir
+			if err := s.Abandon(ctx); !errors.Is(err, ErrState) || !s.HasCandidate() || len(keys.values) != 5 {
+				t.Fatalf("discarded incomplete reservation: %v", err)
+			}
+			if failure == "index write" {
+				checkSlot(t, h.Close())
+				checkSlot(t, s.Close())
+				s, h, err = OpenSlot(ctx, s.dir, keys)
+				checkSlot(t, err)
+			}
+			defer s.Close()
+			defer h.Close()
+			next, err := s.Candidate(ctx)
+			checkSlot(t, err)
+			if s.RejoinPending() || s.state.Next.Dir != dir || credential(next.state.Ref) != signing || len(keys.values) != 5 {
+				t.Fatal("retry did not reuse reserved credentials")
+			}
+			checkSlot(t, s.Abandon(ctx))
+			if len(keys.values) != 3 || keys.values[signing] != nil {
+				t.Fatal("abandoned reservation leaked credentials")
+			}
+		})
+	}
+}
+
+func TestInvalidCandidateRetiresWithoutRotation(t *testing.T) {
+	ctx := t.Context()
+	s, h, keys := createSlot(t)
+	defer s.Close()
+	defer h.Close()
+	next := stage(t, s, h)
+	discard := *s.state.Next
+	if !s.RejoinPending() {
+		t.Fatal("lost pending attempt")
+	}
+	keys.blockDelete = credential(discard.Signing)
+	err := next.WithEnrollment(true, func(_ *record.Key, p Pending) error {
+		wrong := p.Attempt
+		wrong.Commitment[0] ^= 1
+		if err := next.Invalid(ctx, wrong); !errors.Is(err, ErrState) {
+			t.Fatal("accepted wrong attempt", err)
+		}
+		canceled, cancel := context.WithCancel(ctx)
+		cancel()
+		if err := next.Invalid(canceled, p.Attempt); !errors.Is(err, context.Canceled) || !s.RejoinPending() {
+			t.Fatal("lost pending attempt on write failure", err)
+		}
+		return next.Invalid(ctx, p.Attempt)
+	})
+	if !errors.Is(err, ErrKey) || s.HasCandidate() || s.RejoinPending() || next.Key() != nil || len(keys.values) != 5 {
+		t.Fatalf("invalid identity not detached before cleanup: %v", err)
+	}
+	if _, waiting := next.Pending(); waiting || s.state.Retire == nil || *s.state.Retire != discard {
+		t.Fatal("lost durable retirement")
+	}
+	keys.blockDelete = ""
+	fresh := stage(t, s, h)
+	if fresh.state.Ref == discard.Signing || keys.values[credential(discard.Signing)] != nil || keys.values[discard.Storage] != nil {
+		t.Fatal("invalid credentials survived retry")
+	}
+	if err := next.Abandon(ctx); !errors.Is(err, ErrState) || s.Existing() != fresh || !s.RejoinPending() {
+		t.Fatal("stale candidate affected new attempt", err)
+	}
+	checkSlot(t, s.Abandon(ctx))
+	if len(keys.values) != 3 {
+		t.Fatal("extra signing credential")
+	}
+}
+
+func TestSuccessiveArchives(t *testing.T) {
+	ctx := t.Context()
+	s, active, keys := createSlot(t)
+	for range 2 {
+		next := stage(t, s, active)
+		finish(t, active, next)
+		if !s.RejoinPending() {
+			t.Fatal("lost unpublished admission")
+		}
+		checkSlot(t, s.Commit(ctx, active, next))
+		if err := s.Archives(ctx, active, func(Group, *store.Archive) error {
+			t.Fatal("retired reader saw a new archive")
+			return nil
+		}); !errors.Is(err, ErrState) {
+			t.Fatal(err)
+		}
+		checkSlot(t, active.Close())
+		active = next
+	}
+	checkSlot(t, active.Close())
+	checkSlot(t, s.Close())
+	if err := s.Archives(ctx, active, func(Group, *store.Archive) error { t.Fatal("opened a closed slot"); return nil }); !errors.Is(err, ErrState) {
+		t.Fatal(err)
+	}
+	s, active, err := OpenSlot(ctx, s.dir, keys)
+	checkSlot(t, err)
+	defer s.Close()
+	defer active.Close()
+	count := 0
+	checkSlot(t, s.Archives(ctx, active, func(_ Group, a *store.Archive) error {
+		g := s.state.History[count]
+		count++
+		rows, err := a.Devices(ctx)
+		checkSlot(t, err)
+		if len(rows) != count || keys.values[g.Storage] == nil || keys.values[credential(g.Signing)] != nil {
+			t.Fatal("archive or its credential was not retired correctly")
+		}
+		return nil
+	}))
+	if count != 2 || s.RejoinPending() {
+		t.Fatal("expected two archives and no pending admission")
 	}
 }

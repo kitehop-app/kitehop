@@ -227,7 +227,11 @@ func (s *Server) abandonRejoin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.n.AbandonRejoin(r.Context()); err != nil {
-		fail(w, "rejoin_failed")
+		if errors.Is(err, home.ErrState) {
+			fail(w, "rejoin_state")
+		} else {
+			fail(w, problem(err))
+		}
 		return
 	}
 	write(w, Result{})
@@ -275,6 +279,11 @@ func (s *Server) enroll(w http.ResponseWriter, r *http.Request, rejoin bool) {
 		u := &newUI{dialog: d}
 		err := u.enroll(attempt, in.Address, rejoin)
 		if rejoin {
+			// Discovery can end before dialing anyone. Invalidate even a
+			// token read during the search before reporting the result.
+			if s.n.ConsumeRejoinToken(s.n.RejoinToken()) {
+				s.events.notify(Event{Type: "devices"})
+			}
 			d.post(rejoinResult(u.out, err))
 		} else {
 			d.post(joinResult(u.out, err, attempt.Err()))

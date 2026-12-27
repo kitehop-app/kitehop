@@ -45,7 +45,9 @@ type Node struct {
 	changing   sync.Mutex // only one outgoing enrollment or identity change at a time
 	mu         sync.RWMutex
 	run        *runtime
-	generation chan struct{}
+	generation context.Context
+	retire     context.CancelFunc
+	readers    sync.WaitGroup // immutable archives can outlive one runtime, not the node
 	token      string
 	manual     []string
 	saved      []string
@@ -102,8 +104,9 @@ func Start(ctx context.Context, cfg Config) (*Node, error) {
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	n := &Node{ctx: ctx, cancel: cancel, done: make(chan struct{}), l: l, h: h, ui: cfg.PairUI,
-		slot: slot, generation: make(chan struct{}), token: rand.Text(),
+		slot: slot, token: rand.Text(),
 		manual: manual, saved: saved, events: make(chan Event, 256)}
+	n.generation, n.retire = context.WithCancel(ctx)
 	if !cfg.NoDiscovery {
 		n.browse = &discovery.Config{Port: uint16(l.Addr().(*net.TCPAddr).Port), Interface: cfg.Interface}
 	}
@@ -159,6 +162,7 @@ func (n *Node) serve() {
 	if r != nil {
 		r.stop()
 	}
+	n.readers.Wait()
 	n.err = errors.Join(n.err, n.h.Close(), n.slot.Close())
 	close(n.events)
 	close(n.done)
@@ -215,7 +219,7 @@ func (n *Node) prepare(ctx context.Context, h *home.Home) (*runtime, error) {
 		if n.ui != nil {
 			cfg.Handlers.Pair = r.server.Pair
 		}
-		r.syncer, err = syncer.New(ctx, cfg)
+		r.syncer, err = syncer.Prepare(ctx, cfg)
 	}
 	if err != nil {
 		return nil, err
@@ -230,6 +234,7 @@ func (n *Node) prepare(ctx context.Context, h *home.Home) (*runtime, error) {
 func (n *Node) startLocked(r *runtime, adder string) {
 	var candidates chan discovery.Event
 	if r.syncer != nil {
+		r.syncer.StartCleanup()
 		if adder != "" && len(n.manual) < wire.MaxCandidates && !slices.Contains(n.manual, adder) {
 			n.manual = append(n.manual, adder)
 		}

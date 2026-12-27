@@ -8,9 +8,11 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"testing"
 	"time"
 
+	"github.com/kitehop-app/kitehop/internal/discovery"
 	"github.com/kitehop-app/kitehop/internal/home"
 	"github.com/kitehop-app/kitehop/internal/node"
 	"github.com/kitehop-app/kitehop/internal/pair"
@@ -82,9 +84,9 @@ func TestRejoin(t *testing.T) {
 		}
 	}
 	call(t, d, "POST", "/init", Input{Name: "Desk"})
-	call(t, c, "POST", "/connect", Input{Address: d.Addr()})
-	enroll("/join", Input{})
+	enroll("/join", Input{Address: d.Addr()})
 	initial := status()
+	originalRequest := c.n.Bind(ctx)
 	if initial.Removed || initial.RejoinToken != "" {
 		t.Fatal("active device offered re-pairing")
 	}
@@ -150,6 +152,20 @@ func TestRejoin(t *testing.T) {
 	}
 	in.Prompt = updated.RejoinToken
 
+	// No addresses are saved or advertised. Even a canceled search that
+	// never dials anyone must not leave a reusable confirmation.
+	search, stopSearch := context.WithCancel(ctx)
+	defer stopSearch()
+	searching := requestStream(t, search, c, "POST", "/rejoin", in)
+	nextEvent(t, searching, "waiting")
+	during := status().RejoinToken
+	stopSearch()
+	c.joining.Lock()
+	c.joining.Unlock()
+	reject("/rejoin", in, "rejoin_state")
+	reject("/rejoin", Input{Prompt: during, Answer: "y"}, "rejoin_state")
+	in.Prompt = status().RejoinToken
+
 	// Start the request with the removed identity. Delay its last byte
 	// until there is a valid identity that would accept the message.
 	pr, pw := io.Pipe()
@@ -165,7 +181,17 @@ func TestRejoin(t *testing.T) {
 		t.Fatal(err)
 	}
 	watch := requestStream(t, ctx, c, "GET", "/events", Input{})
-	nextEvent(t, watch, "ready")
+	if got := nextEvent(t, watch, "ready").ID; got != removed.ID {
+		t.Fatalf("subscription belongs to %q, want %q", got, removed.ID)
+	}
+	// Try another conversation first. Its open window must not stop
+	// discovery or cause C to display the wrong pairing code.
+	other := testServer(t, ctx)
+	call(t, other, "POST", "/init", Input{Name: "Other"})
+	openStream(t, ctx, other, "/add")
+	c.events.discovered(discovery.Event{Kind: discovery.Found, Instance: "two", Addresses: []netip.AddrPort{
+		netip.MustParseAddrPort(other.Addr()), netip.MustParseAddrPort(d.Addr()),
+	}})
 	enroll("/rejoin", in)
 	if _, err := io.WriteString(pw, "}"); err != nil {
 		t.Fatal(err)
@@ -184,6 +210,22 @@ func TestRejoin(t *testing.T) {
 		t.Fatal("replacement not active")
 	}
 	reject("/rejoin", in, "rejoin_state")
+	// A request bound before the switch can reach the handler after it.
+	// Read through HTTP framing to EOF, not just the first JSON object.
+	retired := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c.archives(w, r.WithContext(originalRequest))
+	}))
+	defer retired.Close()
+	response, err := retired.Client().Get(retired.URL + "/archives")
+	if err != nil {
+		t.Fatal(err)
+	}
+	terminal, err := io.ReadAll(response.Body)
+	response.Body.Close()
+	var ended Event
+	if err != nil || json.Unmarshal(terminal, &ended) != nil || ended.Type != "error" || ended.Error != "expired" {
+		t.Fatalf("incomplete retired response: %v, %q", err, terminal)
+	}
 	call(t, c, "POST", "/messages", Input{Text: "after re-pairing"})
 	for _, dec := range []*json.Decoder{follow, watch} {
 		for {
@@ -209,6 +251,109 @@ func TestRejoin(t *testing.T) {
 			t.Fatalf("unexpectedly accepted %s %s", tc.method, tc.path)
 		}
 	}
+
+	// The reader stops consuming the first archive row. Closing the server
+	// must interrupt the write, including while the archive is still in use.
+	blocked := &blockedWriter{httptest.NewRecorder(), make(chan struct{}), make(chan struct{})}
+	finished := make(chan struct{})
+	go func() {
+		c.ServeHTTP(blocked, httptest.NewRequestWithContext(ctx, "GET", "/archives", nil))
+		close(finished)
+	}()
+	select {
+	case <-blocked.started:
+	case <-ctx.Done():
+		t.Fatal("archive writer did not start")
+	}
+	c.stop()
+	select {
+	case <-finished:
+	case <-ctx.Done():
+		t.Fatal("archive writer blocked shutdown")
+	}
+}
+
+type blockedWriter struct {
+	*httptest.ResponseRecorder
+	started, deadline chan struct{}
+}
+
+func (w *blockedWriter) Write([]byte) (int, error) {
+	select {
+	case <-w.started:
+	default:
+		close(w.started)
+	}
+	<-w.deadline
+	return 0, context.Canceled
+}
+
+func (w *blockedWriter) SetWriteDeadline(d time.Time) error {
+	// Only an immediate deadline should unblock a stalled writer at shutdown.
+	if !d.After(time.Now()) {
+		close(w.deadline)
+	}
+	return nil
+}
+
+type deadlineWriter struct {
+	*httptest.ResponseRecorder
+	deadlines chan time.Time
+}
+
+func (w *deadlineWriter) SetWriteDeadline(d time.Time) error {
+	w.deadlines <- d
+	return nil
+}
+
+func TestArchiveShutdownDuringGrace(t *testing.T) {
+	stop := make(chan struct{})
+	s := &Server{done: stop}
+	changed := make(chan struct{})
+	w := &deadlineWriter{httptest.NewRecorder(), make(chan time.Time, 2)}
+	defer s.watchArchive(w, t.Context(), changed)()
+	next := func() time.Time {
+		t.Helper()
+		select {
+		case d := <-w.deadlines:
+			return d
+		case <-time.After(2 * time.Second):
+			t.Fatal("missing write deadline")
+			return time.Time{}
+		}
+	}
+	before := time.Now()
+	close(changed)
+	if d := next(); d.Before(before.Add(time.Second)) {
+		t.Fatal("retirement skipped the grace period")
+	}
+	close(stop)
+	if d := next(); d.After(time.Now()) {
+		t.Fatal("shutdown did not interrupt the write")
+	}
+}
+
+func TestArchiveTerminalWriteInterrupted(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	s := testServer(t, ctx)
+	w := &blockedWriter{httptest.NewRecorder(), make(chan struct{}), make(chan struct{})}
+	finished := make(chan struct{})
+	go func() {
+		s.ServeHTTP(w, httptest.NewRequestWithContext(ctx, "GET", "/archives", nil))
+		close(finished)
+	}()
+	select {
+	case <-w.started:
+	case <-ctx.Done():
+		t.Fatal("terminal write did not start")
+	}
+	s.stop()
+	select {
+	case <-finished:
+	case <-ctx.Done():
+		t.Fatal("terminal write blocked shutdown")
+	}
 }
 
 func TestDiscardRetiredMessageEvents(t *testing.T) {
@@ -221,5 +366,135 @@ func TestDiscardRetiredMessageEvents(t *testing.T) {
 	e.notify(Event{Type: "refresh"})
 	if ev := <-ch; ev.Type != "refresh" {
 		t.Fatal("received retired event", ev)
+	}
+}
+
+// Interrupt the second exchange after the sponsor commits but before it
+// writes its reply. The HTTP client then has to resolve a real pending result.
+type interruptReply struct {
+	code   chan string
+	cancel context.CancelFunc
+}
+
+func (p *interruptReply) Input(ctx context.Context) (string, error) {
+	select {
+	case v := <-p.code:
+		return v, nil
+	case <-ctx.Done():
+		return "", ctx.Err()
+	}
+}
+func (p *interruptReply) ShowCode(v string)                   { p.code <- v }
+func (*interruptReply) Matched()                              {}
+func (*interruptReply) Confirm(context.Context) (bool, error) { return true, nil }
+func (p *interruptReply) Result(out pair.Outcome) {
+	if out.Status == pair.Added && out.Name == "Recovery" {
+		p.cancel()
+	}
+}
+
+func TestPendingRejoin(t *testing.T) {
+	for _, op := range []string{"resume", "abandon"} {
+		t.Run(op, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+			defer cancel()
+			attempt, interrupt := context.WithCancel(ctx)
+			defer interrupt()
+			ui := &interruptReply{make(chan string, 1), interrupt}
+			d, err := node.Start(ctx, node.Config{Dir: t.TempDir(), Keys: make(testKeys), NoDiscovery: true, Listen: "127.0.0.1:0", PairUI: ui})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer d.Stop()
+			c := testServer(t, ctx)
+			if _, err := d.CreateGroup(ctx, "Desk"); err != nil {
+				t.Fatal(err)
+			}
+			if err := d.OpenWindow(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if err := c.n.Join(ctx, d.Addr(), "Original", ui); err != nil {
+				t.Fatal(err)
+			}
+			original := c.n.ID()
+			ch, unsubscribe := c.events.subscribe()
+			defer unsubscribe()
+			await := func(ready func() bool) {
+				t.Helper()
+				for !ready() {
+					select {
+					case <-ch:
+					case <-ctx.Done():
+						t.Fatal("membership event missing")
+					}
+				}
+			}
+			await(func() bool {
+				for _, dev := range c.n.Devices() {
+					if dev.ID == d.ID() && dev.Online {
+						return true
+					}
+				}
+				return false
+			})
+			call(t, c, "POST", "/messages", Input{Text: "original history"})
+			if _, err := d.RemoveDevice(ctx, original); err != nil {
+				t.Fatal(err)
+			}
+			await(func() bool { return c.n.RejoinToken() != "" })
+			if err := d.OpenWindow(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if err := c.n.Rejoin(attempt, d.Addr(), "Recovery", ui); err == nil {
+				t.Fatal("expected interrupted reply")
+			}
+			var st Status
+			if err := call(t, c, "GET", "/status", Input{}).Decode(&st); err != nil || !st.Removed || !st.RejoinPending || st.RejoinToken == "" {
+				t.Fatal("missing pending status", err)
+			}
+			in := Input{Answer: "y", Prompt: st.RejoinToken, Address: d.Addr()}
+			checkFailure := func(ctx context.Context, path string, code int, want string) {
+				t.Helper()
+				b, err := json.Marshal(in)
+				if err != nil {
+					t.Fatal(err)
+				}
+				w := httptest.NewRecorder()
+				c.ServeHTTP(w, httptest.NewRequestWithContext(ctx, "POST", path, bytes.NewReader(b)))
+				var got Result
+				if w.Code != code || json.Unmarshal(w.Body.Bytes(), &got) != nil || got.Error != want {
+					t.Fatalf("expected %d %s, got %d %s", code, want, w.Code, w.Body)
+				}
+			}
+			checkFailure(ctx, "/rejoin", http.StatusConflict, "rejoin_pending")
+			in.Address = ""
+			if op == "abandon" {
+				// A canceled storage transaction leaves the previous attempt
+				// pending. It must not be reported as a new failed pairing.
+				stopped, stop := context.WithCancel(ctx)
+				stop()
+				checkFailure(stopped, "/rejoin/abandon", http.StatusInternalServerError, "storage")
+				if !c.n.RejoinPending() {
+					t.Fatal("failed abandon changed the pending result")
+				}
+				in.Prompt = c.n.RejoinToken()
+				call(t, c, "POST", "/rejoin/abandon", in)
+				if c.n.ID() != original || c.n.RejoinPending() {
+					t.Fatal("abandon changed the original identity or did not discard the candidate")
+				}
+				nextEvent(t, call(t, c, "GET", "/archives", Input{}), "done")
+				old := nextEvent(t, call(t, c, "GET", "/messages", Input{}), "message")
+				if old.Message.Text != "original history" {
+					t.Fatal("abandon changed history")
+				}
+				return
+			}
+			result := requestStream(t, ctx, c, "POST", "/rejoin", in)
+			nextEvent(t, result, "waiting")
+			joined := nextEvent(t, result, "joined")
+			if joined.Name != "Desk" || c.n.ID() == original || c.n.RejoinPending() || len(d.Devices()) != 3 {
+				t.Fatal("resume did not activate the previously admitted identity")
+			}
+		})
 	}
 }

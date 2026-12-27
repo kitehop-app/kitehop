@@ -161,6 +161,24 @@ func (s *Slot) HasCandidate() bool {
 	return s.state.Next != nil
 }
 
+// RejoinPending reads the slot and its candidate as one snapshot. A directory
+// reservation cannot have sent a confirmation. An initialized but unavailable
+// candidate might have one outstanding, so don't start another attempt.
+func (s *Slot) RejoinPending() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.lock == nil || s.state.Next == nil || s.state.Next.Storage == "" {
+		return false
+	}
+	h := s.candidate
+	if h == nil {
+		return true
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.state.Pending != nil || h.state.Group != nil
+}
+
 // Candidate reserves a stable random directory before creating any keys.
 // Once initialized, missing data is never interpreted as a new attempt.
 func (s *Slot) Candidate(ctx context.Context) (*Home, error) {
@@ -168,6 +186,9 @@ func (s *Slot) Candidate(ctx context.Context) (*Home, error) {
 	defer s.mu.Unlock()
 	if s.lock == nil {
 		return nil, ErrState
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	if s.candidate != nil {
 		return s.candidate, nil
@@ -197,6 +218,9 @@ func (s *Slot) Candidate(ctx context.Context) (*Home, error) {
 		}
 	}
 	g := *st.Next
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	h, err := s.open(ctx, g)
 	if err != nil {
 		return nil, err
@@ -205,13 +229,19 @@ func (s *Slot) Candidate(ctx context.Context) (*Home, error) {
 		g.Signing = h.state.Ref
 		g.Storage = h.db.StorageCredential()
 		st.Next = &g
-		if err := s.save(ctx, st); err != nil {
+		// Keep both credential names discoverable even if the caller
+		// cancels just after initialization. On a write error the original
+		// reservation remains intact and can be opened again.
+		if err := s.save(context.WithoutCancel(ctx), st); err != nil {
 			h.Close()
 			return nil, err
 		}
 	}
-	h.recovering = true
+	h.recovery = s
 	s.candidate = h
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	return h, nil
 }
 
@@ -280,17 +310,30 @@ func (s *Slot) archive(ctx context.Context, g generation) (*store.Archive, error
 }
 
 func (s *Slot) Abandon(ctx context.Context) error {
+	return s.discard(ctx, nil, nil)
+}
+
+// An operation on a specific Home must still own the current attempt.
+// Acquire the slot before the candidate, including from the enrollment callback.
+func (s *Slot) discard(ctx context.Context, expected *Home, invalid *Attempt) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	st := s.state
-	if s.lock == nil || st.Next == nil {
+	if s.lock == nil || st.Next == nil || st.Next.Storage == "" || expected != nil && expected != s.candidate {
 		return ErrState
 	}
 	discard := *st.Next
 	if h := s.candidate; h != nil {
 		h.mu.Lock()
 		defer h.mu.Unlock()
-		if h.enrolling {
+		if expected != nil && h.state.Pending == nil {
+			return ErrState
+		}
+		if invalid != nil {
+			if !h.enrolling || !invalid.Matches(h.state.Pending.Attempt) {
+				return ErrState
+			}
+		} else if h.enrolling {
 			return ErrBusy
 		}
 		discard.Signing = h.state.Ref
@@ -301,6 +344,7 @@ func (s *Slot) Abandon(ctx context.Context) error {
 	}
 	if h := s.candidate; h != nil {
 		s.candidate = nil
+		h.state.Pending = nil
 		h.key = nil
 		if err := h.Close(); err != nil {
 			return err
@@ -333,9 +377,14 @@ func (s *Slot) retire(ctx context.Context) error {
 	return s.save(ctx, st)
 }
 
-// Archives never holds the slot mutex across reads or user callbacks.
-func (s *Slot) Archives(ctx context.Context, visit func(Group, *store.Archive) error) error {
+// Bind the archive snapshot to the caller's active home in the same critical
+// section as Commit. Never hold the slot mutex across reads or user callbacks.
+func (s *Slot) Archives(ctx context.Context, active *Home, visit func(Group, *store.Archive) error) error {
 	s.mu.Lock()
+	if s.lock == nil || s.active != active {
+		s.mu.Unlock()
+		return ErrState
+	}
 	history, group := slices.Clone(s.state.History), s.state.Group
 	s.mu.Unlock()
 	for _, g := range history {

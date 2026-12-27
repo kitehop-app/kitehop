@@ -80,6 +80,8 @@ type Syncer struct {
 	events           chan Event
 	stop             context.CancelFunc
 	stopped          chan struct{}
+	ready            chan struct{}
+	start            sync.Once
 
 	commit sync.Mutex // Keep event order identical to message commit order.
 	mu     sync.Mutex
@@ -92,6 +94,17 @@ type Syncer struct {
 // group for the lifetime of the writer. Other link handlers are preserved.
 // ctx is for initialization only. Call Close to stop periodic cleanup.
 func New(ctx context.Context, cfg link.Config) (*Syncer, error) {
+	s, err := Prepare(ctx, cfg)
+	if err == nil {
+		s.StartCleanup()
+	}
+	return s, err
+}
+
+// Prepare verifies the store and installs handlers without allowing background
+// cleanup to reopen it while a replacement identity is being checkpointed.
+// Call StartCleanup once published, or Close if the change is aborted.
+func Prepare(ctx context.Context, cfg link.Config) (*Syncer, error) {
 	if cfg.Store == nil || cfg.Handlers.Sync != nil || cfg.Handlers.PrepareSync != nil {
 		return nil, errors.New("syncer: store and unused sync handlers required")
 	}
@@ -107,9 +120,15 @@ func New(ctx context.Context, cfg link.Config) (*Syncer, error) {
 		return nil, err
 	}
 	s.Links = m
+	s.ready = make(chan struct{})
 	ctx, s.stop = context.WithCancel(context.Background())
 	go func() {
 		defer close(s.stopped)
+		select {
+		case <-ctx.Done():
+			return
+		case <-s.ready:
+		}
 		t := time.NewTicker(time.Minute)
 		defer t.Stop()
 		for {
@@ -125,6 +144,8 @@ func New(ctx context.Context, cfg link.Config) (*Syncer, error) {
 	}()
 	return s, nil
 }
+
+func (s *Syncer) StartCleanup() { s.start.Do(func() { close(s.ready) }) }
 
 // Close waits for periodic cleanup and outstanding sends, including their
 // log reads. Stop Serve and Dial first so they can release blocked sends.

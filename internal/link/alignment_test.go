@@ -1,6 +1,7 @@
 package link
 
 import (
+	"bufio"
 	"context"
 	"encoding/binary"
 	"net"
@@ -13,6 +14,13 @@ import (
 	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 )
+
+type bufferedPeer struct {
+	net.Conn
+	writer *bufio.Writer
+}
+
+func (p bufferedPeer) Write(b []byte) (int, error) { return p.writer.Write(b) }
 
 func TestAlignmentWithBlockedHandler(t *testing.T) {
 	for _, overflow := range []bool{false, true} {
@@ -48,8 +56,16 @@ func TestAlignmentWithBlockedHandler(t *testing.T) {
 		if overflow {
 			n++
 		}
+		// Keep all n frames, but avoid two TLS writes per tiny packet
+		// while the server waits for the first device page.
+		buf := bufio.NewWriter(e.conn)
+		burst := *e
+		burst.stream = wire.New(bufferedPeer{e.conn, buf}, wire.Sync, 3*time.Second)
 		for range n {
-			e.write(signal(pb.Signal_SIGNAL_END))
+			burst.write(signal(pb.Signal_SIGNAL_END))
+		}
+		if err := buf.Flush(); err != nil {
+			t.Fatal(err)
 		}
 		if overflow {
 			e.wantError(wire.Limit)

@@ -3,9 +3,11 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"net/netip"
 	"os"
 	"os/exec"
@@ -502,6 +504,7 @@ func TestCLI(t *testing.T) {
 	}
 	a.call(t, "", "stop")
 	t.Run("rejoin", func(t *testing.T) { testRejoin(t, bin) })
+	t.Run("pending rejoin", func(t *testing.T) { testPendingRejoin(t, bin) })
 }
 
 func testRejoin(t *testing.T, bin string) {
@@ -543,6 +546,11 @@ func testRejoin(t *testing.T, bin string) {
 	d.call(t, "", "send", "from-desk")
 	c.call(t, "", "connect", addr)
 	eventually(t, "C removed", func() bool { return c.status(t).Removed })
+	for _, op := range []string{"add", "join"} {
+		if _, err := c.exec("", op); err == nil || !strings.Contains(err.Error(), "This computer was removed") || !strings.Contains(err.Error(), "kitehop rejoin") {
+			t.Fatal("missing recovery guidance", op, err)
+		}
+	}
 	before := c.call(t, "", "log")
 	if !strings.Contains(before, "local-only") || strings.Contains(before, "from-desk") {
 		t.Fatal(before)
@@ -587,5 +595,70 @@ func testRejoin(t *testing.T, bin string) {
 	_, oldText, ok := strings.Cut(before, "  ")
 	if !ok || c.call(t, "", "log", "--archived") != oldText || c.status(t).ID != after.ID || c.call(t, "", "copy") != "new-message" {
 		t.Fatal("archive or active history changed across restart")
+	}
+}
+
+// Run the command against a local service with an unresolved attempt. No
+// second pairing or code prompt is allowed while resuming that attempt.
+func testPendingRejoin(t *testing.T, bin string) {
+	c := newComputer(t, bin)
+	lock, err := serviceLock(c.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	ln, err := listen(c.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	actions := make(chan string, 10)
+	server := http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		out := json.NewEncoder(w)
+		if r.Method == "GET" && r.URL.Path == "/status" {
+			out.Encode(api.Status{ID: "old", Version: "dev", Grouped: true, Removed: true, RejoinPending: true, RejoinToken: "previous"})
+			return
+		}
+		var in api.Input
+		if r.Method != "POST" || json.NewDecoder(r.Body).Decode(&in) != nil || in != (api.Input{Prompt: "previous", Answer: "y"}) {
+			http.Error(w, "invalid request", 400)
+			t.Error("missing or incorrect consent")
+			return
+		}
+		actions <- r.URL.Path
+		switch r.URL.Path {
+		case "/rejoin":
+			out.Encode(api.Event{Type: "waiting"})
+			out.Encode(api.Event{Type: "joined", Name: "Desk"})
+		case "/rejoin/abandon":
+			out.Encode(api.Result{})
+		default:
+			http.Error(w, "unexpected request", 400)
+		}
+	})}
+	defer server.Close()
+	go server.Serve(ln)
+	for _, args := range [][]string{{"add"}, {"join"}, {"rejoin", "desk.local"}} {
+		if _, err := c.exec("y\n", args...); err == nil || !strings.Contains(err.Error(), "kitehop rejoin --abandon") {
+			t.Fatal("missing pending guidance", args, err)
+		}
+	}
+	if _, err := c.exec("n\n", "rejoin", "--abandon"); err == nil || len(actions) != 0 {
+		t.Fatal("unconfirmed operation reached the service", err)
+	}
+	p := c.start(t, "rejoin")
+	p.expect(t, "Resume the previous pairing")
+	p.enter(t, "y")
+	p.wait(t, 0)
+	p.expect(t, "Checking the previous pairing result")
+	p.expect(t, "Connected to Desk.")
+	if len(actions) != 1 || <-actions != "/rejoin" || strings.Contains(p.text(), "Pairing code:") {
+		t.Fatal("unexpected resume", p.text())
+	}
+	p = c.start(t, "rejoin", "--abandon")
+	p.expect(t, "Check kitehop devices")
+	p.enter(t, "y")
+	p.wait(t, 0)
+	if len(actions) != 1 || <-actions != "/rejoin/abandon" {
+		t.Fatal("unexpected abandon", p.text())
 	}
 }

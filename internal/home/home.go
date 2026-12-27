@@ -67,14 +67,14 @@ type state struct {
 }
 
 type Home struct {
-	mu         sync.Mutex
-	db         *store.Store
-	lock       *os.File
-	keys       keystore.Store
-	key        *record.Key
-	state      state
-	enrolling  bool
-	recovering bool
+	mu        sync.Mutex
+	db        *store.Store
+	lock      *os.File
+	keys      keystore.Store
+	key       *record.Key
+	state     state
+	enrolling bool
+	recovery  *Slot // set before exposing a candidate, immutable thereafter
 }
 
 // Open holds an exclusive process lock. Thus an unfinished admission on disk

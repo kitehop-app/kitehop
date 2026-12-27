@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -75,16 +76,26 @@ func TestRejoinIsScopedToOneConversation(t *testing.T) {
 	active := b.device
 	old, addr := active.ID(), active.Addr()
 	original := active.Bind(ctx)
+	if active.RejoinToken() != "" {
+		t.Fatal("token for current member")
+	}
 	if err := active.Rejoin(ctx, b.host.Addr(), "Phone", &recoveryUI{}); !errors.Is(err, home.ErrState) {
 		t.Fatalf("active member offered recovery: %v", err)
 	}
 	b.revoke(t)
+	firstToken := active.RejoinToken()
+	if firstToken == "" {
+		t.Fatal("no confirmation token")
+	}
 	wrong := a.window(t)
 	if err := active.Rejoin(ctx, a.host.Addr(), "Phone", wrong); !errors.Is(err, node.ErrRejoinPeer) || len(wrong.code) > 0 {
 		t.Fatalf("accepted different conversation: %v", err)
 	}
 	if len(a.host.Devices()) != 2 {
 		t.Fatal("wrong destination admitted an identity")
+	}
+	if active.RejoinToken() == firstToken {
+		t.Fatal("attempt reused confirmation token")
 	}
 	ui := b.window(t)
 	ui.refuse = true
@@ -110,6 +121,17 @@ func TestRejoinIsScopedToOneConversation(t *testing.T) {
 		t.Fatalf("unexpected replacement: %+v", ui.out)
 	}
 	wait(t, "new connection", func() bool { return deviceOnline(b.host, active) })
+	if active.RejoinToken() != "" {
+		t.Fatal("token remains after recovery")
+	}
+	select {
+	case <-active.Changed(original):
+	default:
+		t.Fatal("active request was not retired")
+	}
+	if err := active.ArchivedHistory(original, func(node.Message) error { return nil }); !errors.Is(err, net.ErrClosed) {
+		t.Fatalf("stale access to empty archive: %v", err)
+	}
 	if _, err := active.SendText(original, "stale"); !errors.Is(err, net.ErrClosed) {
 		t.Fatalf("stale write: %v", err)
 	}
@@ -222,4 +244,99 @@ func TestRejoinWithOfflineSponsor(t *testing.T) {
 	if !device(c.device, old).Removed {
 		t.Fatal("revoked identity restored")
 	}
+}
+
+// Fail only the local publication check, after the host has admitted a new
+// key. Admission must be resumable without a second pairing window.
+type unavailableKeys struct {
+	keys
+	refuse atomic.Bool
+}
+
+func (k *unavailableKeys) Get(name string) ([]byte, error) {
+	if k.refuse.Load() {
+		return nil, home.ErrKey
+	}
+	return k.keys.Get(name)
+}
+
+func TestRejoinInterruptedPublication(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	a, b := config(t), config(t)
+	vault := &unavailableKeys{keys: make(keys)}
+	b.Keys = vault
+	c := chat{start(t, a), start(t, b), a, b}
+	_, err := c.host.CreateGroup(ctx, "Desk")
+	check(t, err)
+	check(t, c.host.OpenWindow(ctx))
+	check(t, c.device.Join(ctx, c.host.Addr(), "Phone", a.PairUI.(*prompts)))
+	_, err = c.host.SendText(ctx, "local history")
+	check(t, err)
+	wait(t, "initial message", func() bool { return len(history(t, c.device)) == 1 })
+	oldID := c.device.ID()
+	c.revoke(t)
+	ui := c.window(t)
+	ui.onAdded = func() { vault.refuse.Store(true) }
+	err = c.device.Rejoin(ctx, c.host.Addr(), "Phone", ui)
+	vault.refuse.Store(false)
+	if !errors.Is(err, home.ErrKey) || ui.out.Status != pair.Waiting || !c.device.RejoinPending() || c.device.ID() != oldID {
+		t.Fatalf("interrupted publication: %v %+v", err, ui.out)
+	}
+	if len(history(t, c.device)) != 1 || len(archived(t, c.device)) != 0 {
+		t.Fatal("failure archived existing history")
+	}
+	check(t, c.device.Stop())
+	c.device = start(t, b)
+	if !c.device.RejoinPending() || c.device.ID() != oldID {
+		t.Fatal("startup changed identity")
+	}
+	check(t, c.device.Rejoin(ctx, "", "Phone", ui))
+	if ui.out.Status != pair.Joined || len(c.host.Devices()) != 3 || c.device.ID() == oldID {
+		t.Fatal("wrong replacement")
+	}
+	wait(t, "resume dials original peer", func() bool { return deviceOnline(c.device, c.host) })
+	if got := archived(t, c.device); len(got) != 1 || got[0].Item.GetText() != "local history" {
+		t.Fatal("missing local history")
+	}
+
+	// Stop must cancel the reader, but cannot return until even a blocked
+	// visitor has finished using the archived database.
+	bound := c.device.Bind(ctx)
+	entered, release := make(chan struct{}), make(chan struct{})
+	read, stopped := make(chan error, 1), make(chan error, 1)
+	go func() {
+		read <- c.device.ArchivedHistory(bound, func(node.Message) error {
+			close(entered)
+			select {
+			case <-release:
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+			return nil
+		})
+	}()
+	select {
+	case <-entered:
+	case err := <-read:
+		t.Fatalf("archive did not reach visitor: %v", err)
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	go func() { stopped <- c.device.Stop() }()
+	select {
+	case <-c.device.Changed(bound):
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	select {
+	case <-stopped:
+		t.Fatal("stopped with open archive visitor")
+	case <-time.After(25 * time.Millisecond):
+	}
+	close(release)
+	if err := <-read; !errors.Is(err, context.Canceled) && !errors.Is(err, net.ErrClosed) {
+		t.Fatalf("read after stop: %v", err)
+	}
+	check(t, <-stopped)
 }

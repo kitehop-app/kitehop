@@ -21,39 +21,46 @@ type generationKey struct{}
 func (n *Node) Bind(ctx context.Context) context.Context {
 	n.mu.RLock()
 	defer n.mu.RUnlock()
-	return context.WithValue(ctx, generationKey{}, n.generation)
+	return context.WithValue(ctx, generationKey{}, n.generation.Done())
 }
 
 func (n *Node) Changed(ctx context.Context) <-chan struct{} {
-	ch, _ := ctx.Value(generationKey{}).(chan struct{})
+	ch, _ := ctx.Value(generationKey{}).(<-chan struct{})
 	return ch
 }
 
 // Caller holds mu.
 func (n *Node) stale(ctx context.Context) bool {
 	ch := n.Changed(ctx)
-	return ch != nil && ch != n.generation
+	return ch != nil && ch != n.generation.Done()
 }
 
 func (n *Node) RejoinToken() string {
 	n.mu.RLock()
 	defer n.mu.RUnlock()
+	return n.tokenLocked()
+}
+
+func (n *Node) tokenLocked() string {
 	if n.run == nil || n.run.syncer == nil || !n.run.links.Members().Removed[n.h.Key().ID()] {
 		return ""
 	}
 	return n.token
 }
 
-func (n *Node) RejoinPending() bool {
-	h := n.slot.Existing()
-	if h == nil {
-		// An unreadable candidate must not start another attempt.
-		return n.slot.HasCandidate()
+// ConsumeRejoinToken also covers cancellation during discovery, before any
+// network attempt has had a chance to change the candidate state.
+func (n *Node) ConsumeRejoinToken(token string) bool {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if token == "" || token != n.tokenLocked() {
+		return false
 	}
-	_, waiting := h.Pending()
-	_, joined := h.Group()
-	return waiting || joined
+	n.token = rand.Text()
+	return true
 }
+
+func (n *Node) RejoinPending() bool { return n.slot.RejoinPending() }
 
 // The peer's admission and this device's change of identity are separate
 // commits. Do not report success to the caller before the latter.
@@ -203,8 +210,8 @@ func (n *Node) activate(ctx context.Context, old *runtime, h *home.Home, address
 	}
 	// Nothing after the durable switch may roll back to the revoked key.
 	n.mu.Lock()
-	close(n.generation)
-	n.generation = make(chan struct{})
+	n.retire()
+	n.generation, n.retire = context.WithCancel(n.ctx)
 	n.h = h
 	n.saved, n.manual = nil, nil
 	out.Status = pair.Joined
@@ -227,10 +234,20 @@ func (n *Node) activate(ctx context.Context, old *runtime, h *home.Home, address
 // ArchivedHistory reads only closed histories. Each uses the membership
 // snapshot that determined visibility before the identity was replaced.
 func (n *Node) ArchivedHistory(ctx context.Context, visit func(Message) error) error {
-	if n.ctx.Err() != nil {
+	n.mu.RLock()
+	if n.ctx.Err() != nil || n.run == nil || n.stale(ctx) {
+		n.mu.RUnlock()
 		return net.ErrClosed
 	}
-	return n.slot.Archives(ctx, func(group home.Group, archive *store.Archive) error {
+	generation, active := n.generation, n.h
+	n.readers.Add(1)
+	n.mu.RUnlock()
+	defer n.readers.Done()
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stop := context.AfterFunc(generation, cancel)
+	defer stop()
+	err := n.slot.Archives(ctx, active, func(group home.Group, archive *store.Archive) error {
 		rows, err := archive.Devices(ctx)
 		if err != nil {
 			return err
@@ -250,10 +267,10 @@ func (n *Node) ArchivedHistory(ctx context.Context, visit func(Message) error) e
 			}
 			for _, row := range page {
 				select {
-				case <-n.Changed(ctx):
+				case <-generation.Done():
 					return net.ErrClosed
-				case <-n.ctx.Done():
-					return net.ErrClosed
+				case <-ctx.Done():
+					return ctx.Err()
 				default:
 				}
 				m, err := message(row, set.Members.Removed[row.Author])
@@ -267,4 +284,8 @@ func (n *Node) ArchivedHistory(ctx context.Context, visit func(Message) error) e
 			}
 		}
 	})
+	if generation.Err() != nil || errors.Is(err, home.ErrState) {
+		return net.ErrClosed
+	}
+	return err
 }

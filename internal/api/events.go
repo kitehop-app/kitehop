@@ -209,7 +209,8 @@ func (s *Server) watch(w http.ResponseWriter, r *http.Request) {
 	ch, cancel := s.events.subscribe()
 	defer cancel()
 	send := s.readStream(w, r.Context())
-	if send(Event{Type: "ready"}) != nil {
+	// Let a connecting client match this subscription to its first status.
+	if send(Event{Type: "ready", ID: id(s.n.ID())}) != nil {
 		return
 	}
 	for {

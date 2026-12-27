@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
+	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -107,15 +108,55 @@ func (s *Server) archives(w http.ResponseWriter, r *http.Request) {
 		fail(w, "input")
 		return
 	}
+	changed := s.n.Changed(r.Context())
+	defer s.watchArchive(w, r.Context(), changed)()
 	send := s.readStream(w, r.Context())
 	err := s.n.ArchivedHistory(r.Context(), func(m node.Message) error {
 		return send(messageEvent(m))
 	})
-	if err != nil {
-		send(Event{Type: "error", Error: problem(err)})
-		return
+
+	// Payloads are pinned to the old identity. The final frame carries
+	// no payload and must not be dropped when that identity retires.
+	end := Event{Type: "done"}
+	select {
+	case <-changed:
+		err = net.ErrClosed
+	default:
 	}
-	send(Event{Type: "done"})
+	if errors.Is(err, net.ErrClosed) {
+		end = Event{Type: "error", Error: "expired"}
+	} else if err != nil {
+		end = Event{Type: "error", Error: problem(err)}
+	}
+	streaming(w)(end)
+}
+
+// A stopped reader can block even the last Flush. Give a healthy response
+// time to finish on retirement, but always interrupt shutdown immediately.
+func (s *Server) watchArchive(w http.ResponseWriter, ctx context.Context, changed <-chan struct{}) func() {
+	done, stopped := make(chan struct{}), make(chan struct{})
+	c := http.NewResponseController(w)
+	go func() {
+		defer close(stopped)
+		for {
+			select {
+			case <-done:
+				return
+			case <-s.done:
+			case <-ctx.Done():
+			case <-changed:
+				_ = c.SetWriteDeadline(time.Now().Add(time.Second))
+				changed = nil
+				continue
+			}
+			_ = c.SetWriteDeadline(time.Now())
+			return
+		}
+	}()
+	return func() {
+		close(done)
+		<-stopped
+	}
 }
 
 func (s *Server) messages(w http.ResponseWriter, r *http.Request) {
