@@ -1,0 +1,41 @@
+name: Android sample
+
+on:
+  pull_request:
+    paths:
+      - 'mobile/android/**'
+      - 'mobile/core/**'
+      - 'mobile/bind.sh'
+      - '.github/workflows/android-sample.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  sample:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version-file: go.mod
+      - name: Check installed Android tools
+        run: |
+          test -s "$ANDROID_HOME/licenses/android-sdk-license"
+          test -s "$ANDROID_HOME/platforms/android-36/android.jar"
+          test -d "$ANDROID_HOME/build-tools/36.0.0"
+          test -s "$ANDROID_NDK_HOME/source.properties"
+          gradle --version
+      - name: Bind the Go core
+        run: mobile/bind.sh android
+      - name: Verify the Android app and instrumentation package
+        run: |
+          gradle -p mobile/android --no-daemon :checks:run assembleDebug assembleDebugAndroidTest
+          apk=$(find mobile/android/build/outputs/apk/debug -name '*.apk' -print -quit)
+          test -s "$apk"
+          unzip -Z1 "$apk" > "$RUNNER_TEMP/contents.txt"
+          grep -Fx 'lib/arm64-v8a/libgojni.so' "$RUNNER_TEMP/contents.txt"
