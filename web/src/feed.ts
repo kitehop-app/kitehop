@@ -1,0 +1,127 @@
+import type {Message, Status} from './api'
+
+interface View {
+  status: (value?: Status) => void
+  history: (id?: string, items?: Message[]) => void
+  error: (reason: unknown) => void
+}
+
+// Subscribe before taking the history snapshot so a concurrent deletion
+// cannot be missed. A refresh replaces the whole snapshot after overflow.
+export function startFeed(archive: boolean, api: typeof import('./api'), view: View) {
+  const owner = new AbortController()
+  let frame = 0
+  function fail(reason: unknown) {
+    if (owner.signal.aborted) return
+    owner.abort()
+    view.error(reason)
+  }
+  function connect() {
+    const feeds = new AbortController()
+    const signal = AbortSignal.any([feeds.signal, owner.signal])
+    let reader: AbortController | undefined
+    let snapshot: Status | undefined
+    let ready = false
+    let rows: Message[] = []
+    const deleted = new Set<string>()
+    const publish = () => {
+      if (ready && !frame) frame = requestAnimationFrame(() => {
+        frame = 0
+        if (!signal.aborted && snapshot) view.history(snapshot.id, rows.slice())
+      })
+    }
+    async function messages(read: AbortSignal) {
+      const endpoint = archive ? 'archives' : 'messages?follow=true'
+      for await (const e of api.stream(endpoint, read)) {
+        if (read.aborted) return
+        if (e.type === 'done' || e.type === 'ready') {
+          ready = true
+          publish()
+          if (e.type === 'done') return
+        }
+        const m = e.message
+        if (!m || deleted.has(m.id)) continue
+        // Offline peers can deliver older messages after the live feed starts.
+        let lo = ready ? 0 : rows.length, hi = rows.length
+        while (lo < hi) {
+          const mid = Math.floor((lo + hi) / 2)
+          const prev = rows[mid]
+          if (prev.time_ms < m.time_ms || (prev.time_ms === m.time_ms && prev.id < m.id)) lo = mid + 1
+          else hi = mid
+        }
+        rows.splice(lo, 0, m)
+        if (ready) publish()
+      }
+    }
+    function retire() {
+      feeds.abort()
+      cancelAnimationFrame(frame)
+      frame = 0
+      view.history()
+      view.status(undefined)
+    }
+    function disconnected(reason: unknown) {
+      if (signal.aborted) return
+      // Either stream can close first. Stop both, including in-flight
+      // status requests, and clear the old identity before asking again.
+      retire()
+      if (!(reason instanceof api.StreamEnded) || !snapshot) {
+        fail(reason)
+        return
+      }
+      const previous = snapshot
+      void api.get<Status>('status', owner.signal).then(next => {
+        if (owner.signal.aborted) return
+        if (next.id === previous.id && next.grouped === previous.grouped) {
+          fail(reason)
+          return
+        }
+        // The new subscription takes its own snapshot after its ready
+        // event so deletions between the two connections cannot be lost.
+        connect()
+      }).catch(fail)
+    }
+    async function watch() {
+      for await (const e of api.stream('events', signal)) {
+        if (signal.aborted) return
+        if (!archive && e.type === 'deleted' && e.id) {
+          deleted.add(e.id)
+          rows = rows.filter(m => m.id !== e.id)
+          publish()
+        }
+        if (!['ready', 'refresh', 'devices'].includes(e.type)) continue
+        const next = await api.get<Status>('status', signal)
+        if (signal.aborted) return
+        if (snapshot && snapshot.id !== next.id) {
+          // The old subscription was bound to another identity. Its EOF
+          // might still be queued behind this status response.
+          retire()
+          connect()
+          return
+        }
+        view.status(next)
+        if (snapshot?.id !== next.id || snapshot.grouped !== next.grouped || e.type === 'refresh') {
+          reader?.abort()
+          cancelAnimationFrame(frame)
+          frame = 0
+          ready = false
+          rows = []
+          deleted.clear()
+          view.history()
+          if (next.grouped || archive) {
+            reader = new AbortController()
+            const read = AbortSignal.any([signal, reader.signal])
+            void messages(read).catch(err => { if (!read.aborted) disconnected(err) })
+          } else {ready = true; publish()}
+        }
+        snapshot = next
+      }
+    }
+    void watch().catch(disconnected)
+  }
+  connect()
+  return () => {
+    owner.abort()
+    cancelAnimationFrame(frame)
+  }
+}
