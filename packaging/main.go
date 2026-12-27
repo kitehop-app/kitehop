@@ -14,7 +14,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime/debug"
-	"strings"
 )
 
 type options struct {
@@ -267,82 +266,4 @@ func copyFile(src, dest string, mode os.FileMode) error {
 	}
 	_, err = io.Copy(out, in)
 	return errors.Join(err, out.Close())
-}
-
-// This target accepts the two entry bundles emitted by the current Vite
-// build. Refuse additional generated files so a changed layout can't ship
-// without the matching assets. Source maps and notes aren't runtime files.
-var pageRefs = regexp.MustCompile(`(?i)\b(?:href|src|srcset|poster)\s*=`)
-var scriptImports = regexp.MustCompile(`(?:^|[^.$\w])import\s*[({"'*]|\bfrom\s*["']\.`)
-var styleRefs = regexp.MustCompile(`(?i)@import\b|\burl\s*\(\s*["']?([^\s)"']*)`)
-var entryName = regexp.MustCompile(`^index-[a-zA-Z0-9_-]+\.(js|css)$`)
-
-func externalAsset(name string, data []byte) bool {
-	if filepath.Ext(name) == ".js" {
-		return scriptImports.Match(data)
-	}
-	for _, match := range styleRefs.FindAllSubmatch(data, -1) {
-		ref := strings.ToLower(string(match[1]))
-		if !strings.HasPrefix(ref, "data:") && !strings.HasPrefix(ref, "#") {
-			return true
-		}
-	}
-	return false
-}
-
-func copyWeb(src, dest string) error {
-	root, err := os.ReadDir(src)
-	if err != nil {
-		return err
-	}
-	if len(root) != 2 {
-		return errors.New("unexpected files in web build, rebuild in a clean directory")
-	}
-	index := filepath.Join(src, "index.html")
-	if err := regular(index); err != nil {
-		return err
-	}
-	page, err := os.ReadFile(index)
-	if err != nil {
-		return err
-	}
-	if !strings.Contains(string(page), "<title>KiteHop</title>") {
-		return errors.New("expected the KiteHop production page")
-	}
-	if len(pageRefs.FindAll(page, 3)) != 2 {
-		return errors.New("expected one script and one stylesheet on the production page")
-	}
-	dir := filepath.Join(src, "assets")
-	if st, err := os.Lstat(dir); err != nil || !st.IsDir() {
-		return errors.New("expected a regular Vite assets directory")
-	}
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return err
-	}
-	for _, entry := range entries {
-		name := entry.Name()
-		if !entry.Type().IsRegular() || (!entryName.MatchString(name) && filepath.Ext(name) != ".map" && filepath.Ext(name) != ".md") {
-			return fmt.Errorf("unsupported asset %q", name)
-		}
-	}
-	for _, ref := range []string{`src="/assets/(index-[a-zA-Z0-9_-]+\.js)"`, `href="/assets/(index-[a-zA-Z0-9_-]+\.css)"`} {
-		matches := regexp.MustCompile(ref).FindAllSubmatch(page, -1)
-		if len(matches) != 1 {
-			return errors.New("rebuild the web interface with npm run build --prefix web")
-		}
-		name := string(matches[0][1])
-		copied := filepath.Join(dest, "assets", name)
-		if err := copyFile(filepath.Join(dir, name), copied, 0o644); err != nil {
-			return err
-		}
-		data, err := os.ReadFile(copied)
-		if err != nil {
-			return err
-		}
-		if externalAsset(name, data) {
-			return fmt.Errorf("unsupported additional web dependency in %s", name)
-		}
-	}
-	return os.WriteFile(filepath.Join(dest, "index.html"), page, 0o644)
 }

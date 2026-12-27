@@ -2,8 +2,11 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"image/png"
 	"os"
 	"os/exec"
@@ -80,6 +83,17 @@ func read(t *testing.T, path string) []byte {
 	return data
 }
 
+func basicBuild() map[string]chunk {
+	return map[string]chunk{"index.html": {File: "assets/index-A1.js", IsEntry: true, CSS: []string{"assets/index-A2.css"}}}
+}
+
+func writeManifest(t *testing.T, o options, m map[string]chunk) {
+	t.Helper()
+	b, err := json.Marshal(m)
+	must(t, err)
+	must(t, write(filepath.Join(o.assets, ".vite", "manifest.json"), string(b)))
+}
+
 func fixture(t *testing.T, target target) options {
 	t.Helper()
 	root := t.TempDir()
@@ -89,8 +103,9 @@ func fixture(t *testing.T, target target) options {
 		must(t, write(filepath.Join(o.bin, name+target.suffix()), name))
 	}
 	must(t, write("LICENSE", "License text"))
-	must(t, write("web/dist/index.html", `<title>KiteHop</title><script src="/assets/index-A1.js"></script><link href="/assets/index-A2.css">`))
-	for _, file := range []string{"index-A1.js", "index-A2.css", "index-stale.js", "index-A1.js.map", "notes.md"} {
+	must(t, write("web/dist/index.html", `<title>KiteHop</title><script src="/assets/index-A1.js"></script><link rel="stylesheet" href="/assets/index-A2.css">`))
+	writeManifest(t, o, basicBuild())
+	for _, file := range []string{"index-A1.js", "index-A2.css", "index-A1.js.map", "notes.md"} {
 		must(t, write(filepath.Join(o.assets, "assets", file), file))
 	}
 	return o
@@ -132,10 +147,31 @@ func TestInstallerLayout(t *testing.T) {
 				if strings.Contains(setup, "filesandordirs") || strings.Contains(setup, "CloseApplications=force") || strings.Contains(setup, "[UninstallDelete]") {
 					t.Fatal("unexpected destructive installer operation")
 				}
-				for _, ext := range []string{"js", "css"} {
-					if !strings.Contains(setup, `Type: files; Name: "{app}\web\dist\assets\index-*.`+ext+`"; Check: ExistingInstall`) {
-						t.Fatalf("missing upgrade cleanup for %s", ext)
+				if strings.Contains(setup, "[InstallDelete]") || strings.Contains(setup, "index-*") {
+					t.Fatal("must not clean up web files by wildcard")
+				}
+				for _, token := range []string{"kitehop-assets.txt", "ssPostInstall", "GetSHA256OfFile(Path)", "not IsCurrent(Name, Installed)", "not SafeTree"} {
+					if !strings.Contains(setup, token) {
+						t.Fatalf("missing upgrade guard %q", token)
 					}
+				}
+				_, sources, ok := strings.Cut(setup, "[Files]")
+				sources, _, end := strings.Cut(sources, "[Icons]")
+				if !ok || !end || strings.Count(sources, `Source: "payload\kitehop-assets.txt"`) != 1 ||
+					!strings.Contains(sources, `Source: "payload\web\dist\*"`) ||
+					!strings.HasSuffix(strings.TrimSpace(sources), `Source: "payload\kitehop-assets.txt"; DestDir: "{app}"; Flags: ignoreversion`) {
+					t.Fatal("upgrade receipt must be the last file installed")
+				}
+				receipt := string(read(t, filepath.Join(root, "kitehop-assets.txt")))
+				if !strings.Contains(setup, fmt.Sprintf("%x", sha256.Sum256([]byte(receipt)))) || strings.Contains(setup, "@RECEIPT@") {
+					t.Fatal("inconsistent installer receipt")
+				}
+				var expected []string
+				for _, name := range []string{"index-A1.js", "index-A2.css"} {
+					expected = append(expected, fmt.Sprintf("%x %s", sha256.Sum256([]byte(name)), name))
+				}
+				if receipt != expected[0]+"\r\n"+expected[1]+"\r\n" && receipt != expected[1]+"\r\n"+expected[0]+"\r\n" {
+					t.Fatalf("bad upgrade receipt %q", receipt)
 				}
 				ico := read(t, filepath.Join(root, "KiteHop.ico"))
 				if binary.LittleEndian.Uint32(ico[18:]) != 22 || int(binary.LittleEndian.Uint32(ico[14:])) != len(ico)-22 {
@@ -241,14 +277,28 @@ func TestCompilerSearch(t *testing.T) {
 }
 
 func TestRejectUnbundledDependencies(t *testing.T) {
-	for _, tc := range []struct{ file, extra string }{
-		{"index.html", `<link rel="modulepreload" href="/assets/chunk-X.js">`},
-		{"index.html", `<img src='/logo.svg'>`},
-		{"assets/index-A1.js", `import("./chunk-X.js")`},
-		{"assets/index-A1.js", `import{a}from"./chunk.js"`},
-		{"assets/index-A2.css", `@font-face{src:url(/assets/font.woff2)}`},
+	for _, tc := range []struct{ file, extra, dependency string }{
+		{"index.html", `<link rel="modulepreload" href="/assets/chunk-X.js">`, ""},
+		{"index.html", `<img src='/logo.svg'>`, ""},
+		{"assets/index-A1.js", `import("./chunk-X.js")`, "dynamic"},
+		{"assets/index-A1.js", `import{a}from"./chunk.js"`, "static"},
+		{"assets/index-A2.css", `@font-face{src:url(/assets/font-A.woff2)}`, "font"},
 	} {
 		o := fixture(t, target{"windows", "amd64"})
+		// The dependency edges come from Vite, even when the emitted code is minified.
+		manifest := basicBuild()
+		entry := manifest["index.html"]
+		switch tc.dependency {
+		case "dynamic":
+			entry.DynamicImports = []string{"src/lazy.ts"}
+			manifest["src/lazy.ts"] = chunk{File: "assets/chunk-X.js"}
+		case "static":
+			entry.Imports = []string{"_chunk.js"}
+		case "font":
+			entry.Assets = []string{"assets/font-A.woff2"}
+		}
+		manifest["index.html"] = entry
+		writeManifest(t, o, manifest)
 		path := filepath.Join(o.assets, tc.file)
 		must(t, write(path, string(read(t, path))+";\n"+tc.extra))
 		if err := copyWeb(o.assets, t.TempDir()); err == nil {
@@ -329,10 +379,10 @@ func TestInspectAndAssemble(t *testing.T) {
 
 func TestSelfContainedBundleAndExtraOutputs(t *testing.T) {
 	o := fixture(t, target{"windows", "amd64"})
-	must(t, write(filepath.Join(o.assets, "assets", "index-A1.js"), `new URL(location.href);obj.import("Import (JSON)")`))
+	must(t, write(filepath.Join(o.assets, "assets", "index-A1.js"), `new URL(location.href);obj.import("Import (JSON)");const label="import"`))
 	must(t, write(filepath.Join(o.assets, "assets", "index-A2.css"), `.logo{fill:url(#kite); background:url("data:image/png;base64,AAA=")}`))
 	must(t, copyWeb(o.assets, t.TempDir()))
-	for _, extra := range []string{"logo.svg", "assets/logo-123.svg", "assets/chunk-extra.js"} {
+	for _, extra := range []string{"logo.svg", "assets/logo-123.svg", "assets/chunk-extra.js", "assets/index-stale.js"} {
 		path := filepath.Join(o.assets, extra)
 		must(t, write(path, "new output"))
 		if err := copyWeb(o.assets, t.TempDir()); err == nil {
