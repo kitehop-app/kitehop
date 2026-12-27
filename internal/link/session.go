@@ -23,6 +23,9 @@ type Event struct {
 	Kind        EventKind
 	Packet      *pb.Packet
 	pausedBytes int
+	// A file response can arrive before a queued request reaches the writer.
+	// Mark that at receipt, before later sends can change the answer.
+	Unsolicited bool
 }
 
 // A handler must consume Events while sending and exit on ctx.Done().
@@ -44,7 +47,7 @@ type Session struct {
 
 type request struct {
 	packet *pb.Packet
-	load   func() (*pb.Record, error)
+	load   func() (*pb.Packet, error)
 	done   chan error
 }
 
@@ -74,7 +77,45 @@ func (s *Session) SendRecord(load func() (*pb.Record, error)) error {
 	if s.c.purpose != wire.Sync || load == nil {
 		return wire.Protocol
 	}
-	return s.submit(request{load: load})
+	return s.submit(request{load: func() (*pb.Packet, error) {
+		row, err := load()
+		if row == nil || err != nil {
+			return nil, err
+		}
+		return &pb.Packet{Body: &pb.Packet_Record{Record: row}}, nil
+	}})
+}
+
+// SendFileReply resolves a request at the writer, after any device checks.
+// A deletion or local eviction during the wait can change the answer.
+func (s *Session) SendFileReply(load func() (*pb.Packet, error)) error {
+	if s.c.purpose != wire.File || load == nil {
+		return wire.Protocol
+	}
+	return s.submit(request{load: func() (*pb.Packet, error) {
+		p, err := load()
+		if err == nil && !fileReply(p) {
+			return nil, wire.Protocol
+		}
+		return p, err
+	}})
+}
+
+func fileReply(p *pb.Packet) bool {
+	switch p.GetBody().(type) {
+	case *pb.Packet_FileManifest, *pb.Packet_FileBlock:
+		return true
+	}
+	return p.GetSignal() == pb.Signal_SIGNAL_UNAVAILABLE
+}
+
+// DialFile reuses the connected sync endpoint and pins its authenticated
+// identity. An inbound peer's ephemeral port is never a dial target.
+func (s *Session) DialFile() error {
+	if !s.c.client || s.c.purpose != wire.Sync {
+		return wire.Protocol
+	}
+	return s.c.manager.Dial(s.c.ctx, wire.File, s.c.conn.RemoteAddr().String(), &s.c.peer)
 }
 
 func (s *Session) submit(r request) error {
@@ -338,16 +379,17 @@ func (x *exchange) write(r request) {
 	x.wg.Go(func() {
 		err := context.Cause(x.ctx)
 		if err == nil && r.load != nil {
-			var row *pb.Record
-			row, err = r.load()
-			if err == nil && row != nil {
-				r.packet = &pb.Packet{Body: &pb.Packet_Record{Record: row}}
-			}
+			r.packet, err = r.load()
 			if cause := context.Cause(x.ctx); cause != nil {
 				err = cause
 			}
 		}
 		if err == nil && r.packet != nil {
+			// The peer can receive a reply and send its next request before
+			// Write returns. Keep the slot reserved through the entire load.
+			if x.purpose == wire.File && fileReply(r.packet) {
+				x.fileOwed.Store(false)
+			}
 			if r.packet.GetPairMatched() != nil {
 				x.matched.Store(true)
 			}

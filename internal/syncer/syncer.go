@@ -75,6 +75,7 @@ type Syncer struct {
 	key              *record.Key
 	group            [16]byte
 	db               *store.Store
+	files            Files
 	logID            [16]byte // guarded by commit
 	progress, period time.Duration
 	events           chan Event
@@ -105,16 +106,28 @@ func New(ctx context.Context, cfg link.Config) (*Syncer, error) {
 // cleanup to reopen it while a replacement identity is being checkpointed.
 // Call StartCleanup once published, or Close if the change is aborted.
 func Prepare(ctx context.Context, cfg link.Config) (*Syncer, error) {
+	return PrepareFiles(ctx, cfg, nil)
+}
+
+// PrepareFiles also attaches an optional file service to each authenticated
+// sync and file session. It has the same lifetime as Prepare.
+func PrepareFiles(ctx context.Context, cfg link.Config, files Files) (*Syncer, error) {
 	if cfg.Store == nil || cfg.Handlers.Sync != nil || cfg.Handlers.PrepareSync != nil {
 		return nil, errors.New("syncer: store and unused sync handlers required")
 	}
-	s := &Syncer{key: cfg.Key, group: cfg.GroupID, db: cfg.Store,
+	s := &Syncer{key: cfg.Key, group: cfg.GroupID, db: cfg.Store, files: files,
 		progress: cfg.Timeouts.Progress, period: time.Minute,
 		events: make(chan Event, 256), stopped: make(chan struct{}), feeds: make(map[<-chan struct{}]*feed)}
 	if s.progress <= 0 {
 		s.progress = wire.ProgressTimeout
 	}
 	cfg.Handlers.PrepareSync, cfg.Handlers.Sync = s.prepare, s.handle
+	if files != nil {
+		if cfg.Handlers.File != nil {
+			return nil, errors.New("syncer: unused file handler required")
+		}
+		cfg.Handlers.File = s.handleFiles
+	}
 	m, err := link.New(ctx, cfg)
 	if err != nil {
 		return nil, err
@@ -186,6 +199,9 @@ func (s *Syncer) publish(r store.Record, c store.Change, from *feed) {
 	if !c.Inserted && !c.Filled {
 		return
 	}
+	if s.files != nil && r.DeleteTarget != nil {
+		s.files.Changed(*r.DeleteTarget)
+	}
 	missing := r.Payload == nil && !c.Deleted
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -245,20 +261,35 @@ func message(r *record.Record) store.Record {
 }
 
 func (s *Syncer) SendText(ctx context.Context, text string) (ID, error) {
-	return s.append(ctx, func(ms int64, pos record.Position) (*record.Record, error) {
+	return s.append(ctx, nil, func(ms int64, pos record.Position) (*record.Record, error) {
 		return s.key.NewItem(s.group, ms, pos, &pb.Item{Text: &text})
+	})
+}
+
+// SendFile commits the staged bytes and the signed item together.
+func (s *Syncer) SendFile(ctx context.Context, file *store.StagedFile, name, mediaType, caption string) (ID, error) {
+	if file == nil {
+		return ID{}, record.ErrInvalid
+	}
+	h := file.Manifest.Hash()
+	item := &pb.Item{FileName: &name, MediaType: &mediaType, ManifestHash: h[:]}
+	if caption != "" {
+		item.Text = &caption
+	}
+	return s.append(ctx, file, func(ms int64, pos record.Position) (*record.Record, error) {
+		return s.key.NewItem(s.group, ms, pos, item)
 	})
 }
 
 // Delete returns the deletion record's ID. ErrCleanupPending is a committed
 // deletion; cleanup is retried automatically and the write must not be retried.
 func (s *Syncer) Delete(ctx context.Context, target ID) (ID, error) {
-	return s.append(ctx, func(ms int64, pos record.Position) (*record.Record, error) {
+	return s.append(ctx, nil, func(ms int64, pos record.Position) (*record.Record, error) {
 		return s.key.NewDelete(s.group, ms, pos, target)
 	})
 }
 
-func (s *Syncer) append(ctx context.Context, sign func(int64, record.Position) (*record.Record, error)) (ID, error) {
+func (s *Syncer) append(ctx context.Context, file *store.StagedFile, sign func(int64, record.Position) (*record.Record, error)) (ID, error) {
 	s.commit.Lock()
 	defer s.commit.Unlock()
 	if !s.Links.Members().Current[s.key.ID()] {
@@ -268,18 +299,29 @@ func (s *Syncer) append(ctx context.Context, sign func(int64, record.Position) (
 	if s.logID == ([16]byte{}) {
 		s.logID = store.NewLogID()
 	}
-	id, change, err := s.db.AppendMessage(ctx, s.logID, func(seq, ms int64) (store.Record, error) {
+	build := func(seq, ms int64) (store.Record, error) {
 		r, err := sign(ms, record.Position{LogID: s.logID, Seq: seq})
 		if err != nil {
 			return store.Record{}, err
 		}
 		row = message(r)
 		return row, nil
-	})
+	}
+	var id ID
+	var change store.Change
+	var err error
+	if file == nil {
+		id, change, err = s.db.AppendMessage(ctx, s.logID, build)
+	} else {
+		id, change, err = s.db.AppendFile(ctx, s.logID, build, file)
+	}
 	if change.Inserted && row.Seq >= 100_000 {
 		s.logID = [16]byte{}
 	}
 	s.publish(row, change, nil)
+	if s.files != nil && change.Inserted && file != nil {
+		s.files.Changed(row.ID)
+	}
 	return id, err
 }
 
@@ -310,5 +352,9 @@ func (p *peer) receive(raw *pb.Record) (store.Record, error) {
 		return store.Record{}, err
 	}
 	p.owner.publish(row, change, p.feed)
+	if p.owner.files != nil && (change.Inserted || change.Filled) && row.Kind == store.Item &&
+		r.Payload().GetItem().GetManifestHash() != nil {
+		p.owner.files.Changed(row.ID)
+	}
 	return row, nil
 }

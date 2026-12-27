@@ -301,13 +301,14 @@ func (x *exchange) receive(p *pb.Packet, size int) error {
 	if x.purpose.Grouped() && reserved(p) {
 		return wire.Protocol
 	}
-	switch p.GetBody().(type) {
-	case *pb.Packet_FileManifest, *pb.Packet_FileBlock:
+	e := Event{Kind: Packet, Packet: p}
+	if p.GetFileRequest() != nil && x.fileOwed.Swap(true) {
+		return wire.Protocol
+	}
+	if fileReply(p) {
+		_, pending := x.wait[fileResponse]
+		e.Unsolicited = !pending
 		delete(x.wait, fileResponse)
-	case *pb.Packet_Signal:
-		if p.GetSignal() == pb.Signal_SIGNAL_UNAVAILABLE {
-			delete(x.wait, fileResponse)
-		}
 	}
 	if !x.purpose.Grouped() {
 		if result := p.GetPairResult(); result.GetStatus() == pb.PairStatus_PAIR_COMMITTED {
@@ -338,7 +339,6 @@ func (x *exchange) receive(p *pb.Packet, size int) error {
 			x.pairWait(x.purpose == wire.Pair && (x.client && p.GetPairMatched() != nil || !x.client && p.GetPairNonce() != nil))
 		}
 	}
-	e := Event{Kind: Packet, Packet: p}
 	if x.stage != running {
 		x.pausedPackets++
 		x.pausedBytes += size

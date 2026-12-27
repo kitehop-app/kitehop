@@ -173,6 +173,7 @@ type connection struct {
 	exporter [32]byte
 	check    chan struct{}
 	matched  atomic.Bool // writer to reader on inbound pairing connections
+	fileOwed atomic.Bool // one inbound request until the reply reaches the wire
 	admitted func()      // releases the inbound slot once membership is established
 	member   bool        // guarded by manager.mu
 	online   bool        // authorized sync, guarded by manager.mu
