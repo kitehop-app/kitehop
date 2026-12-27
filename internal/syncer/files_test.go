@@ -33,6 +33,7 @@ type fileService struct {
 	mu       sync.Mutex
 	wake     map[chan struct{}]bool
 	ids      []ID
+	read     chan struct{}
 	requests map[ID][]*pb.FileRequest
 	reports  chan report
 	results  chan fileResult
@@ -70,18 +71,24 @@ func (f *fileService) Subscribe() (<-chan struct{}, func()) {
 	}
 }
 
-func (f *fileService) update(ids ...ID) {
+func (f *fileService) update(ids ...ID) <-chan struct{} {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.ids = ids
+	f.read = make(chan struct{})
 	for ch := range f.wake {
 		notify(ch)
 	}
+	return f.read
 }
 
 func (f *fileService) Holdings(context.Context) ([]ID, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.read != nil {
+		close(f.read)
+		f.read = nil
+	}
 	return f.ids, nil
 }
 
@@ -151,9 +158,9 @@ func TestFileSnapshotsAcrossSessions(t *testing.T) {
 	fb.snapshot(t, c, []ID{{7}})
 	fc.snapshot(t, b, []ID{})
 
-	// An unchanged notification must not cause a second snapshot. Queue
-	// a real change next, keeping the other sync session alive.
-	fa.update(ids...)
+	// Wait for the unchanged snapshot to be read before clearing it. The two
+	// notifications must not coalesce and hide a duplicate on the wire.
+	fileEvent(t, fa.update(ids...))
 	fa.update()
 	if fb.snapshot(t, a, []ID{}) != first {
 		t.Fatal("empty snapshot changed session")

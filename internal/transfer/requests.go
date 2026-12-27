@@ -3,6 +3,7 @@ package transfer
 import (
 	"context"
 	"errors"
+	"maps"
 	"slices"
 
 	"github.com/kitehop-app/kitehop/internal/manifest"
@@ -15,13 +16,9 @@ import (
 // Existing partial downloads have priority over starting another file.
 func (m *Manager) Next(ctx context.Context, peer ID) (*pb.FileRequest, error) {
 	m.signals.Lock()
-	report := m.peers[peer]
-	count := 0
-	if report != nil {
-		count = len(report.files)
-	}
+	anyFiles := m.peers[peer] != nil && len(m.peers[peer].files) > 0
 	m.signals.Unlock()
-	if count == 0 {
+	if !anyFiles {
 		return nil, nil
 	}
 	m.mu.Lock()
@@ -34,14 +31,36 @@ func (m *Manager) Next(ctx context.Context, peer ID) (*pb.FileRequest, error) {
 	if err != nil {
 		return nil, err
 	}
-	var reserved uint64
-	for _, f := range rows {
-		if m.pending[f.ID].req != nil {
-			reserved += f.Size - f.Saved
+	// Peer publishes replacement snapshots. Only Reply, serialized by mu,
+	// can remove a file from an existing report.
+	m.signals.Lock()
+	reports := maps.Clone(m.peers)
+	m.signals.Unlock()
+	for id, r := range reports {
+		if !members.Current[id] {
+			delete(reports, id)
+			continue
+		}
+		select {
+		case <-r.live:
+			delete(reports, id)
+		default:
 		}
 	}
+	report := reports[peer]
+	if report == nil {
+		return nil, nil
+	}
+	var reserved uint64
 	rows = slices.DeleteFunc(rows, func(f store.FileState) bool {
-		return f.Cleared || f.Complete || m.pending[f.ID].req != nil || !members.Reachable[f.Author] || !m.has(peer, f.ID)
+		if f.Cleared || f.Complete || !members.Reachable[f.Author] {
+			return true
+		}
+		if m.pending[f.ID].req != nil {
+			reserved += f.Size - f.Saved
+			return true
+		}
+		return false
 	})
 	slices.SortStableFunc(rows, func(a, b store.FileState) int {
 		if m.manual[a.ID] != m.manual[b.ID] {
@@ -63,6 +82,19 @@ func (m *Manager) Next(ctx context.Context, peer ID) (*pb.FileRequest, error) {
 		if m.paused[id] == "failed" || m.paused[id] == "space" {
 			continue
 		}
+		if !report.files[id] {
+			// A partially received file on another connection retains its place
+			// between blocks, as long as there is still a source for it.
+			if f.Saved > 0 && m.paused[id] == "" && (m.manual[id] || f.Size <= AutoLimit && used+reserved+f.Size-f.Saved <= Limit) {
+				for _, r := range reports {
+					if r.files[id] {
+						reserved += f.Size - f.Saved
+						break
+					}
+				}
+			}
+			continue
+		}
 		req := &pb.FileRequest{RecordId: id[:]}
 		needed := uint64(0)
 		if f.HasManifest {
@@ -80,13 +112,18 @@ func (m *Manager) Next(ctx context.Context, peer ID) (*pb.FileRequest, error) {
 		}
 		if err := m.db.CheckFileSpace(reserved + needed); err != nil {
 			if errors.Is(err, store.ErrFileSpace) {
+				// Another request's reservation is temporary. Its release will
+				// wake us, so don't require a manual retry for this file.
+				if reserved > 0 && m.db.CheckFileSpace(needed) == nil {
+					continue
+				}
 				m.pause(id, "space")
 				continue
 			}
 			return nil, err
 		}
 		delete(m.paused, id)
-		m.pending[id] = flight{report, peer, req}
+		m.pending[id] = flight{author: f.Author, report: report, peer: peer, req: req}
 		m.Changed(id)
 		return req, nil
 	}
@@ -116,6 +153,9 @@ func (m *Manager) Reply(ctx context.Context, peer ID, req *pb.FileRequest, p *pb
 	members := m.members()
 	if !members.Current[peer] || !members.Current[m.self] {
 		return wire.Membership
+	}
+	if !members.Reachable[f.author] {
+		return nil
 	}
 	var err error
 	switch b := p.GetBody().(type) {
@@ -175,6 +215,9 @@ func (m *Manager) Serve(ctx context.Context, peer ID, req *pb.FileRequest) (*pb.
 	}
 	f, err := m.db.FileState(ctx, id)
 	if err == nil && f.Complete && members.Reachable[f.Author] {
+		if req.BlockIndex != nil && uint64(*req.BlockIndex)*manifest.BlockSize >= f.Size {
+			return nil, wire.Protocol
+		}
 		data, err := m.db.FilePart(ctx, id, req.BlockIndex)
 		if err == nil {
 			if req.BlockIndex == nil {
@@ -182,9 +225,9 @@ func (m *Manager) Serve(ctx context.Context, peer ID, req *pb.FileRequest) (*pb.
 			}
 			return &pb.Packet{Body: &pb.Packet_FileBlock{FileBlock: data}}, nil
 		}
-		if errors.Is(err, manifest.ErrBlock) {
-			return nil, wire.Protocol
-		}
+	}
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
 	}
 	return &pb.Packet{Body: &pb.Packet_Signal{Signal: pb.Signal_SIGNAL_UNAVAILABLE}}, nil
 }

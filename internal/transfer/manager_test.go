@@ -17,13 +17,17 @@ var self, a, b, first, second = ID{1}, ID{2}, ID{3}, ID{4}, ID{5}
 
 type disk struct {
 	storage
-	rows    []store.FileState
-	free    uint64
-	written int
-	failed  error
+	beforeList func()
+	rows       []store.FileState
+	free       uint64
+	written    int
+	failed     error
 }
 
 func (d *disk) FileStates(context.Context) ([]store.FileState, error) {
+	if d.beforeList != nil {
+		d.beforeList()
+	}
 	return slices.Clone(d.rows), nil
 }
 func (d *disk) FileState(_ context.Context, id ID) (store.FileState, error) {
@@ -148,4 +152,61 @@ func TestReplacedSource(t *testing.T) {
 		t.Fatal(err)
 	}
 	next(t, m, a, false)
+}
+
+func TestReserveBetweenBlocksAndReleaseUnusedSpace(t *testing.T) {
+	f := store.FileState{ID: first, Author: a, HasManifest: true, Size: 80}
+	g := store.FileState{ID: second, Author: b, HasManifest: true, Size: 30}
+	m, d := manager(0, f, g)
+	d.free = 100
+	r := next(t, m, a, true)
+	next(t, m, b, false)
+	m.Release(a, r)
+	next(t, m, b, true)
+
+	f.Saved = 72
+	m, _ = manager(Limit-100, f, g)
+	next(t, m, b, false)
+	state(t, m, 1, "limit", Limit-28)
+	next(t, m, a, true)
+}
+
+func TestSourceReplacedDuringDiskRead(t *testing.T) {
+	m, d := manager(0, store.FileState{ID: first, Author: a})
+	d.beforeList = func() { d.beforeList = nil; m.Peer(a, make(chan struct{}), []ID{first, second}) }
+	req := next(t, m, a, true)
+	if err := m.Reply(t.Context(), a, req, &pb.Packet{Body: &pb.Packet_Signal{Signal: pb.Signal_SIGNAL_UNAVAILABLE}}); err != nil {
+		t.Fatal(err)
+	}
+	next(t, m, a, false)
+}
+
+func (d *disk) FilePart(context.Context, ID, *uint32) ([]byte, error) { return nil, d.failed }
+
+func TestMembershipAndUnavailableBlock(t *testing.T) {
+	ctx := t.Context()
+	m, d := manager(0, store.FileState{ID: first, Author: b, HasManifest: true, Size: 1})
+	req := next(t, m, a, true)
+	delete(m.members().Reachable, b)
+	if err := m.Reply(ctx, a, req, &pb.Packet{Body: &pb.Packet_FileBlock{FileBlock: []byte{1}}}); err != nil || d.written != 0 {
+		t.Fatal(err)
+	}
+	m.members().Reachable[b] = true
+	d.rows[0].Complete = true
+	d.failed = manifest.ErrBlock
+	p, err := m.Serve(ctx, a, req)
+	if err != nil || p.GetSignal() != pb.Signal_SIGNAL_UNAVAILABLE {
+		t.Fatalf("bad local block: %v %v", p, err)
+	}
+	*req.BlockIndex = 1
+	if _, err = m.Serve(ctx, a, req); !errors.Is(err, wire.Protocol) {
+		t.Fatal(err)
+	}
+	delete(m.members().Current, self)
+	if files, _, err := m.Files(ctx); err != nil || len(files) != 0 {
+		t.Fatal(files, err)
+	}
+	if ids, err := m.Holdings(ctx); err != nil || len(ids) != 0 {
+		t.Fatal(ids, err)
+	}
 }

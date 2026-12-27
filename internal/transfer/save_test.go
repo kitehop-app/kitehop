@@ -49,3 +49,25 @@ func TestExportIsExclusiveAndComplete(t *testing.T) {
 		t.Fatal("temporary files left behind")
 	}
 }
+
+func TestPublishNeverReplacesExistingTarget(t *testing.T) {
+	dir := t.TempDir()
+	src, dst := filepath.Join(dir, "from"), filepath.Join(dir, "to")
+	for _, p := range []string{src, dst} {
+		if err := os.WriteFile(p, []byte(p), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := publish(src, dst); !errors.Is(err, os.ErrExist) {
+		t.Fatalf("existing target: %v", err)
+	}
+	if got, err := os.ReadFile(dst); err != nil || string(got) != dst {
+		t.Fatal("replaced target", err)
+	}
+	link := dst + ".link"
+	if os.Symlink("missing", link) == nil {
+		if err := publish(src, link); !errors.Is(err, os.ErrExist) {
+			t.Fatal("replaced dangling symlink", err)
+		}
+	}
+}

@@ -8,6 +8,7 @@ import (
 	"github.com/kitehop-app/kitehop/internal/link"
 	"github.com/kitehop-app/kitehop/internal/wire"
 	pb "github.com/kitehop-app/kitehop/proto/kitehop/v1"
+	"google.golang.org/protobuf/proto"
 )
 
 // Files decides which items are available and verifies the requested data.
@@ -145,8 +146,11 @@ func (s *Syncer) handleFiles(ctx context.Context, session *link.Session) error {
 			}
 			if req != nil {
 				pending = req
+				// Reply or Release may return the original request to its
+				// owner before the asynchronous writer has finished with it.
+				out := proto.CloneOf(req)
 				sending = s.launch(func() error {
-					return session.Send(&pb.Packet{Body: &pb.Packet_FileRequest{FileRequest: req}})
+					return session.Send(&pb.Packet{Body: &pb.Packet_FileRequest{FileRequest: out}})
 				})
 			}
 		}

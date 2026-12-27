@@ -24,6 +24,7 @@ type source struct {
 	files map[ID]bool
 }
 type flight struct {
+	author ID
 	report *source
 	peer   ID
 	req    *pb.FileRequest
@@ -193,6 +194,9 @@ func (m *Manager) Files(ctx context.Context) ([]File, uint64, error) {
 		return nil, 0, err
 	}
 	members := m.members()
+	if !members.Current[m.self] {
+		return []File{}, 0, nil
+	}
 	files := make([]File, 0, len(rows))
 	for _, f := range rows {
 		if !members.Reachable[f.Author] {
