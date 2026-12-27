@@ -322,6 +322,8 @@ func joinResult(out pair.Outcome, err, cause error) Event {
 		return Event{Type: "joined", Name: out.Name}
 	case out.Status == pair.Waiting:
 		return Event{Type: "error", Error: "pending"}
+	case errors.Is(err, pair.ErrDuplicate):
+		return Event{Type: "error", Error: "duplicate_chat"}
 	case errors.Is(cause, context.DeadlineExceeded):
 		return Event{Type: "error", Error: "expired"}
 	case errors.Is(err, home.ErrBusy):
@@ -361,7 +363,7 @@ func (u *newUI) enroll(ctx context.Context, address string, rejoin bool) error {
 			tried[addr] = true
 			err := join(ctx, addr, u.s.hostname, u)
 			// Never retry a handshake once the user has seen digits.
-			if err == nil || u.shown || u.out.Status == pair.Waiting || ctx.Err() != nil || errors.Is(err, home.ErrBusy) || errors.Is(err, home.ErrState) {
+			if err == nil || errors.Is(err, pair.ErrDuplicate) || u.shown || u.out.Status == pair.Waiting || ctx.Err() != nil || errors.Is(err, home.ErrBusy) || errors.Is(err, home.ErrState) {
 				return err
 			}
 		}

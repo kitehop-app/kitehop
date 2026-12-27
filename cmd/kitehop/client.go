@@ -16,8 +16,11 @@ import (
 )
 
 type client struct {
-	dir  string
-	http http.Client
+	dir      string
+	chat     string // resolved local ID for this command, never a name or a prefix
+	http     http.Client
+	hasChats bool
+	explicit bool // include the selector in command suggestions
 }
 
 func local(dir string) *client {
@@ -49,6 +52,12 @@ func (c *client) request(ctx context.Context, method, path string, in any) (io.R
 }
 
 func (c *client) do(req *http.Request) (*http.Response, error) {
+	// Route streams, upload bodies and attachment downloads through the
+	// same selected service as ordinary JSON requests.
+	if c.chat != "" {
+		req.URL.Path = "/chats/" + c.chat + req.URL.Path
+		req.URL.RawPath = ""
+	}
 	resp, err := c.http.Do(req)
 	if err != nil {
 		return nil, err
@@ -60,6 +69,9 @@ func (c *client) do(req *http.Request) (*http.Response, error) {
 			return nil, problem("service")
 		}
 		return nil, problem(out.Error)
+	}
+	if req.Method == "GET" && req.URL.Path == "/status" {
+		c.hasChats = resp.Header.Get("KiteHop-Chats") == "1"
 	}
 	return resp, nil
 }

@@ -24,6 +24,7 @@ type source struct {
 	files map[ID]bool
 }
 type flight struct {
+	local  bool
 	author ID
 	report *source
 	peer   ID
@@ -53,6 +54,10 @@ type Manager struct {
 	listeners map[chan struct{}]bool
 	peers     map[ID]*source
 
+	account *Account
+	refresh chan struct{}
+	held    map[ID]uint64
+
 	mu      sync.Mutex
 	manual  map[ID]bool
 	paused  map[ID]string
@@ -74,6 +79,14 @@ func (m *Manager) Subscribe() (<-chan struct{}, func()) {
 }
 
 func (m *Manager) Changed(ID) {
+	select {
+	case m.refresh <- struct{}{}:
+	default:
+	}
+	m.notify()
+}
+
+func (m *Manager) notify() {
 	m.signals.Lock()
 	defer m.signals.Unlock()
 	for ch := range m.listeners {
@@ -183,6 +196,7 @@ func (m *Manager) snapshot(ctx context.Context) ([]store.FileState, uint64, erro
 			delete(m.paused, id)
 		}
 	}
+	m.reconcile(rows, used)
 	return rows, used, nil
 }
 
@@ -223,7 +237,7 @@ func (m *Manager) Files(ctx context.Context) ([]File, uint64, error) {
 		}
 		files = append(files, file)
 	}
-	return files, used, nil
+	return files, m.usage(used), nil
 }
 
 func (m *Manager) change(ctx context.Context, id ID, fetch bool) error {
@@ -252,6 +266,7 @@ func (m *Manager) change(ctx context.Context, id ID, fetch bool) error {
 		}
 		delete(m.manual, id)
 		delete(m.pending, id)
+		m.settle(id, 0, false)
 	}
 	delete(m.paused, id)
 	m.Changed(id)
@@ -264,6 +279,6 @@ func (m *Manager) Clear(ctx context.Context, id ID) error { return m.change(ctx,
 func (m *Manager) pause(id ID, why string) {
 	if m.paused[id] != why {
 		m.paused[id] = why
-		m.Changed(id)
+		m.notify()
 	}
 }

@@ -22,6 +22,7 @@ var version = "dev"
 
 type command struct {
 	name, arg, path string
+	chat, op, label string
 	n               int
 	follow          bool
 	archived        bool
@@ -30,6 +31,12 @@ type command struct {
 
 func parse(args []string) (command, bool) {
 	cmd := command{n: -1}
+	if len(args) != 0 && args[0] == "--chat" {
+		if len(args) < 2 || !chatPrefix(args[1]) {
+			return cmd, false
+		}
+		cmd.chat, args = strings.ToLower(args[1]), args[2:]
+	}
 	if len(args) == 0 {
 		return cmd, true
 	}
@@ -37,7 +44,11 @@ func parse(args []string) (command, bool) {
 	flags := flag.NewFlagSet("kitehop", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	switch cmd.name {
-	case "help", "-h", "--help", "version", "run", "stop", "devices", "add", "copy":
+	case "help", "-h", "--help", "version", "run", "stop", "chats":
+		return cmd, cmd.chat == "" && len(args) == 0
+	case "chat":
+		return parseChat(cmd, args)
+	case "devices", "add", "copy":
 		return cmd, len(args) == 0
 	case "init":
 		flags.StringVar(&cmd.arg, "name", "", "")
@@ -181,12 +192,48 @@ func execute(ctx context.Context, cmd command) error {
 		}
 		fmt.Fprintln(os.Stderr, problem("version"))
 	}
+	if !c.hasChats && (cmd.chat != "" || cmd.name == "chats" || cmd.name == "chat") {
+		return problem("version")
+	}
+	if c.hasChats && cmd.name != "stop" {
+		if cmd.name == "chat" && (cmd.op == "create" || cmd.op == "join") {
+			warnFallback(st)
+			return c.newChat(ctx, cmd)
+		}
+		all, err := c.chats(ctx)
+		if err != nil {
+			return err
+		}
+		if cmd.name == "chats" {
+			for _, chat := range all {
+				if err := showChat(chat); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+		chat, err := selectChat(all, cmd.chat)
+		if err != nil {
+			return err
+		}
+		// Pin even an implicit single chat. A second window might create
+		// another one while a pairing prompt is waiting for an answer.
+		c.chat, c.explicit = chat.ID, cmd.chat != ""
+		if cmd.name == "chat" {
+			return c.editChat(ctx, cmd, chat)
+		}
+		st, err = c.chatStatus(ctx, chat)
+		if err != nil {
+			return err
+		}
+		cmd.label = chat.Name
+	}
 	firstAdd := cmd.name == "add" && !st.Grouped
 	if st.Removed && (cmd.name == "add" || cmd.name == "join") {
 		return removedHint(st)
 	}
-	if st.Fallback && (cmd.name == "init" || cmd.name == "join" || cmd.name == "rejoin" && !cmd.abandon || firstAdd && !st.Pending) {
-		fmt.Fprintln(os.Stderr, tr("Warning: Secret Service is unavailable. Keys are stored in unencrypted files accessible to your user.", "注意：Secret Service 不可用。密钥保存在仅当前用户可读的未加密文件中。"))
+	if cmd.name == "init" || cmd.name == "join" || cmd.name == "rejoin" && !cmd.abandon || firstAdd && !st.Pending {
+		warnFallback(st)
 	}
 	switch cmd.name {
 	case "stop":
@@ -197,11 +244,11 @@ func execute(ctx context.Context, cmd command) error {
 			notice(tr("Stopped.", "服务已停止。"))
 		}
 	case "", "devices":
-		status(st, cmd.name == "devices")
+		c.status(st, cmd.name == "devices", cmd.label)
 	case "init":
 		err = c.action(ctx, "POST", "/init", &api.Input{Name: cmd.arg})
 		if err == nil {
-			notice(tr("Ready. Run kitehop add to connect another device.", "已准备好。运行 kitehop add 连接其他设备。"))
+			notice(fmt.Sprintf(tr("Ready. Run %s to connect another device.", "已准备好。运行 %s 连接其他设备。"), c.invocation("add")))
 		}
 	case "connect":
 		err = c.action(ctx, "POST", "/connect", &api.Input{Address: cmd.arg})
