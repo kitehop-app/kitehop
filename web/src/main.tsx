@@ -1,11 +1,12 @@
 import {useEffect, useState} from 'react'
 import {createRoot} from 'react-dom/client'
-import {remove, login, content, type Status, type Message, type Device} from './api'
+import {remove, login, content, type Status, type Message, type Device, type Preferences} from './api'
 import {Language, useT, describe} from './language'
 import {useLive, useLifetime} from './live'
 import {Modal, Pair, type Mode, type PairResult} from './dialog'
 import {Composer, History} from './messages'
 import {Icon, Logo, Illustration} from './art'
+import {PreferenceButtons, PreferenceDialog} from './preferences'
 import './style.css'
 
 type Confirm = {kind:'remove', device:Device} | {kind:'delete', message:Message}
@@ -36,7 +37,7 @@ function ConfirmDialog({choice, close, done}: {choice:Confirm,close:()=>void,don
   </Modal>
 }
 
-function App({zh,switchLanguage}:{zh:boolean,switchLanguage:()=>void}) {
+function App({systemZh,setLanguage}:{systemZh:boolean,setLanguage:(value:Preferences['language'])=>void}) {
   const t = useT()
   const [archive,setArchive] = useState(false)
   const [revision,refresh] = useState(0)
@@ -45,7 +46,12 @@ function App({zh,switchLanguage}:{zh:boolean,switchLanguage:()=>void}) {
   const [query,setQuery] = useState<string>()
   const [pair,setPair] = useState<Pairing>()
   const [confirm,setConfirm] = useState<(Confirm & {owner:string})>()
+  const [setting,setSetting] = useState<keyof Preferences>()
   const [toast,setToast] = useState('')
+  useEffect(()=>{
+    if (s) setLanguage(s.preferences?.language ?? 'system')
+    if (!s?.preferences) setSetting(undefined)
+  },[s,setLanguage])
   useEffect(()=>{
     if (!toast) return
     const timer = window.setTimeout(()=>setToast(''),2500)
@@ -53,14 +59,14 @@ function App({zh,switchLanguage}:{zh:boolean,switchLanguage:()=>void}) {
   },[toast])
   useEffect(()=>{
     function escape(e:KeyboardEvent) {
-      if (e.key==='Escape' && !pair && !confirm) {
+      if (e.key==='Escape' && !pair && !confirm && !setting) {
         if (drawer) setDrawer(false)
         else setQuery(undefined)
       }
     }
     document.addEventListener('keydown',escape)
     return ()=>document.removeEventListener('keydown',escape)
-  },[drawer,pair,confirm])
+  },[drawer,pair,confirm,setting])
   useEffect(()=>{setConfirm(undefined);setQuery(undefined)},[s?.id])
 
   function open(mode: Mode) {
@@ -123,9 +129,7 @@ function App({zh,switchLanguage}:{zh:boolean,switchLanguage:()=>void}) {
           </div>
         })}
       </div>
-      <div className="sidebar-foot">
-        <button onClick={switchLanguage} className="language"><Icon name="globe" size={17}/>{zh?'English':'简体中文'}</button>
-      </div>
+      <PreferenceButtons status={s} systemZh={systemZh} open={setSetting}/>
     </aside>
     <main>
       <header className="top">
@@ -158,6 +162,7 @@ function App({zh,switchLanguage}:{zh:boolean,switchLanguage:()=>void}) {
       {s?.grouped && !s.removed && <Composer key={s.id} hidden={archive || !!error} sent={()=>setQuery(undefined)}/>}
       {toast && <div className="toast" role="status">{toast}</div>}
     </main>
+    {setting && s?.preferences && <PreferenceDialog field={setting} preferences={s.preferences} systemZh={systemZh} close={()=>setSetting(undefined)}/>}
     {pair && <Pair {...pair} active={pair.status.id===s?.id} close={()=>{setPair(undefined);refresh(v=>v+1)}} complete={finish}/>}
     {confirm && confirm.owner===s?.id && !s.removed && <ConfirmDialog choice={confirm} close={()=>setConfirm(undefined)} done={()=>{
       setToast(confirm.kind==='delete'?t('Message deleted','消息已删除'):t('Device removed','设备已移除'))
@@ -170,14 +175,25 @@ const launch = new AbortController()
 const session = login(launch.signal).then(() => true, () => false)
 
 function Window() {
-  const [zh,setZh] = useState(()=>navigator.language.toLowerCase().startsWith('zh'))
+  const [language,setLanguage] = useState<Preferences['language']>('system')
+  const [systemZh,setSystemZh] = useState(systemChinese)
+  const zh = language === 'system' ? systemZh : language === 'zh'
   const [state,setState] = useState<'starting'|'ready'|'failed'>('starting')
+  useEffect(()=>{
+    const update = () => setSystemZh(systemChinese())
+    window.addEventListener('languagechange',update)
+    return ()=>window.removeEventListener('languagechange',update)
+  },[])
   useEffect(()=>{document.documentElement.lang=zh?'zh-CN':'en'},[zh])
   useEffect(()=>{void session.then(ok=>setState(ok?'ready':'failed'))},[])
   return <Language.Provider value={zh}>
-    {state==='ready'?<App zh={zh} switchLanguage={()=>setZh(!zh)}/>:
+    {state==='ready'?<App systemZh={systemZh} setLanguage={setLanguage}/>:
       <div className="center boot"><Logo/>{state==='failed'?(zh?'请重新打开 KiteHop。':'Open KiteHop again.'): 'KiteHop'}</div>}
   </Language.Provider>
+}
+
+function systemChinese() {
+  return navigator.language.toLowerCase().startsWith('zh')
 }
 
 const root = createRoot(document.getElementById('root')!)

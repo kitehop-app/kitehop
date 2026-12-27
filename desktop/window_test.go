@@ -14,10 +14,12 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/fstest"
 	"time"
 
+	"github.com/kitehop-app/kitehop/internal/api"
 	"github.com/kitehop-app/kitehop/internal/browser"
 	"github.com/kitehop-app/kitehop/internal/store"
 )
@@ -43,11 +45,20 @@ func device(t *testing.T, idle chan<- struct{}) (string, <-chan struct{}) {
 	ended := make(chan struct{}, 4)
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /status", func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, `{"id":"device"}`) })
+	var prefs atomic.Int32
+	mux.HandleFunc("GET /preferences", func(w http.ResponseWriter, r *http.Request) {
+		lang := "en"
+		if prefs.Add(1) > 1 {
+			lang = "zh"
+		}
+		fmt.Fprintf(w, `{"language":"%s","preview":"source"}`, lang)
+	})
 	mux.HandleFunc("GET /events", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/x-ndjson")
 		fmt.Fprintln(w, `{"type":"ready"}`)
 		if idle == nil {
 			fmt.Fprintln(w, `{"type":"message","id":"opaque"}`)
+			fmt.Fprintln(w, `{"type":"preferences"}`)
 		}
 		w.(http.Flusher).Flush()
 		if idle != nil {
@@ -163,7 +174,12 @@ func TestEventWatchIsIndependent(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	n := 0
-	listen(ctx, client, func() { n++; cancel() })
+	listen(ctx, client, func(e api.Event) {
+		if e.Type == "message" {
+			n++
+			cancel()
+		}
+	})
 	if n != 1 {
 		t.Fatalf("got %d notifications", n)
 	}
@@ -184,7 +200,11 @@ func TestCancelIdleWatch(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		listen(ctx, client, func() { t.Error("unexpected message") })
+		listen(ctx, client, func(e api.Event) {
+			if e.Type == "message" {
+				t.Error("unexpected message")
+			}
+		})
 	}()
 	select {
 	case <-ready:

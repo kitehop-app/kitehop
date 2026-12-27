@@ -2,14 +2,9 @@ package main
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/json"
 	"errors"
-	"net/http"
 	"sync"
-	"time"
 
-	"github.com/kitehop-app/kitehop/internal/browser"
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/services/notifications"
 )
@@ -47,17 +42,12 @@ func (n *notificationCalls) close(shutdown func()) {
 
 // Keep permission prompts and platform registration out of startup. No
 // notification methods are exposed to scripts in the webview.
-func (w *shell) notifications(ctx context.Context, menu *application.Menu) func() {
-	item := menu.AddCheckbox(tr("Notify while closed until quit", "关窗后通知（仅本次运行）"), false)
+func (w *shell) notifications(ctx context.Context, item *application.MenuItem, feed *trayFeed) func() {
 	var service *notifications.NotificationService
 	var calls notificationCalls
-	var stop context.CancelFunc
 	set := func(on bool) error {
 		if !on {
-			if stop != nil {
-				stop()
-				stop = nil
-			}
+			feed.sender.Store(nil)
 			return nil
 		}
 		if service == nil {
@@ -77,70 +67,18 @@ func (w *shell) notifications(ctx context.Context, menu *application.Menu) func(
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		var listen context.Context
-		listen, stop = context.WithCancel(ctx)
-		go w.watch(listen, func(options notifications.NotificationOptions) {
-			_ = calls.call(listen, func() error { return service.SendNotification(options) })
-		})
+		feed.sender.Store(&delivery{calls: &calls, send: service.SendNotification})
 		return nil
 	}
-	w.toggle(ctx, item, false, tr("Notifications are unavailable. Check system permissions.", "通知不可用，请检查系统权限。"), func(on bool) error {
+	w.toggle(ctx, item, false, caption{"Notifications are unavailable. Check system permissions.", "通知不可用，请检查系统权限。"}, func(on bool) error {
 		return calls.call(ctx, func() error { return set(on) })
 	})
 	return func() {
+		feed.sender.Store(nil)
 		calls.close(func() {
 			if service != nil {
 				_ = service.ServiceShutdown()
 			}
 		})
-	}
-}
-
-// This independent, opt-in stream consumes only event types. Never fetch
-// message text, device names, or file metadata for a system notification.
-func (w *shell) watch(ctx context.Context, send func(notifications.NotificationOptions)) {
-	t := browser.LocalTransport(w.dir)
-	defer t.CloseIdleConnections()
-	var last time.Time
-	for ctx.Err() == nil {
-		listen(ctx, t, func() {
-			if ctx.Err() != nil || w.current.Load() != nil || time.Since(last) < 3*time.Second {
-				return
-			}
-			last = time.Now()
-			send(notifications.NotificationOptions{
-				ID: rand.Text(), Title: "KiteHop", Body: tr("New activity", "有新消息"),
-			})
-		})
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(5 * time.Second):
-		}
-	}
-}
-
-func listen(ctx context.Context, t *http.Transport, signal func()) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://localhost/events", nil)
-	if err != nil {
-		return
-	}
-	res, err := t.RoundTrip(req)
-	if err != nil {
-		return
-	}
-	defer res.Body.Close()
-	if res.StatusCode != http.StatusOK {
-		return
-	}
-	dec := json.NewDecoder(res.Body)
-	for ctx.Err() == nil {
-		var e struct{ Type string }
-		if err := dec.Decode(&e); err != nil {
-			return
-		}
-		if e.Type == "message" {
-			signal()
-		}
 	}
 }

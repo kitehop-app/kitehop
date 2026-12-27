@@ -5,6 +5,10 @@ export interface Device {
   current: boolean
   removed: boolean
 }
+export interface Preferences {
+  language: 'system' | 'zh' | 'en'
+  preview: 'private' | 'source' | 'full'
+}
 export interface Status {
   id: string
   name: string
@@ -15,6 +19,7 @@ export interface Status {
   pending: boolean
   rejoin_pending: boolean
   rejoin_token?: string
+  preferences?: Preferences
 }
 export interface Message {
   id: string
@@ -83,6 +88,14 @@ export async function get<T>(path: string, signal: AbortSignal): Promise<T> {
 export async function action(path: string, signal: AbortSignal, input: Input) {
   const response = await request(path, signal, input)
   return response.json() as Promise<{id?:string}>
+}
+
+// Keep changes from different windows independent. Only the status feed
+// updates the controls, so a late POST reply cannot undo a newer choice.
+export async function setPreference(field: keyof Preferences, value: string, signal: AbortSignal) {
+  const response = await request('preferences', signal, {[field]:value})
+  const result: Preferences = await response.json()
+  if (result[field] !== value) throw Error('service')
 }
 
 export async function remove(path: string, signal: AbortSignal) {

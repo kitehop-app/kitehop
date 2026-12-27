@@ -29,12 +29,18 @@ type Server struct {
 	done              <-chan struct{}
 	stop              func()
 	events            events
+	prefs             preferences
 	old               oldUI
 	answers           sync.Map // one-use prompt ID -> chan string
 	joining           sync.Mutex
 }
 
 func Start(ctx context.Context, cfg node.Config, version string) (*Server, error) {
+	dir, err := home.DataDir(cfg.Dir)
+	if err != nil {
+		return nil, err
+	}
+	cfg.Dir = dir
 	// Pairing callbacks can outlive an HTTP request. Signal shutdown before
 	// waiting for the node, which itself waits for those callbacks.
 	ctx, stop := context.WithCancel(ctx)
@@ -51,8 +57,12 @@ func Start(ctx context.Context, cfg node.Config, version string) (*Server, error
 		return nil, err
 	}
 	s.n = n
+	s.prefs.load(dir)
 	s.events.start(n, s.stop)
 	s.mux.HandleFunc("GET /status", s.status)
+	s.mux.HandleFunc("GET /preferences", s.getPreferences)
+	s.mux.HandleFunc("POST /preferences", s.setPreferences)
+	s.mux.HandleFunc("GET /notification/{id}", s.notification)
 	s.mux.HandleFunc("POST /init", s.initGroup)
 	s.mux.HandleFunc("POST /connect", s.connect)
 	s.mux.HandleFunc("POST /add", s.add)
@@ -97,25 +107,26 @@ type Device struct {
 }
 
 type Status struct {
-	Version       string   `json:"version"`
-	ID            string   `json:"id"`
-	Name          string   `json:"name"`
-	Address       string   `json:"address"`
-	Grouped       bool     `json:"grouped"`
-	Pending       bool     `json:"pending"`
-	Removed       bool     `json:"removed"`
-	RejoinPending bool     `json:"rejoin_pending"`
-	RejoinToken   string   `json:"rejoin_token,omitempty"`
-	Fallback      bool     `json:"fallback"`
-	Devices       []Device `json:"devices"`
-	Saved         []string `json:"saved"`
-	Offline       bool     `json:"offline"`
+	Preferences   Preferences `json:"preferences"`
+	Version       string      `json:"version"`
+	ID            string      `json:"id"`
+	Name          string      `json:"name"`
+	Address       string      `json:"address"`
+	Grouped       bool        `json:"grouped"`
+	Pending       bool        `json:"pending"`
+	Removed       bool        `json:"removed"`
+	RejoinPending bool        `json:"rejoin_pending"`
+	RejoinToken   string      `json:"rejoin_token,omitempty"`
+	Fallback      bool        `json:"fallback"`
+	Devices       []Device    `json:"devices"`
+	Saved         []string    `json:"saved"`
+	Offline       bool        `json:"offline"`
 }
 
 func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 	_, grouped := s.n.Group()
 	_, pending := s.n.Pending()
-	st := Status{Version: s.version, ID: id(s.n.ID()), Name: s.hostname, Address: s.n.Addr(), Grouped: grouped,
+	st := Status{Preferences: s.prefs.get(), Version: s.version, ID: id(s.n.ID()), Name: s.hostname, Address: s.n.Addr(), Grouped: grouped,
 		Pending: pending, Fallback: s.fallback, Saved: s.n.SavedAddresses(), Devices: []Device{}}
 	if st.Saved == nil {
 		st.Saved = []string{}

@@ -46,7 +46,7 @@ func allowed(method, path string) bool {
 	switch method + " " + path {
 	case "GET /status", "GET /addresses", "GET /events", "GET /messages", "GET /archives",
 		"POST /init", "POST /add", "POST /join", "POST /rejoin", "POST /rejoin/abandon",
-		"POST /answer", "POST /connect", "POST /messages":
+		"POST /answer", "POST /connect", "POST /messages", "POST /preferences":
 		return true
 	}
 	if method != "DELETE" {

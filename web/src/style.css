@@ -23,7 +23,7 @@ button,input,textarea { font:inherit; color:inherit; border:0; background:none; 
 button { cursor:pointer; touch-action:manipulation; transition:background-color .14s, opacity .14s, color .14s }
 button:disabled { cursor:default; opacity:.45 }
 button:focus-visible,.scroll:focus-visible { outline:2px solid var(--accent); outline-offset:2px }
-button,header,footer,.brand,.device,.language,.security,.choices,.search,.recovery { display:flex; align-items:center }
+button,header,footer,.brand,.device,.security,.choices,.search,.recovery { display:flex; align-items:center }
 button { justify-content:center; gap:7px; border-radius:9px; font-weight:550 }
 button:not(:disabled):hover { background-color:var(--hover) }
 svg { flex:none }
@@ -45,15 +45,15 @@ button.destructive { color:white; background:#bb4332; border-color:transparent }
 .app { height:100dvh; display:grid; grid-template-columns:clamp(234px,23vw,292px) minmax(0,1fr) }
 main { position:relative }
 aside,main { display:flex; flex-direction:column; min-width:0; min-height:0 }
-aside { background:var(--panel); border-right:1px solid var(--hair); padding:0 16px }
+aside { background:var(--panel); border-right:1px solid var(--hair); padding:0 16px; overflow:auto }
 .brand { font-size:23px; height:86px; padding:0 10px; gap:8px; flex:none }
 .brand svg { transform:rotate(-3deg) }
 nav { display:grid; gap:4px; padding-bottom:22px; border-bottom:1px solid var(--hair) }
-nav button,.language { padding:11px 13px; justify-content:flex-start; gap:11px; color:var(--muted) }
+nav button { padding:11px 13px; justify-content:flex-start; gap:11px; color:var(--muted) }
 nav .selected,nav .selected:not(:disabled):hover { background:var(--active); color:var(--accent); font-weight:650 }
 .devices-label { margin:24px 12px 12px; color:var(--muted); font-size:11px; line-height:16px; font-weight:650; text-transform:uppercase; letter-spacing:.09em }
 .devices-label span { margin-left:7px; padding:1px 5px; border-radius:5px; background:var(--hover); letter-spacing:0 }
-.devices { overflow:auto; padding-bottom:12px; min-height:0 }
+.devices { overflow:auto; padding-bottom:12px; min-height:66px }
 .device { position:relative; gap:9px; padding:9px 4px 9px 9px; border-radius:10px }
 .avatar { display:grid; place-items:center; width:36px; height:36px; background:var(--surface); border:1px solid var(--hair); color:var(--muted); border-radius:11px; position:relative; flex:none }
 i { display:inline-block; width:7px; height:7px; background:var(--muted); border-radius:50% }
@@ -63,8 +63,18 @@ i { display:inline-block; width:7px; height:7px; background:var(--muted); border
 .name bdi,.meta bdi { display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
 .name small { display:block; margin-top:1px; font-size:11.5px; font-weight:400 }
 .device .icon { position:absolute; right:4px; top:14px; width:24px; height:26px; background:var(--panel); box-shadow:-5px 0 6px var(--panel) }
-.sidebar-foot { margin-top:auto; padding:14px 0 17px; border-top:1px solid var(--hair) }
-.language { font-size:13px; padding:8px 12px }
+.sidebar-foot { margin-top:auto; padding:10px 0 12px; border-top:1px solid var(--hair) }
+.sidebar-foot button,.preference-options button { width:100%; text-align:left; gap:10px; padding:9px 10px }
+.sidebar-foot button { color:var(--muted); font-size:13px; gap:7px; padding-inline:8px }
+.sidebar-foot button span,.preference-options span { flex:1; min-width:0; overflow-wrap:anywhere; color:var(--ink) }
+.sidebar-foot small,.preference-options small { display:block; font-weight:400; margin-top:2px }
+.sidebar-foot p { font-size:12px; margin:5px 10px }
+.preference-options { display:grid; gap:4px; margin-top:14px }
+.preference-options button { padding:12px 14px; font-weight:600 }
+.preference-options small { font-size:13px }
+.preference-options [aria-pressed=true],.preference-options [aria-pressed=true]:not(:disabled):hover { background:var(--wash); color:var(--accent) }
+.preference-options [aria-pressed=true] span { color:var(--accent) }
+dialog .preview-hint { text-wrap:pretty; font-size:13px }
 .mobile,.scrim { display:none }
 
 .top { gap:14px; padding:16px clamp(20px,3vw,40px); height:77px; border-bottom:1px solid var(--hair); flex:none }
@@ -154,6 +164,10 @@ dialog input,.addresses,blockquote { margin-top:10px }
   .intro .choices .button { margin-top:0 }
 }
 @media(max-height:560px) {
+  .brand { height:58px }
+  .devices-label { margin-block:12px 6px }
+  nav { padding-bottom:10px }
+  .sidebar-foot button { padding-block:6px }
   .center { justify-content:safe center; padding-block:18px }
   .center .illustration { height:68px; width:auto; margin-bottom:10px }
   .center h2 { font-size:22px }
@@ -162,4 +176,13 @@ dialog input,.addresses,blockquote { margin-top:10px }
   .center .choices .button { margin-top:0; padding:8px 12px; font-size:12px }
   .security { display:none }
   .keyhint { display:none }
+}
+@media(max-height:390px) {
+  .brand { height:44px }
+  nav { padding-bottom:5px }
+  nav button { padding-block:4px }
+  .devices-label { margin-block:6px 2px }
+  .devices { min-height:54px; padding-bottom:0 }
+  .sidebar-foot { padding-block:3px }
+  .sidebar-foot button { padding-block:3px }
 }

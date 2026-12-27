@@ -14,16 +14,17 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/kitehop-app/kitehop/internal/home"
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
 )
 
-var zh bool
+var zh atomic.Bool
 
 func tr(en, cn string) string {
-	if zh {
+	if zh.Load() {
 		return cn
 	}
 	return en
@@ -43,7 +44,7 @@ func useChinese() bool {
 }
 
 func main() {
-	zh = useChinese()
+	zh.Store(useChinese())
 	assets := flag.String("assets", "", tr("built web assets (default: web/dist beside this executable)", "网页资源目录（默认使用程序旁的 web/dist）"))
 	smoke := flag.Bool("smoketest", false, tr("check close/reopen using an isolated running device", "在隔离的设备服务上检查窗口关闭和重开"))
 	flag.Parse()
@@ -120,7 +121,7 @@ func run(assets string, smoke bool) error {
 	app := application.New(options)
 	w.app = app
 	app.Window.OnCreate(w.bind)
-	stopNotifications := w.menu(ctx, packaged)
+	watchTray, stopNotifications := w.menu(ctx, packaged)
 	app.OnShutdown(func() {
 		cancel()
 		if v := w.current.Load(); v != nil {
@@ -134,6 +135,7 @@ func run(assets string, smoke bool) error {
 	start := sync.OnceFunc(func() {
 		go w.run(ctx)
 		if !smoke {
+			go watchTray()
 			w.show()
 			return
 		}
