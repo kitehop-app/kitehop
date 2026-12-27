@@ -3,7 +3,7 @@
     <string name="app_name">KiteHop 真机样例</string>
     <string name="checks">Android 连接测试</string>
     <string name="retry">重试</string>
-    <string name="opening">正在打开并重新读取加密的 SQLite 数据库…</string>
+    <string name="opening">正在检查本机 SQLite 数据库能否重新打开…</string>
     <string name="sqlite_ok">SQLite 重开成功，本机编号一致</string>
     <string name="secure">双向 TLS 已验证 · 已连接 %1$d 台设备</string>
     <string name="offline">本次已验证双向 TLS，当前离线。</string>

@@ -3,7 +3,7 @@
     <string name="app_name">KiteHop Sample</string>
     <string name="checks">Android connection test</string>
     <string name="retry">Try again</string>
-    <string name="opening">Opening and reopening the encrypted SQLite database…</string>
+    <string name="opening">Checking that the local SQLite database reopens…</string>
     <string name="sqlite_ok">SQLite reopened with the same device ID</string>
     <string name="secure">Mutual TLS verified · %1$d connected</string>
     <string name="offline">Mutual TLS was verified earlier. Currently offline.</string>
