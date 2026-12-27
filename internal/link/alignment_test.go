@@ -1,7 +1,7 @@
 package link
 
 import (
-	"bufio"
+	"bytes"
 	"context"
 	"encoding/binary"
 	"net"
@@ -15,15 +15,21 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-type bufferedPeer struct {
-	net.Conn
-	writer *bufio.Writer
-}
-
-func (p bufferedPeer) Write(b []byte) (int, error) { return p.writer.Write(b) }
-
 func TestAlignmentWithBlockedHandler(t *testing.T) {
+	// Build the in-flight burst before the probe starts the device-page
+	// deadline. Exercise the full reader and queue over TLS without racing
+	// the peer's per-packet encoding against an unrelated response timer.
+	data, err := proto.Marshal(signal(pb.Signal_SIGNAL_END))
+	if err != nil {
+		t.Fatal(err)
+	}
+	frame := append(binary.BigEndian.AppendUint32(nil, uint32(len(data))), data...)
 	for _, overflow := range []bool{false, true} {
+		n := wire.MaxPausedPackets
+		if overflow {
+			n++
+		}
+		burst := bytes.Repeat(frame, n)
 		a, b := peers(t)
 		ready := make(chan *Session, 1)
 		resume := make(chan struct{})
@@ -52,19 +58,10 @@ func TestAlignmentWithBlockedHandler(t *testing.T) {
 		if e.read().GetSignal() != pb.Signal_SIGNAL_CHECK_DEVICES {
 			t.Fatal("missing probe")
 		}
-		n := wire.MaxPausedPackets
-		if overflow {
-			n++
+		if err := e.conn.SetWriteDeadline(time.Now().Add(3 * time.Second)); err != nil {
+			t.Fatal(err)
 		}
-		// Keep all n frames, but avoid two TLS writes per tiny packet
-		// while the server waits for the first device page.
-		buf := bufio.NewWriter(e.conn)
-		burst := *e
-		burst.stream = wire.New(bufferedPeer{e.conn, buf}, wire.Sync, 3*time.Second)
-		for range n {
-			burst.write(signal(pb.Signal_SIGNAL_END))
-		}
-		if err := buf.Flush(); err != nil {
+		if _, err := e.conn.Write(burst); err != nil {
 			t.Fatal(err)
 		}
 		if overflow {
