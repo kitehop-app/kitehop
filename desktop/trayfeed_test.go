@@ -12,6 +12,13 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/services/notifications"
 )
 
+func TestEscapedNotificationBody(t *testing.T) {
+	got := escapeBody.Replace(`Alice's "Mac": <b>a & b</b>`)
+	if got != `Alice's "Mac": &lt;b&gt;a &amp; b&lt;/b&gt;` {
+		t.Fatal(got)
+	}
+}
+
 func TestNotificationBody(t *testing.T) {
 	for _, tc := range []struct {
 		mode, lang, source, text string
@@ -80,13 +87,15 @@ func TestTrayDelivery(t *testing.T) {
 	f.sender.Store(sender)
 	during = func() { f.window.opened.Add(1) }
 	f.notify(ctx, request, device, id)
-	if calls != 2 || sent != 0 {
+	during = func() { f.sender.Store(&delivery{calls: sender.calls, send: sender.send}) }
+	f.notify(ctx, request, device, id)
+	if calls != 3 || sent != 0 {
 		t.Fatal("late notification after disabling or opening a window")
 	}
 	during = nil
 	f.notify(ctx, request, device, id)
 	f.notify(ctx, request, device, id)
-	if calls != 3 || sent != 1 {
+	if calls != 4 || sent != 1 {
 		t.Fatal("expected one notification with burst suppression", calls, sent)
 	}
 }

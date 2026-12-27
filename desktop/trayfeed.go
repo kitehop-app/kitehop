@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
-	"html"
 	"io"
 	"net/http"
 	"runtime"
@@ -31,6 +30,10 @@ type delivery struct {
 	calls *notificationCalls
 	send  func(notifications.NotificationOptions) error
 }
+
+// Linux notifications may render markup. Quotes are plain text in the
+// body and should stay readable even on desktops without markup support.
+var escapeBody = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")
 
 func (f *trayFeed) run(ctx context.Context) {
 	t := browser.LocalTransport(f.window.dir)
@@ -78,9 +81,8 @@ func (f *trayFeed) notify(ctx context.Context, t http.RoundTripper, device, id s
 			return nil
 		}
 		body := notificationBody(msg, f.system)
-		// Freedesktop notification bodies may be interpreted as markup.
 		if runtime.GOOS == "linux" {
-			body = html.EscapeString(body)
+			body = escapeBody.Replace(body)
 		}
 		f.last = time.Now()
 		return sender.send(notifications.NotificationOptions{ID: rand.Text(), Title: "KiteHop", Body: body})

@@ -71,11 +71,13 @@ func notificationContent(p Preferences, source string, m *node.Message) Notifica
 	if n.Source == "" {
 		n.Preview = "private"
 	} else if p.Preview == "full" {
-		text := m.Item.GetText()
-		if text == "" {
-			text = m.Item.GetFileName()
+		n.Text = singleLine(m.Item.GetText())
+		if n.Text == "" {
+			n.Text = singleLine(m.Item.GetFileName())
 		}
-		n.Text = singleLine(text)
+		if n.Text == "" {
+			n.Preview = "source"
+		}
 	}
 	return n
 }
@@ -86,6 +88,7 @@ func singleLine(s string) string {
 	const limit = 120
 	out := make([]rune, 0, limit+1)
 	space := false
+	truncated := false
 	for _, r := range s {
 		if unicode.IsSpace(r) || unicode.IsControl(r) {
 			space = len(out) > 0
@@ -100,9 +103,20 @@ func singleLine(s string) string {
 		}
 		out = append(out, r)
 		if len(out) > limit {
-			out[limit-1] = '…'
-			return string(out[:limit])
+			truncated = true
+			out = out[:limit-1]
+			break
 		}
 	}
-	return string(out)
+	// Joiners and marks are valid inside names, but cannot identify a
+	// sender by themselves. An ellipsis must not count as a visible name.
+	for _, r := range out {
+		if unicode.IsGraphic(r) && !unicode.IsSpace(r) && !unicode.IsMark(r) {
+			if truncated {
+				out = append(out, '…')
+			}
+			return string(out)
+		}
+	}
+	return ""
 }

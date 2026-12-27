@@ -99,6 +99,11 @@ test('preference changes post only the selected field and check the response',as
   assert.deepEqual(calls,[{language:'en'},{preview:'private'},{preview:'full'},{language:'zh'}])
 })
 
+test('a missing settings response cannot confirm a privacy change',async t=>{
+  t.mock.method(globalThis,'fetch',()=>Response.json(null))
+  await assert.rejects(api.setPreference('preview','private',new AbortController().signal),/service/)
+})
+
 test('a deletion cannot publish a partial snapshot or be undone by a late row', async t => {
   const {events,messages,state,paint} = fixture(t)
   events[0].push(ready)

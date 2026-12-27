@@ -6,8 +6,8 @@ import {describe, useT} from './language'
 import {useLifetime} from './live'
 
 type Field = keyof Preferences
-interface Option {
-  value: string
+interface Option<K extends Field> {
+  value: Preferences[K]
   label: string
   example?: string
 }
@@ -33,7 +33,7 @@ function useChoices(systemZh: boolean) {
         {value:'full', label:t('Full preview','完整预览'), example:t('MacBook Pro: Bring your camera tomorrow.','MacBook Pro：明天记得带相机。')},
       ],
     },
-  } satisfies Record<Field, {title:string, options:Option[]}>
+  } satisfies {[K in Field]: {title:string, options:Option<K>[]}}
 }
 
 export function PreferenceButtons({status,systemZh,open}: {status?:Status,systemZh:boolean,open:(field:Field)=>void}) {
@@ -64,10 +64,11 @@ export function PreferenceDialog({field,preferences,systemZh,close}: {
   const [error,setError] = useState<unknown>()
   const [working,setWorking] = useState(false)
   const {title,options} = useChoices(systemZh)[field]
-  async function choose(value: string) {
+  async function choose(value: Preferences[Field]) {
     const signal = life.current
     if (!signal || signal.aborted || working) return
-    if (value === preferences[field]) { close(); return }
+    // The check mark may lag a previous save or a change in another window.
+    // Always submit an explicit choice, including a return to private mode.
     setWorking(true)
     setError(null)
     try {

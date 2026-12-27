@@ -92,10 +92,10 @@ export async function action(path: string, signal: AbortSignal, input: Input) {
 
 // Keep changes from different windows independent. Only the status feed
 // updates the controls, so a late POST reply cannot undo a newer choice.
-export async function setPreference(field: keyof Preferences, value: string, signal: AbortSignal) {
+export async function setPreference<K extends keyof Preferences>(field: K, value: Preferences[K], signal: AbortSignal) {
   const response = await request('preferences', signal, {[field]:value})
   const result: Preferences = await response.json()
-  if (result[field] !== value) throw Error('service')
+  if (result?.[field] !== value) throw Error('service')
 }
 
 export async function remove(path: string, signal: AbortSignal) {

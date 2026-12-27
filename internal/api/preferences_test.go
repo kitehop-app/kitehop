@@ -223,6 +223,19 @@ func TestNotificationLine(t *testing.T) {
 	if n.Preview != "private" || n.Source != "" || n.Text != "" {
 		t.Fatal("displayed an unattributed message")
 	}
+	for _, name := range []string{"\u200d", "\u202e\u200c ", "\u0300", strings.Repeat("\u200d", 125)} {
+		if n := notificationContent(Preferences{"en", "full"}, name, msg); n.Preview != "private" || n.Source != "" || n.Text != "" {
+			t.Fatal("invisible author exposed a notification")
+		}
+	}
+	msg.Item.Text = proto.String("  \n\u200c")
+	if n := notificationContent(Preferences{"en", "full"}, "Desk", msg); n.Text != "开会 计划.pdf" {
+		t.Fatal("blank caption hid the file name")
+	}
+	msg.Item.FileName = nil
+	if n := notificationContent(Preferences{"en", "full"}, "Desk", msg); n.Preview != "source" || n.Text != "" {
+		t.Fatal("blank text should only show the source")
+	}
 	line := singleLine("👩‍💻 " + strings.Repeat("🪁", 160))
 	if !utf8.ValidString(line) || !strings.HasPrefix(line, "👩‍💻 ") || !strings.HasSuffix(line, "…") || utf8.RuneCountInString(line) != 120 {
 		t.Fatal("incorrect preview length or encoding")

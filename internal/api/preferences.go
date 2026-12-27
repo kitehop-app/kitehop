@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 )
 
@@ -119,6 +120,16 @@ func (p *preferences) update(ctx context.Context, change Preferences) (Preferenc
 		return p.value, err
 	}
 	p.value = next
+	// The rename is already visible. Keep memory consistent even if
+	// persisting the directory entry fails.
+	if runtime.GOOS != "windows" {
+		dir, err := os.Open(filepath.Dir(p.path))
+		if err != nil {
+			return next, err
+		}
+		defer dir.Close()
+		return next, dir.Sync()
+	}
 	return next, nil
 }
 
@@ -133,10 +144,11 @@ func (s *Server) setPreferences(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	next, err := s.prefs.update(r.Context(), change)
+	// Refresh from the authoritative state even on a late I/O error.
+	s.events.notify(Event{Type: "preferences"})
 	if err != nil {
 		fail(w, "storage")
 		return
 	}
-	s.events.notify(Event{Type: "preferences"})
 	write(w, next)
 }
