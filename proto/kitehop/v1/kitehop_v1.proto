@@ -84,7 +84,24 @@ message Packet {
     bytes file_manifest = 16;
     bytes file_block = 17;
     PairMatched pair_matched = 18;
+    Clipboard clipboard = 19;
   }
+}
+
+// Only on a negotiated 1.1 sync stream. Offers use strictly increasing
+// sequence numbers per direction. A receipt refers to the other direction.
+message Clipboard {
+  enum Kind {
+    NONE = 0;
+    TEXT = 1;
+    PNG = 2;
+    STORED = 3; // in memory only, not copied to the system clipboard
+    BUSY = 4;
+    INVALID = 5;
+  }
+  uint64 sequence = 1;
+  Kind kind = 2;
+  bytes data = 3;
 }
 
 // The existing device signals a code match before the new device may confirm.

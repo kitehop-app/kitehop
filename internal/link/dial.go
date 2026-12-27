@@ -60,7 +60,7 @@ func (m *Manager) claimDial(key slot, automatic bool) (release func(), wait <-ch
 // Dial runs one connection through handler exit. A nil expected ID allows
 // identity discovery; result queries must pin the original responder.
 func (m *Manager) Dial(ctx context.Context, p wire.Purpose, address string, expected *ID) error {
-	if !p.Valid() {
+	if !p.Valid() || p != p.Base() {
 		return errALPN
 	}
 	if p == wire.Result && expected == nil {

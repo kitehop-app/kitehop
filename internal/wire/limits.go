@@ -5,15 +5,17 @@ import "time"
 // Frame, packet and page sizes are interoperability limits. A short shutdown
 // budget keeps a best-effort error and TLS close from costing another frame.
 const (
-	MaxFragment     = 64 << 10
-	MaxPacket       = 16 << 20
-	MaxDevices      = 256
-	MaxEntries      = 4096
-	MaxDrainBytes   = 64 << 10
-	maxFileBlock    = 4 << 20
-	maxFileManifest = (8 << 20) + 8 // block hashes plus the file length
-	ProgressTimeout = 30 * time.Second
-	CloseTimeout    = time.Second
+	MaxFragment      = 64 << 10
+	MaxClipboardText = 1 << 20
+	MaxClipboardPNG  = 4 << 20
+	MaxPacket        = 16 << 20
+	MaxDevices       = 256
+	MaxEntries       = 4096
+	MaxDrainBytes    = 64 << 10
+	maxFileBlock     = 4 << 20
+	maxFileManifest  = (8 << 20) + 8 // block hashes plus the file length
+	ProgressTimeout  = 30 * time.Second
+	CloseTimeout     = time.Second
 )
 
 // Local resource budgets, independent of page boundaries.

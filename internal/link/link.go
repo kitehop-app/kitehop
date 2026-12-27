@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/kitehop-app/kitehop/internal/record"
+	"github.com/kitehop-app/kitehop/internal/relay"
 	"github.com/kitehop-app/kitehop/internal/store"
 	"github.com/kitehop-app/kitehop/internal/wire"
 	pb "github.com/kitehop-app/kitehop/proto/kitehop/v1"
@@ -67,6 +68,7 @@ type Config struct {
 	GroupID  [16]byte
 	RootID   ID
 	Handlers Handlers
+	Relay    *relay.Hub // optional, scoped to this manager and identity
 	Timeouts Timeouts
 	OnError  func(net.Addr, error)
 }
@@ -169,6 +171,7 @@ type connection struct {
 	stop     context.CancelCauseFunc
 	conn     *tls.Conn
 	stream   *wire.Stream
+	relay    *relay.Route // attached after mutual authorization, guarded by manager.mu
 	started  time.Time
 	exporter [32]byte
 	check    chan struct{}
@@ -250,14 +253,15 @@ func (m *Manager) run(parent context.Context, raw net.Conn, p wire.Purpose, cfg 
 		return err
 	}
 	cs := conn.ConnectionState()
-	p = wire.Purpose(cs.NegotiatedProtocol)
+	version := wire.Purpose(cs.NegotiatedProtocol)
+	p = version.Base()
 	peer, err := record.DeviceID(cs.PeerCertificates[0].RawSubjectPublicKeyInfo)
 	if err != nil {
 		return err
 	}
 	ctx, stop := context.WithCancelCause(parent)
 	c := &connection{manager: m, slot: slot{peer, p}, client: client, ctx: ctx, stop: stop, conn: conn, started: time.Now(),
-		stream: wire.New(conn, p, m.cfg.Timeouts.Progress), check: make(chan struct{}, 1)}
+		stream: wire.New(conn, version, m.cfg.Timeouts.Progress), check: make(chan struct{}, 1)}
 	interrupt := context.AfterFunc(ctx, func() { raw.Close() })
 	defer func() {
 		interrupt()

@@ -324,6 +324,64 @@ func (IdPurpose) EnumDescriptor() ([]byte, []int) {
 	return file_proto_kitehop_v1_kitehop_v1_proto_rawDescGZIP(), []int{4}
 }
 
+type Clipboard_Kind int32
+
+const (
+	Clipboard_NONE    Clipboard_Kind = 0
+	Clipboard_TEXT    Clipboard_Kind = 1
+	Clipboard_PNG     Clipboard_Kind = 2
+	Clipboard_STORED  Clipboard_Kind = 3 // in memory only, not copied to the system clipboard
+	Clipboard_BUSY    Clipboard_Kind = 4
+	Clipboard_INVALID Clipboard_Kind = 5
+)
+
+// Enum value maps for Clipboard_Kind.
+var (
+	Clipboard_Kind_name = map[int32]string{
+		0: "NONE",
+		1: "TEXT",
+		2: "PNG",
+		3: "STORED",
+		4: "BUSY",
+		5: "INVALID",
+	}
+	Clipboard_Kind_value = map[string]int32{
+		"NONE":    0,
+		"TEXT":    1,
+		"PNG":     2,
+		"STORED":  3,
+		"BUSY":    4,
+		"INVALID": 5,
+	}
+)
+
+func (x Clipboard_Kind) Enum() *Clipboard_Kind {
+	p := new(Clipboard_Kind)
+	*p = x
+	return p
+}
+
+func (x Clipboard_Kind) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (Clipboard_Kind) Descriptor() protoreflect.EnumDescriptor {
+	return file_proto_kitehop_v1_kitehop_v1_proto_enumTypes[5].Descriptor()
+}
+
+func (Clipboard_Kind) Type() protoreflect.EnumType {
+	return &file_proto_kitehop_v1_kitehop_v1_proto_enumTypes[5]
+}
+
+func (x Clipboard_Kind) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use Clipboard_Kind.Descriptor instead.
+func (Clipboard_Kind) EnumDescriptor() ([]byte, []int) {
+	return file_proto_kitehop_v1_kitehop_v1_proto_rawDescGZIP(), []int{8, 0}
+}
+
 type Header struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	GroupId       []byte                 `protobuf:"bytes,1,opt,name=group_id,json=groupId,proto3,oneof" json:"group_id,omitempty"`
@@ -846,6 +904,7 @@ type Packet struct {
 	//	*Packet_FileManifest
 	//	*Packet_FileBlock
 	//	*Packet_PairMatched
+	//	*Packet_Clipboard
 	Body          isPacket_Body `protobuf_oneof:"body"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1050,6 +1109,15 @@ func (x *Packet) GetPairMatched() *PairMatched {
 	return nil
 }
 
+func (x *Packet) GetClipboard() *Clipboard {
+	if x != nil {
+		if x, ok := x.Body.(*Packet_Clipboard); ok {
+			return x.Clipboard
+		}
+	}
+	return nil
+}
+
 type isPacket_Body interface {
 	isPacket_Body()
 }
@@ -1126,6 +1194,10 @@ type Packet_PairMatched struct {
 	PairMatched *PairMatched `protobuf:"bytes,18,opt,name=pair_matched,json=pairMatched,proto3,oneof"`
 }
 
+type Packet_Clipboard struct {
+	Clipboard *Clipboard `protobuf:"bytes,19,opt,name=clipboard,proto3,oneof"`
+}
+
 func (*Packet_Error) isPacket_Body() {}
 
 func (*Packet_Signal) isPacket_Body() {}
@@ -1162,6 +1234,70 @@ func (*Packet_FileBlock) isPacket_Body() {}
 
 func (*Packet_PairMatched) isPacket_Body() {}
 
+func (*Packet_Clipboard) isPacket_Body() {}
+
+// Only on a negotiated 1.1 sync stream. Offers use strictly increasing
+// sequence numbers per direction. A receipt refers to the other direction.
+type Clipboard struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Sequence      uint64                 `protobuf:"varint,1,opt,name=sequence,proto3" json:"sequence,omitempty"`
+	Kind          Clipboard_Kind         `protobuf:"varint,2,opt,name=kind,proto3,enum=kitehop.v1.Clipboard_Kind" json:"kind,omitempty"`
+	Data          []byte                 `protobuf:"bytes,3,opt,name=data,proto3" json:"data,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Clipboard) Reset() {
+	*x = Clipboard{}
+	mi := &file_proto_kitehop_v1_kitehop_v1_proto_msgTypes[8]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Clipboard) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Clipboard) ProtoMessage() {}
+
+func (x *Clipboard) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_kitehop_v1_kitehop_v1_proto_msgTypes[8]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Clipboard.ProtoReflect.Descriptor instead.
+func (*Clipboard) Descriptor() ([]byte, []int) {
+	return file_proto_kitehop_v1_kitehop_v1_proto_rawDescGZIP(), []int{8}
+}
+
+func (x *Clipboard) GetSequence() uint64 {
+	if x != nil {
+		return x.Sequence
+	}
+	return 0
+}
+
+func (x *Clipboard) GetKind() Clipboard_Kind {
+	if x != nil {
+		return x.Kind
+	}
+	return Clipboard_NONE
+}
+
+func (x *Clipboard) GetData() []byte {
+	if x != nil {
+		return x.Data
+	}
+	return nil
+}
+
 // The existing device signals a code match before the new device may confirm.
 type PairMatched struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -1171,7 +1307,7 @@ type PairMatched struct {
 
 func (x *PairMatched) Reset() {
 	*x = PairMatched{}
-	mi := &file_proto_kitehop_v1_kitehop_v1_proto_msgTypes[8]
+	mi := &file_proto_kitehop_v1_kitehop_v1_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1183,7 +1319,7 @@ func (x *PairMatched) String() string {
 func (*PairMatched) ProtoMessage() {}
 
 func (x *PairMatched) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_kitehop_v1_kitehop_v1_proto_msgTypes[8]
+	mi := &file_proto_kitehop_v1_kitehop_v1_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1196,7 +1332,7 @@ func (x *PairMatched) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PairMatched.ProtoReflect.Descriptor instead.
 func (*PairMatched) Descriptor() ([]byte, []int) {
-	return file_proto_kitehop_v1_kitehop_v1_proto_rawDescGZIP(), []int{8}
+	return file_proto_kitehop_v1_kitehop_v1_proto_rawDescGZIP(), []int{9}
 }
 
 // A page is not an independent authorization decision.
@@ -1210,7 +1346,7 @@ type DevicePage struct {
 
 func (x *DevicePage) Reset() {
 	*x = DevicePage{}
-	mi := &file_proto_kitehop_v1_kitehop_v1_proto_msgTypes[9]
+	mi := &file_proto_kitehop_v1_kitehop_v1_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1222,7 +1358,7 @@ func (x *DevicePage) String() string {
 func (*DevicePage) ProtoMessage() {}
 
 func (x *DevicePage) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_kitehop_v1_kitehop_v1_proto_msgTypes[9]
+	mi := &file_proto_kitehop_v1_kitehop_v1_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1235,7 +1371,7 @@ func (x *DevicePage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DevicePage.ProtoReflect.Descriptor instead.
 func (*DevicePage) Descriptor() ([]byte, []int) {
-	return file_proto_kitehop_v1_kitehop_v1_proto_rawDescGZIP(), []int{9}
+	return file_proto_kitehop_v1_kitehop_v1_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *DevicePage) GetRecords() []*Record {
@@ -1262,7 +1398,7 @@ type PairResult struct {
 
 func (x *PairResult) Reset() {
 	*x = PairResult{}
-	mi := &file_proto_kitehop_v1_kitehop_v1_proto_msgTypes[10]
+	mi := &file_proto_kitehop_v1_kitehop_v1_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1274,7 +1410,7 @@ func (x *PairResult) String() string {
 func (*PairResult) ProtoMessage() {}
 
 func (x *PairResult) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_kitehop_v1_kitehop_v1_proto_msgTypes[10]
+	mi := &file_proto_kitehop_v1_kitehop_v1_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1287,7 +1423,7 @@ func (x *PairResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PairResult.ProtoReflect.Descriptor instead.
 func (*PairResult) Descriptor() ([]byte, []int) {
-	return file_proto_kitehop_v1_kitehop_v1_proto_rawDescGZIP(), []int{10}
+	return file_proto_kitehop_v1_kitehop_v1_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *PairResult) GetStatus() PairStatus {
@@ -1315,7 +1451,7 @@ type LogEntry struct {
 
 func (x *LogEntry) Reset() {
 	*x = LogEntry{}
-	mi := &file_proto_kitehop_v1_kitehop_v1_proto_msgTypes[11]
+	mi := &file_proto_kitehop_v1_kitehop_v1_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1327,7 +1463,7 @@ func (x *LogEntry) String() string {
 func (*LogEntry) ProtoMessage() {}
 
 func (x *LogEntry) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_kitehop_v1_kitehop_v1_proto_msgTypes[11]
+	mi := &file_proto_kitehop_v1_kitehop_v1_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1340,7 +1476,7 @@ func (x *LogEntry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LogEntry.ProtoReflect.Descriptor instead.
 func (*LogEntry) Descriptor() ([]byte, []int) {
-	return file_proto_kitehop_v1_kitehop_v1_proto_rawDescGZIP(), []int{11}
+	return file_proto_kitehop_v1_kitehop_v1_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *LogEntry) GetLogId() []byte {
@@ -1374,7 +1510,7 @@ type LogPage struct {
 
 func (x *LogPage) Reset() {
 	*x = LogPage{}
-	mi := &file_proto_kitehop_v1_kitehop_v1_proto_msgTypes[12]
+	mi := &file_proto_kitehop_v1_kitehop_v1_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1386,7 +1522,7 @@ func (x *LogPage) String() string {
 func (*LogPage) ProtoMessage() {}
 
 func (x *LogPage) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_kitehop_v1_kitehop_v1_proto_msgTypes[12]
+	mi := &file_proto_kitehop_v1_kitehop_v1_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1399,7 +1535,7 @@ func (x *LogPage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LogPage.ProtoReflect.Descriptor instead.
 func (*LogPage) Descriptor() ([]byte, []int) {
-	return file_proto_kitehop_v1_kitehop_v1_proto_rawDescGZIP(), []int{12}
+	return file_proto_kitehop_v1_kitehop_v1_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *LogPage) GetEntries() []*LogEntry {
@@ -1428,7 +1564,7 @@ type IdPage struct {
 
 func (x *IdPage) Reset() {
 	*x = IdPage{}
-	mi := &file_proto_kitehop_v1_kitehop_v1_proto_msgTypes[13]
+	mi := &file_proto_kitehop_v1_kitehop_v1_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1440,7 +1576,7 @@ func (x *IdPage) String() string {
 func (*IdPage) ProtoMessage() {}
 
 func (x *IdPage) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_kitehop_v1_kitehop_v1_proto_msgTypes[13]
+	mi := &file_proto_kitehop_v1_kitehop_v1_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1453,7 +1589,7 @@ func (x *IdPage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use IdPage.ProtoReflect.Descriptor instead.
 func (*IdPage) Descriptor() ([]byte, []int) {
-	return file_proto_kitehop_v1_kitehop_v1_proto_rawDescGZIP(), []int{13}
+	return file_proto_kitehop_v1_kitehop_v1_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *IdPage) GetPurpose() IdPurpose {
@@ -1495,7 +1631,7 @@ type FileRequest struct {
 
 func (x *FileRequest) Reset() {
 	*x = FileRequest{}
-	mi := &file_proto_kitehop_v1_kitehop_v1_proto_msgTypes[14]
+	mi := &file_proto_kitehop_v1_kitehop_v1_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1507,7 +1643,7 @@ func (x *FileRequest) String() string {
 func (*FileRequest) ProtoMessage() {}
 
 func (x *FileRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_kitehop_v1_kitehop_v1_proto_msgTypes[14]
+	mi := &file_proto_kitehop_v1_kitehop_v1_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1520,7 +1656,7 @@ func (x *FileRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FileRequest.ProtoReflect.Descriptor instead.
 func (*FileRequest) Descriptor() ([]byte, []int) {
-	return file_proto_kitehop_v1_kitehop_v1_proto_rawDescGZIP(), []int{14}
+	return file_proto_kitehop_v1_kitehop_v1_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *FileRequest) GetRecordId() []byte {
@@ -1606,7 +1742,7 @@ const file_proto_kitehop_v1_kitehop_v1_proto_rawDesc = "" +
 	"\n" +
 	"_signatureB\n" +
 	"\n" +
-	"\b_payload\"\x94\x06\n" +
+	"\b_payload\"\xcb\x06\n" +
 	"\x06Packet\x12-\n" +
 	"\x05error\x18\x01 \x01(\x0e2\x15.kitehop.v1.ErrorCodeH\x00R\x05error\x12,\n" +
 	"\x06signal\x18\x02 \x01(\x0e2\x12.kitehop.v1.SignalH\x00R\x06signal\x12!\n" +
@@ -1632,8 +1768,21 @@ const file_proto_kitehop_v1_kitehop_v1_proto_rawDesc = "" +
 	"\rfile_manifest\x18\x10 \x01(\fH\x00R\ffileManifest\x12\x1f\n" +
 	"\n" +
 	"file_block\x18\x11 \x01(\fH\x00R\tfileBlock\x12<\n" +
-	"\fpair_matched\x18\x12 \x01(\v2\x17.kitehop.v1.PairMatchedH\x00R\vpairMatchedB\x06\n" +
-	"\x04body\"\r\n" +
+	"\fpair_matched\x18\x12 \x01(\v2\x17.kitehop.v1.PairMatchedH\x00R\vpairMatched\x125\n" +
+	"\tclipboard\x18\x13 \x01(\v2\x15.kitehop.v1.ClipboardH\x00R\tclipboardB\x06\n" +
+	"\x04body\"\xb3\x01\n" +
+	"\tClipboard\x12\x1a\n" +
+	"\bsequence\x18\x01 \x01(\x04R\bsequence\x12.\n" +
+	"\x04kind\x18\x02 \x01(\x0e2\x1a.kitehop.v1.Clipboard.KindR\x04kind\x12\x12\n" +
+	"\x04data\x18\x03 \x01(\fR\x04data\"F\n" +
+	"\x04Kind\x12\b\n" +
+	"\x04NONE\x10\x00\x12\b\n" +
+	"\x04TEXT\x10\x01\x12\a\n" +
+	"\x03PNG\x10\x02\x12\n" +
+	"\n" +
+	"\x06STORED\x10\x03\x12\b\n" +
+	"\x04BUSY\x10\x04\x12\v\n" +
+	"\aINVALID\x10\x05\"\r\n" +
 	"\vPairMatched\"\\\n" +
 	"\n" +
 	"DevicePage\x12,\n" +
@@ -1734,54 +1883,58 @@ func file_proto_kitehop_v1_kitehop_v1_proto_rawDescGZIP() []byte {
 	return file_proto_kitehop_v1_kitehop_v1_proto_rawDescData
 }
 
-var file_proto_kitehop_v1_kitehop_v1_proto_enumTypes = make([]protoimpl.EnumInfo, 5)
-var file_proto_kitehop_v1_kitehop_v1_proto_msgTypes = make([]protoimpl.MessageInfo, 15)
+var file_proto_kitehop_v1_kitehop_v1_proto_enumTypes = make([]protoimpl.EnumInfo, 6)
+var file_proto_kitehop_v1_kitehop_v1_proto_msgTypes = make([]protoimpl.MessageInfo, 16)
 var file_proto_kitehop_v1_kitehop_v1_proto_goTypes = []any{
 	(Kind)(0),            // 0: kitehop.v1.Kind
 	(ErrorCode)(0),       // 1: kitehop.v1.ErrorCode
 	(Signal)(0),          // 2: kitehop.v1.Signal
 	(PairStatus)(0),      // 3: kitehop.v1.PairStatus
 	(IdPurpose)(0),       // 4: kitehop.v1.IdPurpose
-	(*Header)(nil),       // 5: kitehop.v1.Header
-	(*Payload)(nil),      // 6: kitehop.v1.Payload
-	(*DeviceAdd)(nil),    // 7: kitehop.v1.DeviceAdd
-	(*DeviceRemove)(nil), // 8: kitehop.v1.DeviceRemove
-	(*Item)(nil),         // 9: kitehop.v1.Item
-	(*Delete)(nil),       // 10: kitehop.v1.Delete
-	(*Record)(nil),       // 11: kitehop.v1.Record
-	(*Packet)(nil),       // 12: kitehop.v1.Packet
-	(*PairMatched)(nil),  // 13: kitehop.v1.PairMatched
-	(*DevicePage)(nil),   // 14: kitehop.v1.DevicePage
-	(*PairResult)(nil),   // 15: kitehop.v1.PairResult
-	(*LogEntry)(nil),     // 16: kitehop.v1.LogEntry
-	(*LogPage)(nil),      // 17: kitehop.v1.LogPage
-	(*IdPage)(nil),       // 18: kitehop.v1.IdPage
-	(*FileRequest)(nil),  // 19: kitehop.v1.FileRequest
+	(Clipboard_Kind)(0),  // 5: kitehop.v1.Clipboard.Kind
+	(*Header)(nil),       // 6: kitehop.v1.Header
+	(*Payload)(nil),      // 7: kitehop.v1.Payload
+	(*DeviceAdd)(nil),    // 8: kitehop.v1.DeviceAdd
+	(*DeviceRemove)(nil), // 9: kitehop.v1.DeviceRemove
+	(*Item)(nil),         // 10: kitehop.v1.Item
+	(*Delete)(nil),       // 11: kitehop.v1.Delete
+	(*Record)(nil),       // 12: kitehop.v1.Record
+	(*Packet)(nil),       // 13: kitehop.v1.Packet
+	(*Clipboard)(nil),    // 14: kitehop.v1.Clipboard
+	(*PairMatched)(nil),  // 15: kitehop.v1.PairMatched
+	(*DevicePage)(nil),   // 16: kitehop.v1.DevicePage
+	(*PairResult)(nil),   // 17: kitehop.v1.PairResult
+	(*LogEntry)(nil),     // 18: kitehop.v1.LogEntry
+	(*LogPage)(nil),      // 19: kitehop.v1.LogPage
+	(*IdPage)(nil),       // 20: kitehop.v1.IdPage
+	(*FileRequest)(nil),  // 21: kitehop.v1.FileRequest
 }
 var file_proto_kitehop_v1_kitehop_v1_proto_depIdxs = []int32{
 	0,  // 0: kitehop.v1.Header.kind:type_name -> kitehop.v1.Kind
-	7,  // 1: kitehop.v1.Payload.device_add:type_name -> kitehop.v1.DeviceAdd
-	8,  // 2: kitehop.v1.Payload.device_remove:type_name -> kitehop.v1.DeviceRemove
-	9,  // 3: kitehop.v1.Payload.item:type_name -> kitehop.v1.Item
-	10, // 4: kitehop.v1.Payload.delete:type_name -> kitehop.v1.Delete
+	8,  // 1: kitehop.v1.Payload.device_add:type_name -> kitehop.v1.DeviceAdd
+	9,  // 2: kitehop.v1.Payload.device_remove:type_name -> kitehop.v1.DeviceRemove
+	10, // 3: kitehop.v1.Payload.item:type_name -> kitehop.v1.Item
+	11, // 4: kitehop.v1.Payload.delete:type_name -> kitehop.v1.Delete
 	1,  // 5: kitehop.v1.Packet.error:type_name -> kitehop.v1.ErrorCode
 	2,  // 6: kitehop.v1.Packet.signal:type_name -> kitehop.v1.Signal
-	14, // 7: kitehop.v1.Packet.devices:type_name -> kitehop.v1.DevicePage
-	15, // 8: kitehop.v1.Packet.pair_result:type_name -> kitehop.v1.PairResult
-	17, // 9: kitehop.v1.Packet.logs:type_name -> kitehop.v1.LogPage
-	18, // 10: kitehop.v1.Packet.ids:type_name -> kitehop.v1.IdPage
-	11, // 11: kitehop.v1.Packet.record:type_name -> kitehop.v1.Record
-	19, // 12: kitehop.v1.Packet.file_request:type_name -> kitehop.v1.FileRequest
-	13, // 13: kitehop.v1.Packet.pair_matched:type_name -> kitehop.v1.PairMatched
-	11, // 14: kitehop.v1.DevicePage.records:type_name -> kitehop.v1.Record
-	3,  // 15: kitehop.v1.PairResult.status:type_name -> kitehop.v1.PairStatus
-	16, // 16: kitehop.v1.LogPage.entries:type_name -> kitehop.v1.LogEntry
-	4,  // 17: kitehop.v1.IdPage.purpose:type_name -> kitehop.v1.IdPurpose
-	18, // [18:18] is the sub-list for method output_type
-	18, // [18:18] is the sub-list for method input_type
-	18, // [18:18] is the sub-list for extension type_name
-	18, // [18:18] is the sub-list for extension extendee
-	0,  // [0:18] is the sub-list for field type_name
+	16, // 7: kitehop.v1.Packet.devices:type_name -> kitehop.v1.DevicePage
+	17, // 8: kitehop.v1.Packet.pair_result:type_name -> kitehop.v1.PairResult
+	19, // 9: kitehop.v1.Packet.logs:type_name -> kitehop.v1.LogPage
+	20, // 10: kitehop.v1.Packet.ids:type_name -> kitehop.v1.IdPage
+	12, // 11: kitehop.v1.Packet.record:type_name -> kitehop.v1.Record
+	21, // 12: kitehop.v1.Packet.file_request:type_name -> kitehop.v1.FileRequest
+	15, // 13: kitehop.v1.Packet.pair_matched:type_name -> kitehop.v1.PairMatched
+	14, // 14: kitehop.v1.Packet.clipboard:type_name -> kitehop.v1.Clipboard
+	5,  // 15: kitehop.v1.Clipboard.kind:type_name -> kitehop.v1.Clipboard.Kind
+	12, // 16: kitehop.v1.DevicePage.records:type_name -> kitehop.v1.Record
+	3,  // 17: kitehop.v1.PairResult.status:type_name -> kitehop.v1.PairStatus
+	18, // 18: kitehop.v1.LogPage.entries:type_name -> kitehop.v1.LogEntry
+	4,  // 19: kitehop.v1.IdPage.purpose:type_name -> kitehop.v1.IdPurpose
+	20, // [20:20] is the sub-list for method output_type
+	20, // [20:20] is the sub-list for method input_type
+	20, // [20:20] is the sub-list for extension type_name
+	20, // [20:20] is the sub-list for extension extendee
+	0,  // [0:20] is the sub-list for field type_name
 }
 
 func init() { file_proto_kitehop_v1_kitehop_v1_proto_init() }
@@ -1820,20 +1973,21 @@ func file_proto_kitehop_v1_kitehop_v1_proto_init() {
 		(*Packet_FileManifest)(nil),
 		(*Packet_FileBlock)(nil),
 		(*Packet_PairMatched)(nil),
+		(*Packet_Clipboard)(nil),
 	}
-	file_proto_kitehop_v1_kitehop_v1_proto_msgTypes[9].OneofWrappers = []any{}
 	file_proto_kitehop_v1_kitehop_v1_proto_msgTypes[10].OneofWrappers = []any{}
 	file_proto_kitehop_v1_kitehop_v1_proto_msgTypes[11].OneofWrappers = []any{}
 	file_proto_kitehop_v1_kitehop_v1_proto_msgTypes[12].OneofWrappers = []any{}
 	file_proto_kitehop_v1_kitehop_v1_proto_msgTypes[13].OneofWrappers = []any{}
 	file_proto_kitehop_v1_kitehop_v1_proto_msgTypes[14].OneofWrappers = []any{}
+	file_proto_kitehop_v1_kitehop_v1_proto_msgTypes[15].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_proto_kitehop_v1_kitehop_v1_proto_rawDesc), len(file_proto_kitehop_v1_kitehop_v1_proto_rawDesc)),
-			NumEnums:      5,
-			NumMessages:   15,
+			NumEnums:      6,
+			NumMessages:   16,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

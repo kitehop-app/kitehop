@@ -14,6 +14,7 @@ const (
 	FilesChanged
 	Discovery
 	Failure
+	RelayChanged
 )
 
 type Event struct {
@@ -36,6 +37,8 @@ func (n *Node) forward(r *runtime) {
 		select {
 		case <-r.ctx.Done():
 			return
+		case <-r.relay.Changes():
+			n.emit(Event{Kind: RelayChanged, Retired: r.ctx.Done()})
 		case <-files:
 			n.emit(Event{Kind: FilesChanged, Retired: r.ctx.Done()})
 		case <-r.links.Changes():

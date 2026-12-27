@@ -60,11 +60,17 @@ func (m *Manager) tlsConfig(purpose wire.Purpose) *tls.Config {
 		// VerifyConnection authenticates the device key instead of a DNS name.
 		cfg.InsecureSkipVerify = true
 		cfg.NextProtos = []string{string(purpose)}
+		if purpose == wire.Sync && m.cfg.Relay != nil {
+			cfg.NextProtos = []string{string(wire.SyncRelay), string(wire.Sync)}
+		}
 	} else {
 		cfg.ClientAuth = tls.RequireAnyClientCert
 		// TLS selects the first common entry in server order. Keep newer
 		// minor versions first within each purpose.
 		cfg.NextProtos = []string{string(wire.Sync), string(wire.File), string(wire.Pair), string(wire.Result)}
+		if m.cfg.Relay != nil {
+			cfg.NextProtos = append([]string{string(wire.SyncRelay)}, cfg.NextProtos...)
+		}
 		cfg.GetConfigForClient = func(hello *tls.ClientHelloInfo) (*tls.Config, error) {
 			var purpose string
 			for _, offer := range hello.SupportedProtos {

@@ -221,6 +221,11 @@ func (m *Manager) publishLocked(next *devices, source *connection) {
 			c.member = true
 		}
 		if c == source {
+			// The source may finish reporting membership loss before close.
+			// Do not leave pending clipboard offers readable during that drain.
+			if c.relay != nil && !c.allowed(next) {
+				c.relay.Close()
+			}
 			continue
 		}
 		if !c.allowed(next) {

@@ -12,14 +12,24 @@ import (
 type Purpose string
 
 const (
-	Sync   Purpose = "kitehop/1.0/sync"
-	File   Purpose = "kitehop/1.0/file"
-	Pair   Purpose = "kitehop/1.0/pair"
-	Result Purpose = "kitehop/1.0/result"
+	Sync      Purpose = "kitehop/1.0/sync"
+	SyncRelay Purpose = "kitehop/1.1/sync"
+	File      Purpose = "kitehop/1.0/file"
+	Pair      Purpose = "kitehop/1.0/pair"
+	Result    Purpose = "kitehop/1.0/result"
 )
 
-func (k Purpose) Valid() bool   { return k == Sync || k == File || k == Pair || k == Result }
-func (k Purpose) Grouped() bool { return k == Sync || k == File }
+// Base is the connection slot. Versions of the same purpose compete
+// for one live session, while the stream retains the negotiated version.
+func (k Purpose) Base() Purpose {
+	if k == SyncRelay {
+		return Sync
+	}
+	return k
+}
+
+func (k Purpose) Valid() bool   { return k.Base() == Sync || k == File || k == Pair || k == Result }
+func (k Purpose) Grouped() bool { return k.Base() == Sync || k == File }
 
 func Parse(k Purpose, data []byte) (*pb.Packet, error) {
 	if len(data) > MaxPacket {
@@ -52,6 +62,29 @@ func Validate(k Purpose, p *pb.Packet) error {
 	if !k.Valid() {
 		return Protocol
 	}
+	if clip, ok := p.GetBody().(*pb.Packet_Clipboard); ok {
+		if k != SyncRelay || clip.Clipboard.GetSequence() == 0 {
+			return Protocol
+		}
+		c := clip.Clipboard
+		switch c.Kind {
+		case pb.Clipboard_TEXT, pb.Clipboard_PNG:
+			if len(c.Data) == 0 {
+				return Protocol
+			}
+			if len(c.Data) > MaxClipboardPNG || c.Kind == pb.Clipboard_TEXT && len(c.Data) > MaxClipboardText {
+				return Limit
+			}
+		case pb.Clipboard_STORED, pb.Clipboard_BUSY, pb.Clipboard_INVALID:
+			if len(c.Data) != 0 {
+				return Protocol
+			}
+		default:
+			return Protocol
+		}
+		return nil
+	}
+	k = k.Base()
 	var ok bool
 	switch b := p.GetBody().(type) {
 	case *pb.Packet_Error:
