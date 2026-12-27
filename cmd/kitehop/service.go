@@ -84,7 +84,7 @@ func run(ctx context.Context, dir string) error {
 		case errors.Is(err, home.ErrBusy):
 			return problem("running")
 		default:
-			return problem("storage")
+			return storageProblem(err)
 		}
 	}
 	ln, err := listen(dir)
@@ -113,6 +113,38 @@ func run(ctx context.Context, dir string) error {
 		return problem("service")
 	}
 	return nil
+}
+
+// Report the failed operation and a platform error number, never driver text,
+// credential names, SQL or local file paths.
+func storageProblem(err error) error {
+	var message string
+	switch {
+	case errors.Is(err, store.ErrInitLock):
+		message = tr("Can't lock the new database.", "无法锁定新数据库。")
+	case errors.Is(err, store.ErrInitFile):
+		message = tr("Can't create the local database file.", "无法创建本地数据库文件。")
+	case errors.Is(err, store.ErrKeyLookup):
+		message = tr("Can't read from the system credential store.", "无法读取系统凭据库。")
+	case errors.Is(err, store.ErrInitSchema):
+		message = tr("Can't initialize the local database.", "无法初始化本地数据库。")
+	case errors.Is(err, store.ErrKeySave):
+		message = tr("Can't save the database key in the system credential store.", "无法将数据库密钥保存到系统凭据库。")
+	case errors.Is(err, store.ErrPublish):
+		message = tr("Can't move the new database into place.", "无法将新数据库移至目标位置。")
+	default:
+		message = problem("storage").Error()
+	}
+	var errno syscall.Errno
+	var dbErr interface{ Code() int }
+	switch {
+	case errors.As(err, &errno):
+		return fmt.Errorf("%s (OS %d)", message, uintptr(errno))
+	case errors.As(err, &dbErr):
+		return fmt.Errorf("%s (SQLite %d)", message, dbErr.Code())
+	default:
+		return errors.New(message)
+	}
 }
 
 func launch() (<-chan error, error) {

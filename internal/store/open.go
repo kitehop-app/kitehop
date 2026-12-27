@@ -25,6 +25,12 @@ const (
 )
 
 var (
+	ErrInitLock    = errors.New("store: locking new database")
+	ErrInitFile    = errors.New("store: creating temporary database file")
+	ErrKeyLookup   = errors.New("store: looking up storage key")
+	ErrInitSchema  = errors.New("store: initializing database")
+	ErrKeySave     = errors.New("store: saving storage key")
+	ErrPublish     = errors.New("store: publishing new database")
 	ErrKeyMissing  = errors.New("store: storage key missing; existing data cannot be read")
 	ErrKeyMismatch = errors.New("store: storage key does not match the database")
 	ErrSchema      = errors.New("store: unsupported or incomplete database schema")
@@ -164,11 +170,11 @@ func sqliteURL(path, query string) string {
 func initialize(ctx context.Context, path string, keys keystore.Store, syncDir func(string) error) error {
 	lock, err := OpenLockFile(path + ".lock")
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: %w", ErrInitLock, err)
 	}
 	defer lock.Close()
 	if err := lockFile(lock); err != nil {
-		return err
+		return fmt.Errorf("%w: %w", ErrInitLock, err)
 	}
 	if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
 		return err // Another opener may have just published it.
@@ -182,7 +188,7 @@ func initialize(ctx context.Context, path string, keys keystore.Store, syncDir f
 	}
 	f, err := os.CreateTemp(filepath.Dir(path), ".new-*")
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: %w", ErrInitFile, err)
 	}
 	tmp := f.Name()
 	defer func() {
@@ -192,7 +198,7 @@ func initialize(ctx context.Context, path string, keys keystore.Store, syncDir f
 		os.Remove(tmp)
 	}()
 	if err := f.Close(); err != nil {
-		return err
+		return fmt.Errorf("%w: %w", ErrInitFile, err)
 	}
 	var id [16]byte
 	rand.Read(id[:])
@@ -201,7 +207,7 @@ func initialize(ctx context.Context, path string, keys keystore.Store, syncDir f
 		if err == nil {
 			return errors.New("store: storage key name already in use")
 		}
-		return fmt.Errorf("store: looking up storage key: %w", err)
+		return fmt.Errorf("%w: %w", ErrKeyLookup, err)
 	}
 	key := make([]byte, seal.KeySize)
 	rand.Read(key)
@@ -211,21 +217,21 @@ func initialize(ctx context.Context, path string, keys keystore.Store, syncDir f
 	}
 	db, err := connect(tmp, busyTimeoutMS)
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: %w", ErrInitSchema, err)
 	}
 	err = createSchema(ctx, db, id[:], box.Seal(keyPurpose, id[:], nil))
 	if closeErr := db.Close(); err == nil {
 		err = closeErr
 	}
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: %w", ErrInitSchema, err)
 	}
 	if err := keys.Set(name, key); err != nil {
-		return fmt.Errorf("store: saving storage key: %w", err)
+		return fmt.Errorf("%w: %w", ErrKeySave, err)
 	}
 	if err := os.Rename(tmp, path); err != nil {
 		_ = keys.Delete(name)
-		return err
+		return fmt.Errorf("%w: %w", ErrPublish, err)
 	}
 	// Once published, the database needs its key even if syncing fails.
 	return syncDir(filepath.Dir(path))
