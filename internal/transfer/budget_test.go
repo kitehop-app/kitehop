@@ -391,14 +391,17 @@ func checkCompletion(t *testing.T, manual bool) {
 	if budget.waiting[waiting.account] {
 		t.Fatal("completed reservation retained a previous waiter")
 	}
+	if req := next(t, waiting, a, true); ID(req.RecordId) != second {
+		t.Fatal("oversized partial file stalled a smaller download")
+	}
+	if !budget.waiting[waiting.account] {
+		t.Fatal("partial file must be waiting before the late release")
+	}
 	other.Release(a, request)
 	select {
 	case <-waiting.account.wake:
 		t.Fatal("late release woke the same waiter twice")
 	default:
-	}
-	if req := next(t, waiting, a, true); ID(req.RecordId) != second {
-		t.Fatal("oversized partial file stalled a smaller download")
 	}
 
 	// The partial file is still waiting on the global limit. Reclaiming
