@@ -71,6 +71,10 @@ func Start(ctx context.Context, cfg node.Config, version string) (*Server, error
 	s.mux.HandleFunc("POST /rejoin/abandon", s.abandonRejoin)
 	s.mux.HandleFunc("POST /answer", s.answer)
 	s.mux.HandleFunc("GET /archives", s.archives)
+	s.mux.HandleFunc("GET /relay", s.relayList)
+	s.mux.HandleFunc("POST /relay/send", s.relayAction)
+	s.mux.HandleFunc("POST /relay/take", s.relayAction)
+	s.mux.HandleFunc("POST /relay/dismiss", s.relayAction)
 	s.mux.HandleFunc("GET /files", s.files)
 	s.mux.HandleFunc("POST /files", s.upload)
 	s.mux.HandleFunc("GET /files/{id}/content", s.content)
@@ -204,6 +208,12 @@ func fail(w http.ResponseWriter, code string) {
 	switch code {
 	case "storage":
 		status = http.StatusInternalServerError
+	case "relay_large":
+		status = http.StatusRequestEntityTooLarge
+	case "relay_unconfirmed":
+		status = http.StatusGatewayTimeout
+	case "relay_busy", "relay_expired", "relay_unavailable":
+		status = http.StatusConflict
 	case "not_found":
 		status = http.StatusNotFound
 	case "busy", "ambiguous", "grouped", "ungrouped", "pending", "expired", "rejoin_state", "rejoin_pending":
