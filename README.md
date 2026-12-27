@@ -3,7 +3,7 @@
 Send files, text and images between your own devices.
 
 - No account and no server: devices on the same network find each other and connect directly.
-- One shared history: whatever you send shows up on all your devices, and a device that was offline catches up when it comes back.
+- Each chat has its own history. Only devices in that chat receive its messages and files, including when they come back online.
 - End-to-end encrypted.
 
 The first version targets Windows, macOS and Linux. iOS, iPadOS and Android are planned.
@@ -27,9 +27,17 @@ Run `kitehop send "Hello"` or `cat log.txt | kitehop`. On the other computer, ru
 
 Run `kitehop` to see **My devices**. The background service starts when needed. To stop it, run `kitehop stop`.
 
+## Keep chats separate
+
+You can keep using **My devices** for everything. To share only selected files with a work computer, open the chat picker in the sidebar and choose **New chat**. Name it, then select **Add a device** there. On the work computer, use **Join a chat** and check the digits. You can give the same chat a different name on each computer.
+
+On the command line, use `kitehop chat create Work` and `kitehop chats` to find its local ID. Run `kitehop --chat ID add` there and `kitehop chat join Work` on the other computer. With multiple chats, put `--chat ID` before commands such as `send`, `log`, `devices` and `rejoin`. IDs are local to each computer.
+
+Open **Settings** for language and notification previews. Select a downloaded file in Messages or Files to open a preview. Switch back to open another file, then use the tabs to move between them. Office previews focus on text and tables. Media playback depends on the system.
+
 ## Send and save files
 
-1. Run `kitehop send-file photo.jpg` on the sending computer. This shares the file with all your paired devices.
+1. Run `kitehop send-file photo.jpg` on the sending computer. This shares the file with the devices in the selected chat.
 2. On the receiving computer, run `kitehop log` and find the file name. Use the first column as `ID` in the commands below.
 3. Files up to 100 MB download automatically while space allows. Run `kitehop fetch ID` for larger files or if the download would take your stored downloads over 20 GB. Keep a device with the file online until the download finishes. Interrupted transfers resume after reconnecting.
 4. Run `kitehop save ID photo-copy.jpg` to save a separate copy. Choose a new path. KiteHop won't overwrite an existing file.
@@ -44,7 +52,7 @@ If the result is uncertain, run `kitehop rejoin` without an address to resume. T
 
 ---
 
-KiteHop 用来在你自己的多台设备之间互传文件、文字和图片。不需要账号，也不需要服务器，同一网络内的设备直接连接，共享同一份历史，全程端到端加密。
+KiteHop 用来在你自己的多台设备之间互传文件、文字和图片。不需要账号，也不需要服务器，同一网络内的设备直接连接，全程端到端加密。每个聊天单独保存历史，只有加入这个聊天的设备会收到其中的消息和文件。
 
 第一版支持 Windows、macOS 和 Linux，之后会做 iOS、iPadOS 和 Android。
 
@@ -67,9 +75,17 @@ KiteHop 用来在你自己的多台设备之间互传文件、文字和图片。
 
 直接运行 `kitehop` 查看**我的设备**。后台服务会按需启动，运行 `kitehop stop` 可停止服务。
 
+## 分开使用不同的聊天
+
+平常用**我的设备**就可以。如果只想给工作电脑发部分文件，点侧栏的聊天名称，选择**新建聊天**，命名后在这里点**添加设备**。工作电脑选择**加入聊天**，按提示核对数字。每台电脑可以为同一个聊天取不同的名字。
+
+命令行可用 `kitehop chat create 工作` 创建聊天，再用 `kitehop chats` 查看本机的聊天编号。在这台电脑上运行 `kitehop --chat 编号 add`，另一台运行 `kitehop chat join 工作`。有多个聊天时，在 `send`、`log`、`devices`、`rejoin` 等命令前加 `--chat 编号`，编号以当前电脑显示的为准。
+
+在**设置**里选择语言和通知预览。点消息或文件列表中已下载的文件即可预览。切回列表打开更多文件，点页签在文件之间切换。Office 文档主要显示文字和表格，音视频播放能力取决于系统。
+
 ## 发送和保存文件
 
-1. 在发送端运行 `kitehop send-file photo.jpg`。文件会分享给所有已配对的设备。
+1. 在发送端运行 `kitehop send-file photo.jpg`。文件会分享给当前聊天里的设备。
 2. 在接收端运行 `kitehop log`，找到文件名。把下面命令中的 `ID` 换成该行第一列的编号。
 3. 空间充足时，100 MB 以内的文件会自动下载。文件更大，或下载后本机保存的接收文件将超过 20 GB 时，运行 `kitehop fetch ID` 手动下载。下载期间请保持至少一台有该文件的设备在线，断线后重连会继续下载。
 4. 运行 `kitehop save ID photo-copy.jpg` 另存一份。请使用新路径，KiteHop 不会覆盖已有文件。

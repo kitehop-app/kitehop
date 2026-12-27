@@ -1,5 +1,6 @@
 import {useEffect,useLayoutEffect,useRef,useState} from 'react'
-import {fileAction, type Message} from './api'
+import {useAPI} from './live'
+import {type Message} from './api'
 import {Icon} from './art'
 import {bytes,fileError} from './files'
 import {format,symbol,addPage,closePage,markdownLines,type Page} from './formats'
@@ -38,6 +39,7 @@ export function usePanelFocus(panel:string,count:number) {
   useLayoutEffect(()=>{
     const old=previous.current
     previous.current={panel,count}
+    if(document.querySelector("dialog[open]"))return
     if(old.panel===panel && (count>=old.count||document.activeElement!==document.body))return
     const focus=(selector:string)=>{
       const target=document.querySelector<HTMLElement>(selector)
@@ -169,6 +171,7 @@ function Playback({url,audio,mark,fail}:{url:string,audio:boolean,mark:Page['mar
 
 export function Viewer({file,notify}:{file:Page,notify:(s:string)=>void}){
   const t=useT()
+  const api=useAPI()
   const mark=file.mark
   const [preview,setPreview]=useState<Preview>()
   const [issue,setIssue]=useState('')
@@ -184,11 +187,11 @@ export function Viewer({file,notify}:{file:Page,notify:(s:string)=>void}){
     const ctl=new AbortController()
     const {signal}=ctl
     setPreview(undefined)
-    load(file,signal).then(data=>{if(!signal.aborted)setPreview(data)}).catch(err=>{
+    load(api,file,signal).then(data=>{if(!signal.aborted)setPreview(data)}).catch(err=>{
       if (!signal.aborted)setIssue(err?.name==='PasswordException'?'locked':err?.message||'invalid')
     })
     return ()=>ctl.abort()
-  },[file,issue])
+  },[api,file,issue])
   function restore(){area.current?.scrollTo(mark.x,mark.y)}
   useLayoutEffect(restore,[preview,page])
   async function save(){
@@ -196,7 +199,7 @@ export function Viewer({file,notify}:{file:Page,notify:(s:string)=>void}){
     if (!signal||signal.aborted||busy)return
     setBusy(true)
     try {
-      const done=await fileAction(file.device,file.id,'export',signal)
+      const done=await api.fileAction(file.device,file.id,'export',signal)
       if(!signal.aborted)notify(done==='download'?t('Download started','已开始保存'):t('File saved','文件已保存'))
     }catch(e){if(!signal.aborted)notify(fileError(e,t))}
     finally{if(!signal.aborted)setBusy(false)}

@@ -61,7 +61,7 @@ export interface Packet {
   name?: string
   error?: string
 }
-type Input = Record<string, string | number>
+type Input = Record<string, string | number | boolean>
 
 const sessionKey = 'kitehop.window'
 let key = ''
@@ -90,21 +90,6 @@ export async function login(signal: AbortSignal) {
   sessionStorage.setItem(sessionKey, key)
 }
 
-async function request(path: string, signal: AbortSignal, input?: Input | File, remove = false) {
-  const file = input instanceof File
-  const response = await fetch('/api/' + path, {
-    signal, cache: 'no-store', redirect: 'error', credentials: 'same-origin',
-    method: remove ? 'DELETE' : input ? 'POST' : 'GET',
-    headers: { 'X-KiteHop': key, 'Content-Type': file ? 'application/octet-stream' : 'application/json' },
-    body: file ? input : input && JSON.stringify(input),
-  })
-  if (!response.ok) {
-    if (response.status === 403) throw Error('session')
-    throw Error((await response.json()).error || 'service')
-  }
-  return response
-}
-
 export function fileName(name: string, fallback='') {
   return (name.split(/[\\/]/).pop() || '').replace(/[\p{Cc}\p{Cf}]/gu, '').trim() || fallback
 }
@@ -125,98 +110,144 @@ export function holderNames(devices: Device[]) {
   return names
 }
 
-export async function upload(device: string, file: File, caption: string, signal: AbortSignal) {
-  const name = fileName(file.name)
-  if (!name || name === '.' || name === '..') throw Error('input')
-  if (new TextEncoder().encode(caption).length > 2048) throw Error('caption')
-  const path = 'files?name=' + encodeURIComponent(name) + '&device=' + encodeURIComponent(device)
-    + (caption ? '&caption=' + encodeURIComponent(caption) : '')
-  const result = await (await request(path, signal, file)).json()
-  if (!result?.id) throw Error('service')
-}
-
 export type FileAction = 'fetch' | 'export' | 'clear'
-export async function fileAction(device: string, id: string, verb: FileAction, signal: AbortSignal) {
-  const result = await (await request('files/' + encodeURIComponent(id) + '/' + verb, signal, {device})).json()
-  if (!result || typeof result !== 'object') throw Error('service')
-  if (verb === 'clear' && result.cleanup) return 'cleanup'
-  if (verb !== 'export' || result.url === undefined || signal.aborted) return
-  // Only a same-origin, one-use download ticket can reach the browser.
-  // The native window saves directly and never needs a link.
-  if (typeof result.url !== 'string' || !/^\/api\/download\/[A-Za-z0-9_-]+$/.test(result.url)) throw Error('service')
-  const link = document.createElement('a')
-  link.href = result.url
-  link.download = ''
-  link.referrerPolicy = 'no-referrer'
-  document.body.append(link)
-  link.click()
-  link.remove()
-  return 'download'
-}
-
-export async function get<T>(path: string, signal: AbortSignal): Promise<T> {
-  return (await request(path, signal)).json()
-}
-
-export async function action(path: string, signal: AbortSignal, input: Input) {
-  const response = await request(path, signal, input)
-  return response.json() as Promise<{id?:string}>
-}
-
-// Keep changes from different windows independent. Only the status feed
-// updates the controls, so a late POST reply cannot undo a newer choice.
-export async function setPreference<K extends keyof Preferences>(field: K, value: Preferences[K], signal: AbortSignal) {
-  const response = await request('preferences', signal, {[field]:value})
-  const result: Preferences = await response.json()
-  if (result?.[field] !== value) throw Error('service')
-}
-
-export async function remove(path: string, signal: AbortSignal) {
-  const response = await request(path, signal, undefined, true)
-  await response.json()
-}
-
-// A complete EOF on a live stream may mean an identity was retired.
-// A truncated event or a missing pairing result is still an error.
 export class StreamEnded extends Error {}
 
-// A chunk can contain partial UTF-8 characters and several complete events.
-// Cancel the reader even when a consumer stops at the first terminal event.
-export async function* stream(path: string, signal: AbortSignal, input?: Input) {
-  const response = await request(path, signal, input)
-  if (!response.body) throw Error('service')
-  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader()
-  let rest = ''
-  try {
-    for (;;) {
-      const {done, value} = await reader.read()
-      if (done) throw rest ? Error('service') : new StreamEnded('service')
-      const lines = (rest + value).split('\n')
-      rest = lines.pop()!
-      for (const line of lines) {
-        if (!line || signal.aborted) continue
-        const event: Packet = JSON.parse(line)
-        if (path === 'archives' && event.type === 'error' && event.error === 'expired') {
-          throw new StreamEnded('expired')
-        }
-        if (event.type === 'error') throw Error(event.error || 'service')
-        yield event
-      }
-    }
-  } finally {
-    await reader.cancel().catch(() => {})
-  }
+async function requireSuccess(response:Response) {
+  if(response.ok)return
+  if(response.status===403)throw Error('session')
+  const code=(await response.json().catch(()=>null))?.error
+  throw Error(typeof code==='string'&&code?code:'service')
 }
 
-export function readPreview(device:string, id:string, mode:'bytes'|'document'|'media', signal:AbortSignal, limit?:number) {
-  return request('files/'+encodeURIComponent(id)+'/preview',signal,{device,mode,...(limit ? {limit} : {})})
+export function client(chat:string) {
+  if(chat&&!/^[0-9a-f]{32}$/.test(chat))throw Error('input')
+  const prefix=chat?'chats/'+chat+'/':''
+  async function request(path: string, signal: AbortSignal, input?: Input | File, remove = false) {
+    const file = input instanceof File
+    const response = await fetch('/api/' + (path.startsWith('media/') ? '' : prefix) + path, {
+      signal, cache: 'no-store', redirect: 'error', credentials: 'same-origin',
+      method: remove ? 'DELETE' : input ? 'POST' : 'GET',
+      headers: { 'X-KiteHop': key, 'Content-Type': file ? 'application/octet-stream' : 'application/json' },
+      body: file ? input : input && JSON.stringify(input),
+    })
+    await requireSuccess(response)
+    return response
+  }
+
+  async function upload(device: string, file: File, caption: string, signal: AbortSignal) {
+    const name = fileName(file.name)
+    if (!name || name === '.' || name === '..') throw Error('input')
+    if (new TextEncoder().encode(caption).length > 2048) throw Error('caption')
+    const path = 'files?name=' + encodeURIComponent(name) + '&device=' + encodeURIComponent(device)
+      + (caption ? '&caption=' + encodeURIComponent(caption) : '')
+    const result = await (await request(path, signal, file)).json()
+    if (!result?.id) throw Error('service')
+  }
+
+  async function fileAction(device: string, id: string, verb: FileAction, signal: AbortSignal) {
+    const result = await (await request('files/' + encodeURIComponent(id) + '/' + verb, signal, {device})).json()
+    if (!result || typeof result !== 'object') throw Error('service')
+    if (verb === 'clear' && result.cleanup) return 'cleanup'
+    if (verb !== 'export' || result.url === undefined || signal.aborted) return
+    // Only a same-origin, one-use download ticket can reach the browser.
+    // The native window saves directly and never needs a link.
+    if (typeof result.url !== 'string' || !/^\/api\/download\/[A-Za-z0-9_-]+$/.test(result.url)) throw Error('service')
+    const link = document.createElement('a')
+    link.href = result.url
+    link.download = ''
+    link.referrerPolicy = 'no-referrer'
+    document.body.append(link)
+    link.click()
+    link.remove()
+    return 'download'
+  }
+
+  async function get<T>(path: string, signal: AbortSignal): Promise<T> {
+    return (await request(path, signal)).json()
+  }
+
+  async function action(path: string, signal: AbortSignal, input: Input) {
+    const response = await request(path, signal, input)
+    return response.json() as Promise<{id?:string}>
+  }
+
+  // Keep changes from different windows independent. Only the status feed
+  // updates the controls, so a late POST reply cannot undo a newer choice.
+  async function setPreference<K extends keyof Preferences>(field: K, value: Preferences[K], signal: AbortSignal) {
+    const response = await request('preferences', signal, {[field]:value})
+    const result: Preferences = await response.json()
+    if (result?.[field] !== value) throw Error('service')
+  }
+
+  async function remove(path: string, signal: AbortSignal) {
+    const response = await request(path, signal, undefined, true)
+    await response.json()
+  }
+
+  // A chunk can contain partial UTF-8 characters and several complete events.
+  // Cancel the reader even when a consumer stops at the first terminal event.
+  async function* stream(path: string, signal: AbortSignal, input?: Input) {
+    const response = await request(path, signal, input)
+    if (!response.body) throw Error('service')
+    const reader = response.body.pipeThrough(new TextDecoderStream()).getReader()
+    let rest = ''
+    try {
+      for (;;) {
+        const {done, value} = await reader.read()
+        if (done) throw rest ? Error('service') : new StreamEnded('service')
+        const lines = (rest + value).split('\n')
+        rest = lines.pop()!
+        for (const line of lines) {
+          if (!line || signal.aborted) continue
+          const event: Packet = JSON.parse(line)
+          if (path === 'archives' && event.type === 'error' && event.error === 'expired') {
+            throw new StreamEnded('expired')
+          }
+          if (event.type === 'error') throw Error(event.error || 'service')
+          yield event
+        }
+      }
+    } finally {
+      await reader.cancel().catch(() => {})
+    }
+  }
+
+  function readPreview(device:string, id:string, mode:'bytes'|'document'|'media', signal:AbortSignal, limit?:number) {
+    return request('files/'+encodeURIComponent(id)+'/preview',signal,{device,mode,...(limit ? {limit} : {})})
+  }
+  const ticket = /^\/api\/media\/[A-Za-z0-9_-]+$/
+  async function mediaURL(device:string,id:string,signal:AbortSignal) {
+    const {url} = await (await readPreview(device,id,'media',signal)).json()
+    if (typeof url!=='string'||!ticket.test(url)) throw Error('service')
+    const release = () => { void request(url.slice(5),AbortSignal.timeout(4000),undefined,true).catch(()=>{}) }
+    if (signal.aborted) { release(); throw Error('canceled') }
+    signal.addEventListener('abort',release,{once:true})
+    return url as string
+  }
+
+  return {get, action, upload, fileAction, setPreference, remove, stream, readPreview, mediaURL, StreamEnded}
 }
-const ticket = /^\/api\/media\/[A-Za-z0-9_-]+$/
-export async function mediaURL(device:string,id:string,signal:AbortSignal) {
-  const {url} = await (await readPreview(device,id,'media',signal)).json()
-  if (typeof url!=='string'||!ticket.test(url)) throw Error('service')
-  const release = () => { void request(url.slice(5),AbortSignal.timeout(4000),undefined,true).catch(()=>{}) }
-  if (signal.aborted) { release(); throw Error('canceled') }
-  signal.addEventListener('abort',release,{once:true})
-  return url as string
+export type Client = ReturnType<typeof client>
+export const {get, action, upload, fileAction, setPreference, remove, stream, readPreview, mediaURL}=client('')
+
+export interface Chat {id:string,name:string,device:string,primary:boolean,grouped:boolean,pending:boolean}
+export function isChat(c:unknown):c is Chat{
+  if(!c||typeof c!=='object')return false
+  const row=c as Partial<Chat>
+  return typeof row.id==='string'&&/^[a-f0-9]{32}$/.test(row.id)&&typeof row.name==='string'&&
+    typeof row.device==='string'&&/^[a-f0-9]{64}$/.test(row.device)&&typeof row.primary==='boolean'&&
+    typeof row.grouped==='boolean'&&typeof row.pending==='boolean'
+}
+export async function listChats(signal:AbortSignal) {
+  const result=await get<{chats:Chat[]}>('chats',signal)
+  if(!Array.isArray(result?.chats) || !result.chats.every(isChat)||result.chats.filter(c=>c.primary).length!==1) throw Error('service')
+  return result.chats
+}
+
+export async function supportsChats(signal:AbortSignal) {
+  const response=await fetch('/api/status',{signal,credentials:'same-origin',cache:'no-store',redirect:'error',headers:{'X-KiteHop':key}})
+  await requireSuccess(response)
+  await response.json()
+  return response.headers.get('KiteHop-Chats')==='1'
 }

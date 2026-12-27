@@ -148,3 +148,54 @@ func TestTrayLanguageWithoutNotificationPermission(t *testing.T) {
 		}
 	}
 }
+
+func TestTrayUsesMessageChat(t *testing.T) {
+	device, id := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	chat := strings.Repeat("c", 32)
+	scope := "/chats/" + chat
+	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
+	defer cancel()
+	delivered := make(chan string, 1)
+	f := &trayFeed{window: new(shell), language: func(string) {}}
+	f.sender.Store(&delivery{calls: new(notificationCalls), send: func(n notifications.NotificationOptions) error {
+		select {
+		case delivered <- n.Body:
+		case <-ctx.Done():
+		}
+		return nil
+	}})
+	transport := localRequest(func(r *http.Request) *http.Response {
+		body := ""
+		switch r.URL.RequestURI() {
+		case "/events":
+			body = `{"type":"ready","id":"` + strings.Repeat("d", 64) + `"}`
+		case "/preferences":
+			body = `{"language":"en"}`
+		case "/chats":
+			body = `{"chats":[{"primary":true},{"id":"` + chat + `"}]}`
+		case scope + "/events":
+			body = `{"type":"ready","id":"` + device + `"} {"type":"message","id":"` + id + `"}`
+		case scope + "/notification/" + id + "?device=" + device:
+			body = `{"language":"en","preview":"source","source":"Office"}`
+		default:
+			t.Error("unexpected chat request", r.URL.Path)
+		}
+		return &http.Response{Header: http.Header{"Kitehop-Chats": {"1"}}, StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}
+	})
+	done := make(chan struct{})
+	go func() { defer close(done); f.subscribe(ctx, transport) }()
+	select {
+	case body := <-delivered:
+		if body != "New message from Office" {
+			t.Error(body)
+		}
+	case <-ctx.Done():
+		t.Error("missing notification")
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Error("leaked subscriptions")
+	}
+}

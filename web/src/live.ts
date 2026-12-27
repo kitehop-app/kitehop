@@ -1,6 +1,9 @@
-import {useEffect, useRef, useState} from 'react'
+import {createContext, useContext, useEffect, useRef, useState} from 'react'
 import * as api from './api'
 import {startFeed, type FileReport} from './feed'
+
+export const ClientContext = createContext<api.Client>(api.client(''))
+export const useAPI = ()=>useContext(ClientContext)
 
 export function useLifetime() {
   const current = useRef<AbortSignal | null>(null)
@@ -12,7 +15,8 @@ export function useLifetime() {
   return current
 }
 
-export function useLive(archive: boolean, revision: number) {
+export function useLive(archive: boolean, revision: number, chats:()=>void) {
+  const client=useAPI()
   const [status, setStatus] = useState<api.Status>()
   const [files, setFiles] = useState<FileReport>()
   const [history, setHistory] = useState<{id:string, archive:boolean, revision:number, items:api.Message[]}>()
@@ -21,15 +25,21 @@ export function useLive(archive: boolean, revision: number) {
     setHistory(undefined)
     setFiles(undefined)
     setError(null)
-    return startFeed(archive, api, {
+    return startFeed(archive, client, {
+      chats,
       status: setStatus,
       files: setFiles,
-      error: setError,
+      error:reason=>{
+        setError(reason)
+        // An empty slot can disappear before its own stream observes
+        // the catalog change. Consult the surviving directory as well.
+        if(reason instanceof api.StreamEnded || (reason instanceof Error && reason.message==='not_found'))chats()
+      },
       history(id, items) {
         setHistory(id && items ? {id, archive, revision, items} : undefined)
       },
     })
-  }, [archive, revision])
+  }, [archive, revision,client,chats])
   // Never show archive rows with active-history actions, even for a single
   // render between a view change and the previous effect's cleanup.
   const items = history && history.id === status?.id && history.archive === archive &&

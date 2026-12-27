@@ -6,6 +6,9 @@ export function useT() {
   return (en: string, cn: string) => zh ? cn : en
 }
 const errors: Record<string, [string, string]> = {
+  name: ['Choose a short name without control characters.', '请使用不含控制字符的简短名称。'],
+  duplicate_chat: ['This chat is already on this computer. Switch to it to continue.', '这台电脑已有这个聊天，请从侧栏切换。'],
+  chat_required: ['Choose a chat first.', '请先选择聊天。'],
   session: ['Open KiteHop again to start a new session.', '请重新打开 KiteHop 以开始新会话。'],
   input: ['Check your input and try again.', '请检查输入内容后重试。'],
   storage: ['Check disk space and the system keyring.', '请检查磁盘空间和系统凭据库。'],
