@@ -149,26 +149,31 @@ type batch struct {
 }
 
 func (s *Store) write(ctx context.Context, run func(*batch) error) error {
+	id, err := s.commit(ctx, run)
+	if err != nil {
+		return err
+	}
+	return s.finishCleanup(ctx, id)
+}
+
+// Separate the durable state change from any slower filesystem cleanup.
+func (s *Store) commit(ctx context.Context, run func(*batch) error) ([]byte, error) {
 	// BEGIN IMMEDIATE takes the writer lock before any state or sequence reads.
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer tx.Rollback()
 	b := &batch{Tx: tx, s: s}
 	if err := run(b); err != nil {
-		return err
+		return nil, err
 	}
-	if b.cleanupID == nil {
-		return tx.Commit()
+	if b.cleanupID != nil {
+		if _, err := tx.ExecContext(ctx, "UPDATE settings SET cleanup_id = ?", b.cleanupID); err != nil {
+			return nil, err
+		}
 	}
-	if _, err := tx.ExecContext(ctx, "UPDATE settings SET cleanup_id = ?", b.cleanupID); err != nil {
-		return err
-	}
-	if err := tx.Commit(); err != nil {
-		return err
-	}
-	return s.finishCleanup(ctx, b.cleanupID)
+	return b.cleanupID, tx.Commit()
 }
 
 const selectCleanupID = "SELECT cleanup_id FROM settings WHERE singleton = 1"
@@ -196,12 +201,12 @@ func (s *Store) finishCleanup(ctx context.Context, id []byte) error {
 	if id == nil {
 		return nil
 	}
-	if err := s.cleanReleasedBlocks(ctx); err != nil {
-		return fmt.Errorf("%w: %w", ErrCleanupPending, err)
-	}
+	// An in-use directory must not defer cleanup of unrelated ciphertext.
+	blocksErr := s.cleanReleasedBlocks(ctx)
 	var busy, frames, copied int
-	if err := s.cleanupDB.QueryRowContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)").Scan(&busy, &frames, &copied); err != nil {
-		return fmt.Errorf("%w: %w", ErrCleanupPending, err)
+	walErr := s.cleanupDB.QueryRowContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)").Scan(&busy, &frames, &copied)
+	if blocksErr != nil || walErr != nil {
+		return errors.Join(ErrCleanupPending, blocksErr, walErr)
 	}
 	// Outside WAL mode SQLite reports (0, -1, -1), not a truncation.
 	if busy != 0 || frames != 0 || copied != 0 {

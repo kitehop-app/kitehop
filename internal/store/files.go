@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"math"
 
 	"github.com/kitehop-app/kitehop/internal/manifest"
 	"github.com/kitehop-app/kitehop/internal/seal"
@@ -21,12 +22,18 @@ var (
 	ErrFileSpace       = errors.New("store: insufficient space for file")
 )
 
+// IsSpaceError also detects a full filesystem or quota during an export.
+func IsSpaceError(err error) bool { return errors.Is(err, ErrFileSpace) || diskFull(err) }
+
 // CheckFileSpace checks the database volume, allowing for SQLite pages and a
 // WAL checkpoint. This is a preflight, not a reservation against other writers.
 func (s *Store) CheckFileSpace(n uint64) error { return s.checkFileSpace(n) }
 
 func (s *Store) checkFileSpace(n uint64) error {
 	free, err := availableBytes(s.dir)
+	if errors.Is(err, ErrFileSpace) {
+		return err
+	}
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrFileSpace, err)
 	}
@@ -34,6 +41,13 @@ func (s *Store) checkFileSpace(n uint64) error {
 		return ErrFileSpace
 	}
 	return nil
+}
+
+func blockSpace(available, total uint64, unit int64) (uint64, error) {
+	if available > total || unit <= 0 || available > math.MaxUint64/uint64(unit) {
+		return 0, ErrFileSpace
+	}
+	return available * uint64(unit), nil
 }
 
 func fileWriteError(err error) error {
@@ -81,7 +95,7 @@ func (b *batch) indexFile(ctx context.Context, r Record) error {
 // Older clients could store a valid attachment message without its file.
 func indexExistingFiles(ctx context.Context, tx *sql.Tx, box *seal.Box) error {
 	b := batch{Tx: tx, s: &Store{box: box}}
-	rows, err := tx.QueryContext(ctx, selectRecords+"WHERE kind = 3 AND payload IS NOT NULL")
+	rows, err := tx.QueryContext(ctx, selectRecords+"WHERE kind = 3 AND deleted = 0 AND payload IS NOT NULL")
 	if err != nil {
 		return err
 	}
@@ -306,27 +320,41 @@ func fileUpdated(res sql.Result, err error) error {
 // SaveFileBlock verifies against the committed manifest before recording
 // progress. An identical retry is harmless, including after a restart.
 func (s *Store) SaveFileBlock(ctx context.Context, id [32]byte, index uint32, data []byte) error {
-	// Keep the writer lock across the filesystem operation even on cancellation.
-	// An asynchronous rollback could let a deletion race the block rename.
+	// Authenticate before taking the writer lock. A concurrent clear or
+	// redownload changes the token, so recheck it inside the transaction.
+	var token, digest, object []byte
+	err := s.db.QueryRowContext(ctx, `SELECT token, digest, manifest FROM files
+		WHERE record_id = ? AND token IS NOT NULL`, id[:]).Scan(&token, &digest, &object)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrFileUnavailable
+	}
+	if err != nil {
+		return err
+	}
+	m, err := s.openManifest(id, token, digest, object)
+	if err != nil {
+		return err
+	}
+	if err := m.VerifyBlock(index, data); err != nil {
+		return err
+	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	// Keep the writer lock across the filesystem operation even on cancellation.
+	// An asynchronous rollback could let a deletion race the block rename.
 	return fileWriteError(s.write(context.WithoutCancel(ctx), func(b *batch) error {
-		var token, digest, object, progress []byte
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		var progress []byte
 		var next uint32
-		err := b.QueryRowContext(ctx, `SELECT token, digest, manifest, next_block, progress FROM files
-			WHERE record_id = ? AND token IS NOT NULL`, id[:]).Scan(&token, &digest, &object, &next, &progress)
+		err := b.QueryRowContext(ctx, `SELECT next_block, progress FROM files
+			WHERE record_id = ? AND token = ?`, id[:], token).Scan(&next, &progress)
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrFileUnavailable
 		}
 		if err != nil {
-			return err
-		}
-		m, err := s.openManifest(id, token, digest, object)
-		if err != nil {
-			return err
-		}
-		if err := m.VerifyBlock(index, data); err != nil {
 			return err
 		}
 		if index < next {
@@ -337,6 +365,9 @@ func (s *Store) SaveFileBlock(ctx context.Context, id [32]byte, index uint32, da
 		}
 		if hasBlock(progress, index) {
 			return nil
+		}
+		if err := ctx.Err(); err != nil {
+			return err
 		}
 		if err := s.writeBlock(token, index, data); err != nil {
 			return err
@@ -386,5 +417,5 @@ func (s *Store) ClearFile(ctx context.Context, id [32]byte) error {
 
 // AllowFile opts back in after an explicit request to download this item.
 func (s *Store) AllowFile(ctx context.Context, id [32]byte) error {
-	return fileUpdated(s.db.ExecContext(ctx, "UPDATE files SET cleared = 0 WHERE record_id = ?", id[:]))
+	return fileWriteError(fileUpdated(s.db.ExecContext(ctx, "UPDATE files SET cleared = 0 WHERE record_id = ?", id[:])))
 }

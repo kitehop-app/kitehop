@@ -42,10 +42,12 @@ func flock(f *os.File, flags int) error {
 	}
 }
 
-func holdStages(f *os.File) error { return flock(f, unix.LOCK_SH) }
-
-func tryStageCleanup(f *os.File) (bool, error) {
-	err := flock(f, unix.LOCK_EX|unix.LOCK_NB)
+func tryStageLock(f *os.File, exclusive bool) (bool, error) {
+	mode := unix.LOCK_SH
+	if exclusive {
+		mode = unix.LOCK_EX
+	}
+	err := flock(f, mode|unix.LOCK_NB)
 	if err == unix.EWOULDBLOCK {
 		return false, nil
 	}
@@ -57,10 +59,7 @@ func availableBytes(dir string) (uint64, error) {
 	if err := unix.Statfs(dir, &stat); err != nil {
 		return 0, err
 	}
-	if stat.Bavail > stat.Blocks || stat.Bsize <= 0 {
-		return 0, ErrFileSpace
-	}
-	return uint64(stat.Bavail) * uint64(stat.Bsize), nil
+	return blockSpace(uint64(stat.Bavail), uint64(stat.Blocks), allocationUnit(&stat))
 }
 
 func diskFull(err error) bool {

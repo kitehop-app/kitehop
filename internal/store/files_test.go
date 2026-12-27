@@ -2,6 +2,7 @@ package store
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"errors"
 	"io"
@@ -10,6 +11,7 @@ import (
 	"path/filepath"
 	"testing"
 	"testing/iotest"
+	"time"
 
 	"github.com/kitehop-app/kitehop/internal/manifest"
 	"github.com/kitehop-app/kitehop/internal/seal"
@@ -174,6 +176,9 @@ func TestFileStagePublicationAndRecovery(t *testing.T) {
 	f, err := s.StageFile(ctx, bytes.NewReader([]byte("hello")))
 	fileOK(t, err)
 	other := openTest(t, dir, keys)
+	parallel, err := other.StageFile(ctx, bytes.NewReader([]byte("other send")))
+	fileOK(t, err)
+	fileOK(t, parallel.Discard(ctx))
 	if rows, err := other.FileStates(ctx); err != nil || len(rows) != 0 {
 		t.Fatalf("stage was published: %v, %v", rows, err)
 	}
@@ -297,6 +302,20 @@ func TestFileClearAndDeletion(t *testing.T) {
 	r, m = fileMessage(t, 3, data)
 	save(t, s, deletion(4, r), absent(r), r)
 	reject()
+	// A full item can also arrive directly after its deletion, with no
+	// previous header-only copy. Check the underlying index as well as reads.
+	r, m = fileMessage(t, 5, data)
+	save(t, s, deletion(6, r), r)
+	checkRecord(t, s, r, Deleted)
+	reject()
+	if err := s.AllowFile(ctx, r.ID); !errors.Is(err, ErrFileUnavailable) {
+		t.Fatal("allowed a deleted file", err)
+	}
+	var count int
+	fileOK(t, s.db.QueryRow("SELECT count(*) FROM files WHERE record_id = ?", r.ID[:]).Scan(&count))
+	if count != 0 {
+		t.Fatal("indexed a deleted attachment")
+	}
 	if files, err := s.FileStates(ctx); err != nil || len(files) != 0 {
 		t.Fatal(files, err)
 	}
@@ -409,6 +428,17 @@ func TestFileArchivesAndMigration(t *testing.T) {
 }
 
 func TestFileSpacePreflight(t *testing.T) {
+	for _, n := range []uint64{math.MaxUint64, math.MaxUint64/4096 + 1} {
+		if _, err := blockSpace(n, n, 4096); !IsSpaceError(err) {
+			t.Fatalf("capacity overflow for %d blocks: %v", n, err)
+		}
+	}
+	if n, err := blockSpace(7, 8, 4096); err != nil || n != 7*4096 {
+		t.Fatal(n, err)
+	}
+	if IsSpaceError(os.ErrPermission) || !IsSpaceError(errors.Join(ErrFileSpace, os.ErrNotExist)) {
+		t.Fatal("wrong space error classification")
+	}
 	s := newTest(t)
 	fileOK(t, s.CheckFileSpace(0))
 	if err := s.CheckFileSpace(math.MaxUint64); !errors.Is(err, ErrFileSpace) {
@@ -502,4 +532,132 @@ func TestFileRetriedCleanupNeverRemovesNewCopy(t *testing.T) {
 	if got, err := s.FilePart(ctx, r.ID, new(uint32)); err != nil || string(got) != "content" {
 		t.Fatalf("replacement lost after cleanup: %v", err)
 	}
+}
+
+func TestFileCleanupContinuesPastOneFailure(t *testing.T) {
+	ctx, s := t.Context(), newTest(t)
+	a, first := localFile(t, s, []byte("one"))
+	b, second := localFile(t, s, []byte("two"))
+	_, err := s.db.Exec(`CREATE TRIGGER busy_first BEFORE DELETE ON file_garbage
+		WHEN OLD.token = (SELECT min(token) FROM file_garbage)
+		BEGIN SELECT RAISE(ABORT, 'busy'); END`)
+	fileOK(t, err)
+	del := deletion(4, b)
+	if err := s.Save(ctx, deletion(3, a), del); !errors.Is(err, ErrCleanupPending) {
+		t.Fatal("expected pending cleanup", err)
+	}
+	requireMissing(t, s.blockDir(first.token[:]))
+	requireMissing(t, s.blockDir(second.token[:]))
+	var count int
+	fileOK(t, s.db.QueryRow("SELECT count(*) FROM file_garbage").Scan(&count))
+	if count != 1 {
+		t.Fatalf("left %d tombstones", count)
+	}
+	checkCleanupID(t, s, del.ID[:])
+	if st, err := os.Stat(filepath.Join(s.dir, databaseName+"-wal")); err == nil && st.Size() != 0 || err != nil && !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("checkpoint skipped: %v %v", st, err)
+	}
+	_, err = s.db.Exec("DROP TRIGGER busy_first")
+	fileOK(t, err)
+	fileOK(t, s.Cleanup(ctx))
+	checkCleanupID(t, s, nil)
+}
+
+func TestFileOrphansAcrossDirectoryPages(t *testing.T) {
+	s := newTest(t)
+	token := make([]byte, 32)
+	dir := s.blockDir(token)
+	fileOK(t, prepareDir(dir))
+	progress := make([]byte, 40)
+	keep := map[string]bool{}
+	for i := range uint32(320) {
+		name := blockName(i)
+		switch i % 5 {
+		case 0:
+			name = ".block-" + name
+		case 1:
+			// Renamed but never committed.
+		default:
+			progress[i/8] |= 1 << (i % 8)
+			keep[name] = true
+		}
+		fileOK(t, os.WriteFile(filepath.Join(dir, name), []byte("ciphertext"), 0o600))
+	}
+	fileOK(t, s.cleanPartial(t.Context(), token, progress))
+	left, err := os.ReadDir(dir)
+	fileOK(t, err)
+	for _, e := range left {
+		if !keep[e.Name()] {
+			t.Fatalf("left orphan %s", e.Name())
+		}
+		delete(keep, e.Name())
+	}
+	if len(keep) != 0 {
+		t.Fatalf("lost %d committed blocks", len(keep))
+	}
+}
+
+func TestFileStageLockCancellation(t *testing.T) {
+	s := newTest(t)
+	lock, err := OpenLockFile(filepath.Join(s.dir, "stages.lock"))
+	fileOK(t, err)
+	defer lock.Close()
+	ok, err := tryStageLock(lock, true)
+	if err != nil || !ok {
+		t.Fatal("failed to pin staging cleanup", err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	result := make(chan error, 1)
+	go func() {
+		_, err := s.StageFile(ctx, bytes.NewReader([]byte("cancelled")))
+		result <- err
+	}()
+	select {
+	case err := <-result:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatal(err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("stage waited on cleanup after cancellation")
+	}
+}
+
+func TestFileFailedStageFreesSpaceWithoutDatabaseWrite(t *testing.T) {
+	s := newTest(t)
+	_, err := s.db.Exec(`CREATE TRIGGER block_discard BEFORE INSERT ON file_garbage
+		BEGIN SELECT RAISE(ABORT, 'cannot commit'); END`)
+	fileOK(t, err)
+	_, err = s.StageFile(t.Context(), io.MultiReader(bytes.NewReader(make([]byte, manifest.BlockSize)), iotest.ErrReader(ErrFileSpace)))
+	if !IsSpaceError(err) {
+		t.Fatal(err)
+	}
+	if dirs, err := filepath.Glob(filepath.Join(s.dir, "blocks-*")); err != nil || len(dirs) != 0 {
+		t.Fatalf("staging data still occupies space: %v, %v", dirs, err)
+	}
+}
+
+func TestFileCancelWhileWaitingForConnection(t *testing.T) {
+	s := newTest(t)
+	data := []byte("ready")
+	r, m := fileMessage(t, 1, data)
+	save(t, s, r)
+	fileOK(t, s.SaveFileManifest(t.Context(), r.ID, m.Bytes()))
+	token := fileToken(t, s, r.ID)
+	conn, err := s.db.Conn(t.Context())
+	fileOK(t, err)
+	defer conn.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	result := make(chan error, 1)
+	go func() { result <- s.SaveFileBlock(ctx, r.ID, 0, data) }()
+	select {
+	case err := <-result:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatal(err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("cancelled transfer still waiting for the database")
+	}
+	requireMissing(t, s.blockDir(token))
 }

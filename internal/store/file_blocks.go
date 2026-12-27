@@ -87,6 +87,9 @@ func (s *Store) removeOrphanBlocks(ctx context.Context) error {
 		return err
 	}
 	return s.write(context.WithoutCancel(ctx), func(b *batch) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		rows, err := b.QueryContext(ctx, incomplete)
 		if err != nil {
 			return err
@@ -116,25 +119,40 @@ func (s *Store) cleanPartial(ctx context.Context, token, progress []byte) error 
 	if err != nil {
 		return err
 	}
-	defer d.Close()
-	for {
+	orphans, err := orphanNames(ctx, d, progress)
+	if err = errors.Join(err, d.Close()); err != nil {
+		return err
+	}
+	for _, name := range orphans {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		names, err := d.Readdirnames(128)
-		if err == io.EOF {
-			return nil
-		}
-		if err != nil {
+		if err := os.Remove(filepath.Join(dir, name)); err != nil {
 			return err
 		}
-		for _, name := range names {
+	}
+	return nil
+}
+
+// Removing entries during enumeration can invalidate the directory cursor.
+// Retain only orphan names, not the full list of verified blocks.
+func orphanNames(ctx context.Context, d *os.File, progress []byte) ([]string, error) {
+	var names []string
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		batch, err := d.Readdirnames(128)
+		if err == io.EOF {
+			return names, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		for _, name := range batch {
 			i, parseErr := strconv.ParseUint(name, 10, 32)
-			if !strings.HasPrefix(name, ".block-") && (parseErr != nil || hasBlock(progress, uint32(i))) {
-				continue
-			}
-			if err := os.Remove(filepath.Join(dir, name)); err != nil {
-				return err
+			if strings.HasPrefix(name, ".block-") || parseErr == nil && !hasBlock(progress, uint32(i)) {
+				names = append(names, name)
 			}
 		}
 	}
@@ -143,26 +161,30 @@ func (s *Store) cleanPartial(ctx context.Context, token, progress []byte) error 
 // A committed deletion makes the random directory unreachable first. Keep
 // the tombstone until all handles (notably on Windows) allow removal.
 func (s *Store) cleanReleasedBlocks(ctx context.Context) error {
+	var after []byte
+	var firstErr error
 	for {
 		var token []byte
-		err := s.cleanupDB.QueryRowContext(ctx, "SELECT token FROM file_garbage LIMIT 1").Scan(&token)
+		err := s.cleanupDB.QueryRowContext(ctx, `SELECT token FROM file_garbage
+			WHERE token > coalesce(?, x'') ORDER BY token LIMIT 1`, after).Scan(&token)
 		if errors.Is(err, sql.ErrNoRows) {
-			return nil
+			return firstErr
 		}
 		if err != nil {
-			return err
+			return errors.Join(firstErr, err)
 		}
 		if len(token) != 32 {
 			return ErrInvalidRecord
 		}
-		if err := os.RemoveAll(s.blockDir(token)); err != nil {
-			return err
+		after = token
+		if err = os.RemoveAll(s.blockDir(token)); err == nil {
+			err = syncDir(s.dir)
 		}
-		if err := syncDir(s.dir); err != nil {
-			return err
+		if err == nil {
+			_, err = s.cleanupDB.ExecContext(ctx, "DELETE FROM file_garbage WHERE token = ?", token)
 		}
-		if _, err := s.cleanupDB.ExecContext(ctx, "DELETE FROM file_garbage WHERE token = ?", token); err != nil {
-			return err
+		if firstErr == nil {
+			firstErr = err
 		}
 	}
 }

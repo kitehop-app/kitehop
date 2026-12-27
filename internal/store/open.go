@@ -43,7 +43,7 @@ type Store struct {
 	storageName string
 	dir         string
 	stageMu     sync.RWMutex
-	stageLock   *os.File
+	stages      map[[32]byte]*os.File
 	closed      bool
 
 	inventoryMu sync.Mutex
@@ -122,9 +122,9 @@ func (s *Store) Close() error {
 	s.stageMu.Lock()
 	defer s.stageMu.Unlock()
 	s.closed = true
-	if s.stageLock != nil {
-		err = errors.Join(err, s.stageLock.Close())
-		s.stageLock = nil
+	for token, f := range s.stages {
+		err = errors.Join(err, f.Close())
+		delete(s.stages, token)
 	}
 	return err
 }
