@@ -114,6 +114,45 @@ func networks(only string) ([]network, error) {
 	return result, nil
 }
 
+// JoinAddresses returns manual pairing targets even when multicast discovery
+// is blocked. Use the actual listener port, including for an ephemeral bind.
+func JoinAddresses(listen string) []netip.AddrPort {
+	bound, err := netip.ParseAddrPort(listen)
+	if err != nil || bound.Port() == 0 {
+		return nil
+	}
+	nets, _ := networks("")
+	return joinAddresses(bound, nets)
+}
+
+func joinAddresses(bound netip.AddrPort, nets []network) []netip.AddrPort {
+	host := bound.Addr().Unmap()
+	var result []netip.AddrPort
+	for _, n := range nets {
+		// Addresses are sorted IPv4 first. Show one per interface, without
+		// copying an IPv6 scope that only means something on this computer.
+		var fallback netip.Addr
+		for _, p := range n.addrs {
+			ip := p.Addr()
+			if !usable(ip) || ip.Is6() && ip.IsLinkLocalUnicast() {
+				continue
+			}
+			if host.Is4() && !ip.Is4() || !host.IsUnspecified() && host != ip {
+				continue
+			}
+			fallback = ip
+			if !ip.IsLinkLocalUnicast() {
+				break
+			}
+		}
+		if fallback.IsValid() {
+			result = append(result, netip.AddrPortFrom(fallback, bound.Port()))
+		}
+	}
+	slices.SortFunc(result, netip.AddrPort.Compare)
+	return slices.Compact(result)
+}
+
 // A socket belongs to one interface and one address family. ListenMulticastUDP
 // sets the outbound interface and the OS-specific reuse options for port 5353.
 type socket struct {
