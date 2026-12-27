@@ -120,19 +120,31 @@ type download struct {
 }
 
 func (s *Server) open(w http.ResponseWriter, ctx context.Context, method string, d download) (*http.Response, string) {
+	return s.openRange(w, ctx, method, d, "")
+}
+
+func (s *Server) openRange(w http.ResponseWriter, ctx context.Context, method string, d download, span string) (*http.Response, string) {
 	req, err := http.NewRequestWithContext(ctx, method, "http://localhost/files/"+d.id+"/content?device="+d.device, nil)
 	if err != nil {
 		fail(w, 503, "service")
 		return nil, ""
+	}
+	want := http.StatusOK
+	if span != "" {
+		req.Header.Set("Range", span)
+		want = http.StatusPartialContent
 	}
 	resp, err := s.transport.RoundTrip(req)
 	if err != nil {
 		fail(w, 503, "service")
 		return nil, ""
 	}
-	if resp.StatusCode != 200 {
+	if resp.StatusCode != want {
 		resp.Body.Close()
 		switch resp.StatusCode {
+		case http.StatusRequestedRangeNotSatisfiable:
+			w.Header().Set("Content-Range", resp.Header.Get("Content-Range"))
+			w.WriteHeader(http.StatusRequestedRangeNotSatisfiable)
 		case 409:
 			fail(w, 409, "expired")
 		case 400, 404:

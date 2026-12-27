@@ -112,6 +112,7 @@ type Device struct {
 }
 
 type Status struct {
+	Previews      bool        `json:"previews"`
 	Attachments   bool        `json:"attachments"`
 	Preferences   Preferences `json:"preferences"`
 	Version       string      `json:"version"`
@@ -132,7 +133,7 @@ type Status struct {
 func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 	_, grouped := s.n.Group()
 	_, pending := s.n.Pending()
-	st := Status{Attachments: true, Preferences: s.prefs.get(), Version: s.version, ID: id(s.n.ID()), Name: s.hostname, Address: s.n.Addr(), Grouped: grouped,
+	st := Status{Previews: true, Attachments: true, Preferences: s.prefs.get(), Version: s.version, ID: id(s.n.ID()), Name: s.hostname, Address: s.n.Addr(), Grouped: grouped,
 		Pending: pending, Fallback: s.fallback, Saved: s.n.SavedAddresses(), Devices: []Device{}}
 	if st.Saved == nil {
 		st.Saved = []string{}
