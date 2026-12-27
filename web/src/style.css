@@ -8,10 +8,14 @@
 }
 @media(prefers-color-scheme:dark) {
   :root {
-    --bg:#171c1b; --panel:#1d2422; --surface:#26302d; --ink:#ecf2ee; --muted:#a1b0a9; --hair:#303b37; --hover:#303d39;
-    --accent:#72d9b9; --primary:#08775e; --wash:#1c3930; --active:#25463b; --online:#54d5a2; --warn:#ffa795;
-    --shadow:0 1px 4px #0002;
+    --bg:#151619; --panel:#1c1d21; --surface:#27292f; --ink:#f1f2f5; --muted:#a6aab5; --hair:#31333b; --hover:#2b2e35;
+    --accent:#aac6ff; --primary:#4565a4; --primary-hover:#5072b6; --bubble:#354e7b;
+    --wash:#232e44; --active:#2a374f; --online:#86b7ff; --warn:#ffa795;
+    --kite:#759ee8; --kite-left:#4566aa; --kite-top:#c3d9ff; --kite-right:#86b1ff;
+    --kite-base:#6089d6; --kite-tail:#739de8; --kite-bow:#95b7fa;
+    --shadow:0 1px 4px #0002; --dialog-shadow:#0005; --scrim:#090a0e99;
   }
+  input::placeholder,textarea::placeholder { color:var(--muted); opacity:1 }
 }
 body,h1,h2,p,blockquote { margin:0 }
 body { background:var(--bg); color:var(--ink); overflow:hidden; -webkit-font-smoothing:antialiased }
@@ -32,7 +36,7 @@ small { font-size:12px }
 .icon:not(:disabled):hover { color:var(--ink) }
 .button { min-height:38px; padding:8px 15px; background:var(--surface); border:1px solid var(--hair); box-shadow:0 1px 2px #0b130d09; line-height:1.35; font-size:13px }
 .button.primary,.send { color:white; background:var(--primary); border-color:transparent }
-.primary:not(:disabled):hover,.send:not(:disabled):hover { background:#07644e }
+.primary:not(:disabled):hover,.send:not(:disabled):hover { background:var(--primary-hover,#07644e) }
 .secondary { color:var(--accent); border:0; background:var(--wash); padding:8px 13px; box-shadow:none; min-height:34px }
 .secondary:not(:disabled):hover { background:var(--active) }
 button.destructive { color:white; background:#bb4332; border-color:transparent }
@@ -100,7 +104,7 @@ time { margin-left:3px; font-size:11px; font-weight:400; font-variant-numeric:ta
   .device:not(:hover):not(:focus-within) .icon,article:not(:hover):not(:focus-within) .tools { opacity:0 }
 }
 .bubble { max-width:min(76%,690px); overflow-wrap:anywhere; min-width:0; max-height:none; padding:11px 15px; border:1px solid var(--hair); border-radius:5px 16px 16px; background:var(--surface); box-shadow:var(--shadow); font-size:15px; line-height:1.55; white-space:pre-wrap }
-.mine .bubble { border-color:transparent; background:var(--primary); color:white; border-radius:16px 5px 16px 16px }
+.mine .bubble { border-color:transparent; background:var(--bubble,var(--primary)); color:white; border-radius:16px 5px 16px 16px }
 .expand { font-size:13px; margin-top:7px; text-decoration:underline }
 .expand:not(:disabled):hover { background:none }
 .bottom { border:1px solid var(--hair); box-shadow:var(--shadow); border-radius:50%; position:absolute; right:24px; bottom:16px; background:var(--surface); color:var(--ink) }
@@ -113,8 +117,11 @@ time { margin-left:3px; font-size:11px; font-weight:400; font-variant-numeric:ta
 .recovery { justify-content:center; gap:14px; flex-wrap:wrap; padding:18px 24px; border-top:1px solid var(--hair) }
 .toast { position:absolute; top:88px; width:max-content; text-align:center; left:50%; transform:translateX(-50%); border-radius:12px; background:var(--ink); color:var(--bg); padding:11px 18px; box-shadow:var(--shadow); max-width:min(480px,90%); max-height:15vh; overflow:hidden; overflow-wrap:anywhere; pointer-events:none; z-index:5 }
 
-dialog { margin:auto; color:var(--ink); background:var(--surface); border:1px solid var(--hair); width:min(420px,calc(100vw - 30px)); border-radius:20px; padding:24px; box-shadow:0 20px 80px #071b1650 }
+dialog { margin:auto; color:var(--ink); background:var(--surface); border:1px solid var(--hair); width:min(420px,calc(100vw - 30px)); border-radius:20px; padding:24px; box-shadow:0 20px 80px var(--dialog-shadow,#071b1650) }
 dialog::backdrop { background:#071c195c; backdrop-filter:blur(3px) }
+@media(prefers-color-scheme:dark) {
+  dialog::backdrop { background:#090a0e80 }
+}
 dialog header,dialog footer { gap:10px }
 dialog header { justify-content:space-between }
 dialog p { font-size:14px; margin-top:13px; line-height:1.62; overflow-wrap:anywhere }
@@ -134,8 +141,8 @@ dialog input,.addresses,blockquote { margin-top:10px }
   aside { position:fixed; top:0; bottom:0; left:0; width:min(288px,84%); z-index:4; visibility:hidden; transform:translateX(-105%) }
   .drawer-open aside { visibility:visible; transform:none }
   .brand .mobile { margin-left:auto }
-  .scrim { display:block; position:fixed; inset:0; background:#071c1966; z-index:3; width:100%; border-radius:0 }
-  .scrim:not(:disabled):hover { background:#071c1966 }
+  .scrim { display:block; position:fixed; inset:0; background:var(--scrim,#071c1966); z-index:3; width:100%; border-radius:0 }
+  .scrim:not(:disabled):hover { background:var(--scrim,#071c1966) }
   .top { padding:12px 15px; height:70px; gap:8px }
   .title h1 { font-size:18px }
   .secondary { padding:8px 11px; font-size:12px }

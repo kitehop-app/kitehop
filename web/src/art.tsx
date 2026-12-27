@@ -22,16 +22,16 @@ export function Icon({name, size=19}: {name: keyof typeof paths, size?: number})
 
 function Fold() {
   return <g>
-    <path fill="#15ad86" d="M2 10 24 1 31 20 9 29z"/>
-    <path fill="#06715e" d="M2 10 17 13 9 29z"/>
-    <path fill="#82dfb1" d="M2 10 24 1 17 13z"/>
-    <path fill="#11a683" d="M17 13 24 1 31 20z"/>
-    <path fill="#0c886f" d="M17 13 31 20 9 29z"/>
+    <path fill="var(--kite,#15ad86)" d="M2 10 24 1 31 20 9 29z"/>
+    <path fill="var(--kite-left,#06715e)" d="M2 10 17 13 9 29z"/>
+    <path fill="var(--kite-top,#82dfb1)" d="M2 10 24 1 17 13z"/>
+    <path fill="var(--kite-right,#11a683)" d="M17 13 24 1 31 20z"/>
+    <path fill="var(--kite-base,#0c886f)" d="M17 13 31 20 9 29z"/>
   </g>
 }
 export function Logo() {
   return <svg width="35" height="37" viewBox="0 0 33 35" aria-hidden="true">
-    <path d="M10 28Q7 36 1 32" stroke="#108c72" strokeWidth="2" strokeLinecap="round" fill="none"/><Fold/>
+    <path d="M10 28Q7 36 1 32" stroke="var(--kite-tail,#108c72)" strokeWidth="2" strokeLinecap="round" fill="none"/><Fold/>
   </svg>
 }
 export function Illustration() {
@@ -40,7 +40,7 @@ export function Illustration() {
     <path d="M33 113c24-36 65-24 55-6-10 17-43-10-26-27s47-5 64-26" stroke="var(--accent)" strokeWidth="1.7" strokeDasharray="4 6" strokeLinecap="round"/>
     <g transform="translate(105 5) scale(2.5)"><Fold/></g>
     <path d="M128 76c-6 21 26 7 23 26s-32 6-32 23 56 9 69-4" stroke="var(--accent)" strokeWidth="2.6" strokeLinecap="round"/>
-    <path d="m140 91-3-8 7 4 7-5-1 10-6-4zm-10 24-7-9 10 2 6-6 2 9-8-2z" fill="#4cb895"/>
+    <path d="m140 91-3-8 7 4 7-5-1 10-6-4zm-10 24-7-9 10 2 6-6 2 9-8-2z" fill="var(--kite-bow,#4cb895)"/>
     <g stroke="var(--accent)" strokeWidth="2" strokeLinecap="round">
       <path d="M74 28v13m-6.5-6.5h13m119 21v9m-4.5-4.5h9m-8 43v6m-3-3h6"/>
       <circle cx="92" cy="63" r="2"/><circle cx="171" cy="90" r="2.8"/>
