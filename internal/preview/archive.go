@@ -90,13 +90,16 @@ func (r *reader) tarOrStream(name string, data []byte) error {
 		r.entry(s, item, uint64(n), false)
 		return nil
 	}
-	if ext == ".tar" && len(data) < 512 {
-		return ErrInvalid
-	}
+	start := r.remaining
 	a := tar.NewReader(src)
 	for !r.full {
 		h, err := a.Next()
 		if err == io.EOF {
+			// Even an empty tar contains an end marker. Check the bytes
+			// after decompression, not the length of the outer stream.
+			if start-r.remaining < 512 {
+				return ErrInvalid
+			}
 			break
 		}
 		if err != nil {

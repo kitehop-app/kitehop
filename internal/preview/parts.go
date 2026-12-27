@@ -58,9 +58,19 @@ func (r *reader) office(workbook bool) error {
 	}
 	rel := path.Join(path.Dir(file), "_rels", path.Base(file)+".rels")
 	targets := map[string]string{}
+	var sharedFile string
 	err = r.walk(rel, "Relationships", func(tok xml.Token) error {
 		e, ok := tok.(xml.StartElement)
-		if ok && e.Name.Local == "Relationship" && attr(e, "TargetMode") != "External" && strings.HasSuffix(attr(e, "Type"), kind) {
+		if !ok || e.Name.Local != "Relationship" || attr(e, "TargetMode") == "External" {
+			return nil
+		}
+		switch {
+		case workbook && strings.HasSuffix(attr(e, "Type"), "/sharedStrings"):
+			sharedFile = resolve(file, attr(e, "Target"))
+			if sharedFile == "" {
+				return ErrInvalid
+			}
+		case strings.HasSuffix(attr(e, "Type"), kind):
 			targets[attr(e, "Id")] = resolve(file, attr(e, "Target"))
 			if len(targets) > maxEntries {
 				return ErrTooLarge
@@ -72,8 +82,11 @@ func (r *reader) office(workbook bool) error {
 		return err
 	}
 	var shared []string
-	if workbook && r.files["xl/sharedStrings.xml"] != nil {
-		shared, err = r.sharedStrings()
+	if workbook && sharedFile == "" && r.files["xl/sharedStrings.xml"] != nil {
+		sharedFile = "xl/sharedStrings.xml"
+	}
+	if sharedFile != "" {
+		shared, err = r.sharedStrings(sharedFile)
 		if err != nil {
 			return err
 		}

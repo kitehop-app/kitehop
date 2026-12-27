@@ -7,11 +7,19 @@ import (
 	"strings"
 )
 
-func (r *reader) sharedStrings() ([]string, error) {
+// One extra byte lets take mark truncation when this value is used.
+// Shared strings may never be referenced by a visible cell.
+func cellText(b *strings.Builder, data []byte) {
+	if n := maxText + 1 - b.Len(); n > 0 {
+		b.Write(data[:min(n, len(data))])
+	}
+}
+
+func (r *reader) sharedStrings(file string) ([]string, error) {
 	var values []string
 	var text strings.Builder
 	var capture, phonetic bool
-	err := r.walk("xl/sharedStrings.xml", "sst", func(tok xml.Token) error {
+	err := r.walk(file, "sst", func(tok xml.Token) error {
 		switch t := tok.(type) {
 		case xml.StartElement:
 			switch t.Name.Local {
@@ -24,7 +32,7 @@ func (r *reader) sharedStrings() ([]string, error) {
 			}
 		case xml.CharData:
 			if capture {
-				text.Write(t)
+				cellText(&text, t)
 			}
 		case xml.EndElement:
 			switch t.Name.Local {
@@ -77,30 +85,43 @@ func (r *reader) table(file, title string, shared []string, ods bool) error {
 		root, rowTag, cellTag = "document-content", "table-row", "table-cell"
 	} else {
 		section = r.section(title)
+		if section == nil || r.full {
+			return nil
+		}
 	}
 	var fields []string
 	var text strings.Builder
 	var kind, fallback string
-	var inRow, inCell, capture, hidden bool
+	var inRow, inCell, capture bool
+	var skip int
 	var col, cols, rows int
 	return r.walk(file, root, func(tok xml.Token) error {
 		switch t := tok.(type) {
 		case xml.StartElement:
 			tag := t.Name.Local
+			if skip > 0 || ods && (tag == "annotation" || tag == "tracked-changes" || tag == "scripts") {
+				skip++
+				return nil
+			}
 			switch {
 			case ods && tag == "table":
-				if inRow {
+				if inRow || section != nil {
 					return ErrInvalid
 				}
-				if attr(t, "display") != "false" {
-					section = r.section(attr(t, "name"))
+				if attr(t, "display") == "false" {
+					skip++
+					return nil
 				}
+				section = r.section(attr(t, "name"))
 			case tag == rowTag:
 				if inRow {
 					return ErrInvalid
 				}
+				if section == nil || attr(t, "hidden") == "1" || attr(t, "hidden") == "true" || attr(t, "visibility") == "collapse" {
+					skip++
+					return nil
+				}
 				inRow, fields, col, rows = true, nil, 0, 1
-				hidden = attr(t, "hidden") == "1" || attr(t, "hidden") == "true" || attr(t, "visibility") == "collapse"
 				if ods {
 					rows = repeats(t, "number-rows-repeated", maxRows)
 				}
@@ -123,23 +144,27 @@ func (r *reader) table(file, title string, shared []string, ods bool) error {
 				}
 			case inCell && ods && tag == "p":
 				if text.Len() > 0 {
-					text.WriteByte('\n')
+					cellText(&text, []byte{'\n'})
 				}
 				capture = true
 			case inCell && !ods && (tag == "v" || tag == "t" && kind == "inlineStr"):
 				capture = true
 			}
 		case xml.CharData:
-			if capture {
-				text.Write(t)
+			if capture && skip == 0 {
+				cellText(&text, t)
 			}
 		case xml.EndElement:
+			if skip > 0 {
+				skip--
+				return nil
+			}
 			tag := t.Name.Local
 			switch {
 			case ods && tag == "table":
 				section = nil
 			case tag == rowTag:
-				if len(fields) > 0 && section != nil && !hidden {
+				if len(fields) > 0 {
 					for i := 0; i < rows && !r.full; i++ {
 						r.row(section, slices.Clone(fields))
 					}
@@ -163,15 +188,18 @@ func (r *reader) table(file, title string, shared []string, ods bool) error {
 				}
 				// Blank repeated cells frequently extend to the end of a sheet.
 				// Advance position without materializing them.
-				if value != "" && !hidden {
+				if value != "" {
 					if col+cols > maxColumns {
 						r.doc.Truncated = true
 					}
-					for len(fields) < min(col+cols, maxColumns) {
-						fields = append(fields, "")
-					}
-					for i := col; i < min(col+cols, maxColumns); i++ {
-						fields[i] = value
+					if col < maxColumns {
+						end := min(col+cols, maxColumns)
+						for len(fields) < end {
+							fields = append(fields, "")
+						}
+						for i := col; i < end; i++ {
+							fields[i] = value
+						}
 					}
 				}
 				col = min(maxColumns, col+cols)

@@ -146,6 +146,20 @@ func (s *Server) issueMedia(w http.ResponseWriter, r *http.Request, d download, 
 	json.NewEncoder(w).Encode(map[string]string{"url": "/api/media/" + token})
 }
 
+// caller holds s.mu. Expiry is checked synchronously even if the
+// cancellation callback has not run yet.
+func (s *Server) liveMedia(key string, t *mediaTicket, now time.Time) bool {
+	if t == nil || s.media[key] != t {
+		return false
+	}
+	if now.Before(t.key.until) && now.Before(s.expires) && t.ctx.Err() == nil {
+		return true
+	}
+	t.cancel()
+	delete(s.media, key)
+	return false
+}
+
 func (s *Server) revokeMedia(w http.ResponseWriter, key string) {
 	s.mu.Lock()
 	if ticket, ok := s.media[key]; ok {
@@ -173,12 +187,11 @@ func (s *Server) play(w http.ResponseWriter, r *http.Request) {
 	now := time.Now()
 	s.mu.Lock()
 	t := s.media[key]
-	if t == nil || !now.Before(t.key.until) || !now.Before(s.expires) || subtle.ConstantTimeCompare([]byte(cookies[0].Value), []byte(s.session)) != 1 {
+	if !s.liveMedia(key, t, now) || subtle.ConstantTimeCompare([]byte(cookies[0].Value), []byte(s.session)) != 1 {
 		s.mu.Unlock()
 		fail(w, 403, "session")
 		return
 	}
-	t.key.until = now.Add(mediaIdle)
 	d := t.key
 	s.mu.Unlock()
 	ranges := r.Header.Values("Range")
@@ -190,14 +203,45 @@ func (s *Server) play(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	stop := context.AfterFunc(t.ctx, cancel)
 	defer stop()
-	f, _ := s.openRange(w, ctx, r.Method, d, r.Header.Get("Range"))
+	span := r.Header.Get("Range")
+	resp, err := s.fetchRange(ctx, r.Method, d, span)
+	s.mu.Lock()
+	if !s.liveMedia(key, t, time.Now()) {
+		s.mu.Unlock()
+		if resp != nil {
+			resp.Body.Close()
+		}
+		fail(w, 403, "session")
+		return
+	}
+	if err == nil {
+		switch resp.StatusCode {
+		case 400, 404, 409:
+			t.cancel()
+			delete(s.media, key)
+		}
+	}
+	s.mu.Unlock()
+	f, _ := checkedRange(w, resp, err, span)
 	if f == nil {
 		return
 	}
 	defer f.Body.Close()
-	if ctx.Err() != nil || t.ctx.Err() != nil {
+	if r.Context().Err() != nil {
 		return
 	}
+	s.mu.Lock()
+	now = time.Now()
+	if !s.liveMedia(key, t, now) {
+		s.mu.Unlock()
+		fail(w, 403, "session")
+		return
+	}
+	t.key.until = now.Add(mediaIdle)
+	if t.key.until.After(s.expires) {
+		t.key.until = s.expires
+	}
+	s.mu.Unlock()
 	h := w.Header()
 	h.Set("Content-Type", t.kind)
 	h.Set("Accept-Ranges", "bytes")

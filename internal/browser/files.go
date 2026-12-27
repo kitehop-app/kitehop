@@ -124,20 +124,29 @@ func (s *Server) open(w http.ResponseWriter, ctx context.Context, method string,
 }
 
 func (s *Server) openRange(w http.ResponseWriter, ctx context.Context, method string, d download, span string) (*http.Response, string) {
+	resp, err := s.fetchRange(ctx, method, d, span)
+	return checkedRange(w, resp, err, span)
+}
+
+func (s *Server) fetchRange(ctx context.Context, method string, d download, span string) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, method, "http://localhost/files/"+d.id+"/content?device="+d.device, nil)
+	if err != nil {
+		return nil, err
+	}
+	if span != "" {
+		req.Header.Set("Range", span)
+	}
+	return s.transport.RoundTrip(req)
+}
+
+func checkedRange(w http.ResponseWriter, resp *http.Response, err error, span string) (*http.Response, string) {
 	if err != nil {
 		fail(w, 503, "service")
 		return nil, ""
 	}
 	want := http.StatusOK
 	if span != "" {
-		req.Header.Set("Range", span)
 		want = http.StatusPartialContent
-	}
-	resp, err := s.transport.RoundTrip(req)
-	if err != nil {
-		fail(w, 503, "service")
-		return nil, ""
 	}
 	if resp.StatusCode != want {
 		resp.Body.Close()

@@ -186,3 +186,55 @@ func FuzzRead(f *testing.F) {
 		}
 	})
 }
+
+func TestLayoutTabsAndHiddenSlides(t *testing.T) {
+	want(t, "tabs.docx", bundle(t, "word/document.xml",
+		`<document><p><t>A</t></p><p><pPr><tabs><tab pos="720"/></tabs></pPr><t>B</t><tab/><t>C</t></p></document>`),
+		Section{Text: "A\nB\tC"})
+	want(t, "tabs.pptx", bundle(t,
+		"ppt/presentation.xml", `<presentation xmlns:r="rel"><sldId r:id="a"/><sldId r:id="b"/><sldId r:id="c"/></presentation>`,
+		"ppt/_rels/presentation.xml.rels", `<Relationships><Relationship Type="r/slide" Id="a" Target="A"/><Relationship Type="r/slide" Id="b" Target="B"/><Relationship Type="r/slide" Id="c" Target="C"/></Relationships>`,
+		"ppt/A", `<sld show="0"><t>hidden</t></sld>`,
+		"ppt/B", `<sld><p><t>A</t></p><p><pPr><tabLst><tab pos="1"/></tabLst></pPr><t>B&#9;C</t></p></sld>`,
+		"ppt/C", `<sld show="false"><t>hidden</t></sld>`),
+		Section{Text: "A\nB\tC"})
+}
+
+func TestVisibleTableCells(t *testing.T) {
+	const row = `<table-row><table-cell number-columns-repeated="64"/><table-cell value="hidden"/></table-row>`
+	const hidden = `<table display="false">` + row + `</table><scripts><table/><!-- script --></scripts><tracked-changes><table/></tracked-changes>`
+	const visible = `<table><table-row><table-cell value="42"><annotation><p>ignored</p></annotation><p>42</p></table-cell><table-cell><annotation><p>ignored</p></annotation></table-cell></table-row></table>`
+	want(t, "notes.ods", bundle(t, "content.xml", "<document-content>"+hidden+visible+"</document-content>"), Section{Rows: [][]string{{"42"}}})
+	if _, err := Read(t.Context(), "nested.ods", bundle(t, "content.xml", `<document-content><table><table display="false"/></table></document-content>`)); err != ErrInvalid {
+		t.Fatal(err)
+	}
+}
+
+func TestOverwideTables(t *testing.T) {
+	xlsx := bundle(t,
+		"xl/workbook.xml", `<workbook xmlns:r="rel"><sheet r:id="a"/></workbook>`,
+		"xl/_rels/workbook.xml.rels", `<Relationships><Relationship Type="r/worksheet" Id="a" Target="sheet.xml"/><Relationship Type="r/sharedStrings" Id="b" Target="SharedStrings.xml"/></Relationships>`,
+		"xl/SharedStrings.xml", `<sst><si><t>a</t></si></sst>`,
+		"xl/sheet.xml", `<worksheet><row><c t="s" r="A1"><v>0</v></c><c r="BM1"><v>wide</v></c></row><row><c r="BM2"><v>only-wide</v></c></row></worksheet>`)
+	ods := bundle(t, "content.xml", `<document-content><table>
+		<table-row number-rows-repeated="1000"><table-cell number-columns-repeated="64"/><table-cell value="wide"/></table-row>
+		<table-row><table-cell value="a"/></table-row></table></document-content>`)
+	for name, data := range map[string][]byte{"wide.ods": ods, "wide.xlsx": xlsx} {
+		doc, err := Read(t.Context(), name, data)
+		check(t, err)
+		if !doc.Truncated || !reflect.DeepEqual(doc.Sections, []Section{{Rows: [][]string{{"a"}}}}) {
+			t.Errorf("%s: unexpected wide table", name)
+		}
+	}
+}
+
+func TestSheetLimitSkipsUnreadableTail(t *testing.T) {
+	data := bundle(t, "xl/workbook.xml", `<workbook xmlns:r="rel">`+strings.Repeat(`<sheet r:id="a"/>`, maxSections)+`<sheet r:id="missing"/></workbook>`,
+		"xl/_rels/workbook.xml.rels", `<Relationships><Relationship Type="r/worksheet" Id="a" Target="sheet.xml"/><Relationship Type="r/worksheet" Id="missing" Target="missing.xml"/></Relationships>`,
+		"xl/sheet.xml", "<worksheet/>")
+	doc, err := Read(t.Context(), "book.xlsx", data)
+	check(t, err)
+	if len(doc.Sections) != maxSections || !doc.Truncated {
+		t.Fatal("section limit not applied")
+	}
+}

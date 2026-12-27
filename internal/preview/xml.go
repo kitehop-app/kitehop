@@ -21,14 +21,26 @@ func attr(e xml.StartElement, name string) string {
 type tokenStream struct {
 	limited
 	offset, limit int64
+	err           error
 }
 
 func (s *tokenStream) Read(p []byte) (int, error) {
-	if s.offset >= s.limit {
-		return 0, ErrTooLarge
+	// Allow a one-byte probe at exactly maxPart so EOF is still valid.
+	if s.err != nil {
+		return 0, s.err
 	}
-	n, err := s.limited.Read(p[:min(int64(len(p)), s.limit-s.offset)])
+	if s.offset >= s.limit {
+		s.err = ErrTooLarge
+		return 0, s.err
+	}
+	n, err := s.limited.Read(p[:min(int64(len(p)), s.limit-s.offset, maxPart-s.offset+1)])
 	s.offset += int64(n)
+	if s.offset > maxPart {
+		n, err = 0, ErrTooLarge
+	}
+	if err != io.EOF {
+		s.err = err
+	}
 	return n, err
 }
 
@@ -42,7 +54,7 @@ func (r *reader) walk(file, root string, visit func(xml.Token) error) error {
 	if f.Flags&1 != 0 {
 		return ErrUnsupported
 	}
-	if f.UncompressedSize64 > maxPart || f.UncompressedSize64 > uint64(r.remaining) {
+	if r.remaining < 0 || f.UncompressedSize64 > maxPart || f.UncompressedSize64 > uint64(r.remaining) {
 		return ErrTooLarge
 	}
 	src, err := f.Open()
@@ -60,6 +72,11 @@ func (r *reader) walk(file, root string, visit func(xml.Token) error) error {
 	for !r.full {
 		stream.limit = dec.InputOffset() + 1<<20
 		token, err := dec.Token()
+		// The decoder can return text before reporting an input error.
+		// A truncated preview may stop before the next Token call.
+		if stream.err != nil {
+			return stream.err
+		}
 		if err == io.EOF {
 			if !seen || depth != 0 {
 				return ErrInvalid

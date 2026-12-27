@@ -1,8 +1,11 @@
 package preview
 
 import (
+	"bytes"
 	"encoding/xml"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 type format string
@@ -15,29 +18,73 @@ const (
 	chapter format = "html"
 )
 
+// Clip while decoding, not after buffering a whole chapter. Whitespace
+// beyond the budget only counts if followed by another visible character.
+type proseText struct {
+	strings.Builder
+	clipped bool
+}
+
+func (b *proseText) append(data []byte, budget int) bool {
+	if b.clipped {
+		return len(bytes.TrimSpace(data)) != 0
+	}
+	if b.Len() == 0 {
+		data = bytes.TrimLeftFunc(data, unicode.IsSpace)
+	}
+	n := max(0, budget-b.Len())
+	if len(data) <= n {
+		b.Write(data)
+		return false
+	}
+	for n > 0 && !utf8.RuneStart(data[n]) {
+		n--
+	}
+	b.Write(data[:n])
+	b.clipped = true
+	return len(bytes.TrimSpace(data[n:])) != 0
+}
+
 func (r *reader) prose(file string, kind format) error {
 	root := string(kind)
 	if kind == impress {
 		root = string(writer)
 	}
-	var text, title strings.Builder
+	var text, title proseText
 	var skip, inside int
 	var heading string
 	var inTitle bool
-	var lastBreak bool
+	var lastBreak, seenRoot, hidden bool
 	finish := func() {
+		if r.full || hidden {
+			return
+		}
 		content := strings.TrimSpace(text.String())
 		if content != "" || heading != "" || kind == slide {
 			if s := r.section(heading); s != nil {
 				s.Text = r.take(content)
 			}
 		}
-		text.Reset()
+		text = proseText{}
 		heading = ""
+		lastBreak = false
+	}
+	write := func(dst *proseText, data []byte) {
+		budget := maxText - r.text
+		if dst == &text {
+			budget -= len(heading)
+		}
+		if dst.append(data, budget) {
+			if dst == &title {
+				heading = strings.TrimSpace(title.String())
+			}
+			finish()
+			r.stop()
+		}
 	}
 	line := func() {
 		if text.Len() != 0 && !lastBreak {
-			text.WriteByte('\n')
+			write(&text, []byte{'\n'})
 			lastBreak = true
 		}
 	}
@@ -45,12 +92,19 @@ func (r *reader) prose(file string, kind format) error {
 		switch t := tok.(type) {
 		case xml.StartElement:
 			name := t.Name.Local
+			if !seenRoot {
+				seenRoot = true
+				if kind == slide && (attr(t, "show") == "0" || attr(t, "show") == "false") {
+					hidden, skip = true, 1
+					return nil
+				}
+			}
 			if skip > 0 {
 				skip++
 				return nil
 			}
 			switch name {
-			case "script", "style", "scripts", "del", "annotation", "tracked-changes", "notes", "noscript", "iframe", "object", "svg":
+			case "script", "style", "scripts", "del", "annotation", "tracked-changes", "notes", "noscript", "iframe", "object", "svg", "tabs", "tabLst":
 				skip++
 				return nil
 			}
@@ -66,6 +120,7 @@ func (r *reader) prose(file string, kind format) error {
 				}
 			case chapter:
 				if name == "title" && inside == 0 {
+					title = proseText{}
 					inTitle = true
 				}
 				if name == "body" {
@@ -86,11 +141,11 @@ func (r *reader) prose(file string, kind format) error {
 					line()
 				}
 				if name == "s" && inside > 0 {
-					text.WriteByte(' ')
+					write(&text, []byte{' '})
 				}
 			}
-			if name == "tab" {
-				text.WriteByte('\t')
+			if name == "tab" && (kind == word || (kind == writer || kind == impress) && inside > 0) {
+				write(&text, []byte{'\t'})
 			}
 		case xml.EndElement:
 			if skip > 0 {
@@ -113,9 +168,9 @@ func (r *reader) prose(file string, kind format) error {
 		case xml.CharData:
 			if skip == 0 {
 				if inTitle {
-					title.Write(t)
+					write(&title, t)
 				} else if inside > 0 {
-					text.Write(t)
+					write(&text, t)
 					lastBreak = false
 				}
 			}

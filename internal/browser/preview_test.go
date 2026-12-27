@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -169,6 +170,41 @@ func TestMediaCapability(t *testing.T) {
 	cleared.Store(true)
 	perform(t, play("GET", "same-origin", "audio"), 409)
 	postPreview(t, s, auth, "media", "", 409)
+	cleared.Store(false)
+	perform(t, play("GET", "same-origin", "audio"), 403)
+}
+
+func TestRevokeDuringMediaOpen(t *testing.T) {
+	started := make(chan struct{})
+	dir := localService(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Range") == "bytes=4-9" {
+			close(started)
+			<-r.Context().Done()
+			return
+		}
+		w.Header().Set("Content-Disposition", `attachment; filename="track.wav"`)
+		http.ServeContent(w, r, "track.wav", time.Time{}, strings.NewReader("RIFF....WAVEheader and data"))
+	})
+	s := window(t, t.Context(), dir)
+	auth := login(t, s)
+	url := mediaURL(t, s, auth)
+	r := request(t, s, "GET", url, "", nil)
+	r.AddCookie(auth.cookie)
+	r.Header.Set("Sec-Fetch-Site", "same-origin")
+	r.Header.Set("Sec-Fetch-Dest", "audio")
+	r.Header.Set("Range", "bytes=4-9")
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		select {
+		case <-started:
+		case <-t.Context().Done():
+			return
+		}
+		s.revokeMedia(httptest.NewRecorder(), strings.TrimPrefix(url, "/api/media/"))
+	}()
+	perform(t, r, 403)
+	<-done
 }
 
 func TestUntrustedMedia(t *testing.T) {
@@ -187,5 +223,52 @@ func TestUntrustedMedia(t *testing.T) {
 		if got := mediaType(tc.name, []byte(tc.head)); got != tc.want {
 			t.Errorf("%s: %q", tc.name, got)
 		}
+	}
+}
+
+func TestMediaRenewalRequiresValidResponse(t *testing.T) {
+	var corrupt atomic.Bool
+	dir := localService(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Disposition", `attachment; filename="track.wav"`)
+		if corrupt.Load() {
+			io.WriteString(w, "bad")
+			return
+		}
+		http.ServeContent(w, r, "track.wav", time.Time{}, strings.NewReader("RIFF....WAVEheader and data"))
+	})
+	s := window(t, t.Context(), dir)
+	auth := login(t, s)
+	url := mediaURL(t, s, auth)
+	key := strings.TrimPrefix(url, "/api/media/")
+	s.mu.Lock()
+	ticket := s.media[key]
+	until := ticket.key.until
+	s.mu.Unlock()
+	play := func(status int) {
+		r := request(t, s, "GET", url, "", nil)
+		r.AddCookie(auth.cookie)
+		r.Header.Set("Sec-Fetch-Site", "same-origin")
+		r.Header.Set("Sec-Fetch-Dest", "audio")
+		r.Header.Set("Range", "bytes=4-9")
+		perform(t, r, status)
+	}
+	corrupt.Store(true)
+	play(503)
+	s.mu.Lock()
+	if !ticket.key.until.Equal(until) {
+		t.Error("invalid upstream renewed ticket")
+	}
+	s.expires = time.Now().Add(time.Minute)
+	s.mu.Unlock()
+	corrupt.Store(false)
+	play(206)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if ticket.key.until.After(s.expires) {
+		t.Error("ticket outlived window")
+	}
+	ticket.key.until = until
+	if s.liveMedia(key, ticket, s.expires) || ticket.ctx.Err() == nil {
+		t.Error("window expiry did not retire ticket")
 	}
 }
