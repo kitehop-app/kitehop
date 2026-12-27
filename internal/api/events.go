@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"slices"
@@ -55,12 +56,12 @@ func (e *events) start(n *node.Node, stopped func()) {
 				m := change.Message
 				switch m.Kind {
 				case syncer.Refresh:
-					e.notify(Event{Type: "refresh"})
+					e.notifyUntil(Event{Type: "refresh"}, change.Retired)
 				case syncer.Deleted:
-					e.notify(Event{Type: "deleted", ID: id(m.ID)})
+					e.notifyUntil(Event{Type: "deleted", ID: id(m.ID)}, change.Retired)
 				default:
 					if !m.Missing {
-						e.notify(Event{Type: "message", ID: id(m.ID)})
+						e.notifyUntil(Event{Type: "message", ID: id(m.ID)}, change.Retired)
 					}
 				}
 			}
@@ -145,8 +146,19 @@ func (e *events) subscribe() (<-chan Event, func()) {
 }
 
 func (e *events) notify(v Event) {
+	e.notifyUntil(v, nil)
+}
+
+func (e *events) notifyUntil(v Event, retired <-chan struct{}) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	// Check under the subscription lock. A new subscriber must not pick
+	// up queued IDs from the previous identity.
+	select {
+	case <-retired:
+		return
+	default:
+	}
 	for ch := range e.listeners {
 		select {
 		case ch <- v:
@@ -176,11 +188,29 @@ func streaming(w http.ResponseWriter) stream {
 	}
 }
 
+// Long reads stay on their original history, including events buffered
+// before retirement. The pairing dialog has its own terminal response.
+func (s *Server) readStream(w http.ResponseWriter, ctx context.Context) stream {
+	send := streaming(w)
+	changed := s.n.Changed(ctx)
+	return func(e Event) error {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-changed:
+			return context.Canceled
+		default:
+			return send(e)
+		}
+	}
+}
+
 func (s *Server) watch(w http.ResponseWriter, r *http.Request) {
 	ch, cancel := s.events.subscribe()
 	defer cancel()
-	send := streaming(w)
-	if send(Event{Type: "ready"}) != nil {
+	send := s.readStream(w, r.Context())
+	// Let a connecting client match this subscription to its first status.
+	if send(Event{Type: "ready", ID: id(s.n.ID())}) != nil {
 		return
 	}
 	for {
@@ -188,6 +218,8 @@ func (s *Server) watch(w http.ResponseWriter, r *http.Request) {
 		case <-s.done:
 			return
 		case <-r.Context().Done():
+			return
+		case <-s.n.Changed(r.Context()):
 			return
 		case ev := <-ch:
 			if send(ev) != nil {

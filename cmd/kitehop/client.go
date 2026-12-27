@@ -81,7 +81,9 @@ func (c *client) action(ctx context.Context, method, path string, in *api.Input)
 
 func (c *client) log(ctx context.Context, cmd command) error {
 	path := "/messages?follow=" + fmt.Sprint(cmd.follow)
-	if cmd.name == "copy" {
+	if cmd.archived {
+		path = "/archives"
+	} else if cmd.name == "copy" {
 		path += "&limit=1&text=true"
 	} else if cmd.n >= 0 {
 		path += "&limit=" + fmt.Sprint(cmd.n)
@@ -93,6 +95,9 @@ func (c *client) log(ctx context.Context, cmd command) error {
 	defer body.Close()
 	dec := json.NewDecoder(body)
 	found := false
+	if cmd.archived {
+		notice(tr("History on this computer only (read-only)", "仅本机的历史（只读）"))
+	}
 	for {
 		var ev api.Event
 		if err := dec.Decode(&ev); err != nil {
@@ -116,7 +121,14 @@ func (c *client) log(ctx context.Context, cmd command) error {
 				if text == "" {
 					text = m.File
 				}
-				_, err = fmt.Printf("%s  %s  %s\n", short(m.ID), time.UnixMilli(m.TimeMS).Format("2006-01-02 15:04:05"), safe(text))
+				// A synced copy could have the same ID. Never offer a delete
+				// target while displaying the local read-only history.
+				when := time.UnixMilli(m.TimeMS).Format("2006-01-02 15:04:05")
+				if cmd.archived {
+					_, err = fmt.Printf("%s  %s\n", when, safe(text))
+				} else {
+					_, err = fmt.Printf("%s  %s  %s\n", short(m.ID), when, safe(text))
+				}
 			}
 			if err != nil {
 				return problem("output")
@@ -126,6 +138,9 @@ func (c *client) log(ctx context.Context, cmd command) error {
 		case "error":
 			return problem(ev.Error)
 		case "done":
+			if cmd.archived && !found {
+				notice(tr("No archived messages.", "暂无存档消息。"))
+			}
 			if cmd.name == "copy" && !found {
 				return problem("empty")
 			}

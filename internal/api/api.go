@@ -57,7 +57,10 @@ func Start(ctx context.Context, cfg node.Config, version string) (*Server, error
 	s.mux.HandleFunc("POST /connect", s.connect)
 	s.mux.HandleFunc("POST /add", s.add)
 	s.mux.HandleFunc("POST /join", s.join)
+	s.mux.HandleFunc("POST /rejoin", s.rejoin)
+	s.mux.HandleFunc("POST /rejoin/abandon", s.abandonRejoin)
 	s.mux.HandleFunc("POST /answer", s.answer)
+	s.mux.HandleFunc("GET /archives", s.archives)
 	s.mux.HandleFunc("GET /messages", s.messages)
 	s.mux.HandleFunc("POST /messages", s.send)
 	s.mux.HandleFunc("DELETE /messages/{id}", s.delete)
@@ -80,7 +83,9 @@ func (s *Server) Close() error {
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
-	s.mux.ServeHTTP(w, r)
+	// Bind before reading a potentially slow request body. A request that
+	// started under a retired identity cannot use its replacement.
+	s.mux.ServeHTTP(w, r.WithContext(s.n.Bind(r.Context())))
 }
 
 type Device struct {
@@ -92,16 +97,19 @@ type Device struct {
 }
 
 type Status struct {
-	Version  string   `json:"version"`
-	ID       string   `json:"id"`
-	Name     string   `json:"name"`
-	Address  string   `json:"address"`
-	Grouped  bool     `json:"grouped"`
-	Pending  bool     `json:"pending"`
-	Fallback bool     `json:"fallback"`
-	Devices  []Device `json:"devices"`
-	Saved    []string `json:"saved"`
-	Offline  bool     `json:"offline"`
+	Version       string   `json:"version"`
+	ID            string   `json:"id"`
+	Name          string   `json:"name"`
+	Address       string   `json:"address"`
+	Grouped       bool     `json:"grouped"`
+	Pending       bool     `json:"pending"`
+	Removed       bool     `json:"removed"`
+	RejoinPending bool     `json:"rejoin_pending"`
+	RejoinToken   string   `json:"rejoin_token,omitempty"`
+	Fallback      bool     `json:"fallback"`
+	Devices       []Device `json:"devices"`
+	Saved         []string `json:"saved"`
+	Offline       bool     `json:"offline"`
 }
 
 func (s *Server) status(w http.ResponseWriter, r *http.Request) {
@@ -116,11 +124,32 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 		dev := Device{id(d.ID), d.Name, d.Online, d.Current, d.Removed}
 		if dev.ID == st.ID {
 			st.Name = d.Name
+			st.Removed = d.Removed
 			dev.Online = true
 		}
 		st.Devices = append(st.Devices, dev)
 	}
 	st.Offline = s.events.offline()
+	// While the old runtime drains, Devices has no snapshot. Never report
+	// this transient state as an empty device list or fresh authorization.
+	if grouped && len(st.Devices) == 0 {
+		fail(w, "busy")
+		return
+	}
+	if st.Removed {
+		st.RejoinToken = s.n.RejoinToken()
+		st.RejoinPending = s.n.RejoinPending()
+		if st.RejoinToken == "" || st.RejoinToken != s.n.RejoinToken() {
+			fail(w, "busy")
+			return
+		}
+	}
+	select {
+	case <-s.n.Changed(r.Context()):
+		fail(w, "busy")
+		return
+	default:
+	}
 	write(w, st)
 }
 
@@ -159,7 +188,7 @@ func fail(w http.ResponseWriter, code string) {
 		status = http.StatusInternalServerError
 	case "not_found":
 		status = http.StatusNotFound
-	case "busy", "ambiguous", "grouped", "ungrouped", "pending", "expired":
+	case "busy", "ambiguous", "grouped", "ungrouped", "pending", "expired", "rejoin_state", "rejoin_pending":
 		status = http.StatusConflict
 	}
 	w.WriteHeader(status)

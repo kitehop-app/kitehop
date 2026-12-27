@@ -18,6 +18,24 @@ var ErrArchive = errors.New("store: archive is incomplete or mutable")
 // write operations, and it never creates, migrates or cleans up a database.
 type Archive struct{ store *Store }
 
+// PrepareArchive releases the final SQLite connections so the last writer
+// checkpoints and removes its sidecars. The caller must have drained all
+// users. If publication fails, either pool can reconnect normally.
+func (s *Store) PrepareArchive(ctx context.Context) error {
+	if err := s.Cleanup(ctx); err != nil {
+		return err
+	}
+	for _, db := range []*sql.DB{s.cleanupDB, s.db} {
+		db.SetMaxIdleConns(0)
+		db.SetMaxIdleConns(1)
+	}
+	return nil
+}
+
+// StorageCredential identifies the verified archive even if two histories
+// belong to the same conversation.
+func (a *Archive) StorageCredential() string { return a.store.storageName }
+
 // OpenArchive opens only a fully checkpointed existing database. The caller
 // supplies the storage-key backend, never an identity or signing credential.
 func OpenArchive(ctx context.Context, dir string, keys keystore.Store) (*Archive, error) {
@@ -68,7 +86,7 @@ func (s *Store) unlockArchive(ctx context.Context, keys keystore.Store) error {
 	if version != schemaVersion {
 		return fmt.Errorf("%w: version %d", ErrSchema, version)
 	}
-	_, _, cleanupID, box, err := readStorageBox(ctx, s.db, keys)
+	id, _, cleanupID, box, err := readStorageBox(ctx, s.db, keys)
 	if err != nil {
 		return err
 	}
@@ -76,6 +94,7 @@ func (s *Store) unlockArchive(ctx context.Context, keys keystore.Store) error {
 		return ErrArchive
 	}
 	s.box = box
+	s.storageName = keyName(id)
 	return nil
 }
 

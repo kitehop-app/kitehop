@@ -4,6 +4,7 @@ package node
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"net"
 	"slices"
@@ -35,16 +36,21 @@ type Node struct {
 	err     error
 	l       net.Listener
 	h       *home.Home
+	slot    *home.Slot
 	ui      pair.OldUI
 	browse  *discovery.Config
 	eventMu sync.Mutex
 	events  chan Event
 
-	changing sync.Mutex // only one outgoing enrollment or identity change at a time
-	mu       sync.RWMutex
-	run      *runtime
-	manual   []string
-	saved    []string
+	changing   sync.Mutex // only one outgoing enrollment or identity change at a time
+	mu         sync.RWMutex
+	run        *runtime
+	generation context.Context
+	retire     context.CancelFunc
+	readers    sync.WaitGroup // immutable archives can outlive one runtime, not the node
+	token      string
+	manual     []string
+	saved      []string
 }
 
 // All tasks using a particular key and group stop together.
@@ -56,6 +62,7 @@ type runtime struct {
 	server  *pair.Server
 	syncer  *syncer.Syncer
 	updates chan []string
+	home    *home.Home
 }
 
 // Start holds the data directory until Stop or cancellation of ctx.
@@ -73,7 +80,7 @@ func Start(ctx context.Context, cfg Config) (*Node, error) {
 			return nil, errors.New("node: confirm unencrypted file key storage before use")
 		}
 	}
-	h, err := home.Open(ctx, cfg.Dir, cfg.Keys)
+	slot, h, err := home.OpenSlot(ctx, cfg.Dir, cfg.Keys)
 	if err != nil {
 		return nil, err
 	}
@@ -83,6 +90,7 @@ func Start(ctx context.Context, cfg Config) (*Node, error) {
 	}
 	if err != nil {
 		h.Close()
+		slot.Close()
 		return nil, err
 	}
 	if cfg.Listen == "" {
@@ -91,11 +99,14 @@ func Start(ctx context.Context, cfg Config) (*Node, error) {
 	l, err := new(net.ListenConfig).Listen(ctx, "tcp", cfg.Listen)
 	if err != nil {
 		h.Close()
+		slot.Close()
 		return nil, err
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	n := &Node{ctx: ctx, cancel: cancel, done: make(chan struct{}), l: l, h: h, ui: cfg.PairUI,
+		slot: slot, token: rand.Text(),
 		manual: manual, saved: saved, events: make(chan Event, 256)}
+	n.generation, n.retire = context.WithCancel(ctx)
 	if !cfg.NoDiscovery {
 		n.browse = &discovery.Config{Port: uint16(l.Addr().(*net.TCPAddr).Port), Interface: cfg.Interface}
 	}
@@ -103,6 +114,7 @@ func Start(ctx context.Context, cfg Config) (*Node, error) {
 		cancel()
 		l.Close()
 		h.Close()
+		slot.Close()
 		return nil, err
 	}
 	go n.serve()
@@ -150,7 +162,8 @@ func (n *Node) serve() {
 	if r != nil {
 		r.stop()
 	}
-	n.err = errors.Join(n.err, n.h.Close())
+	n.readers.Wait()
+	n.err = errors.Join(n.err, n.h.Close(), n.slot.Close())
 	close(n.events)
 	close(n.done)
 }
@@ -163,18 +176,31 @@ func (r *runtime) stop() {
 	}
 }
 
-// Only ungrouped runtimes can be replaced. They have no user callbacks,
-// sync feeds or group writers. Keep the same port even when Listen used :0.
+// Callers serialize identity changes with changing. Never wait on callbacks
+// while holding mu. No incoming work can attach to a detached runtime.
 func (n *Node) rebuild(adder string) error {
 	n.mu.Lock()
-	defer n.mu.Unlock()
-	if n.run != nil {
-		n.run.stop()
-		n.run = nil
+	old := n.run
+	n.run = nil
+	n.mu.Unlock()
+	if old != nil {
+		old.stop()
 	}
-	cfg := n.h.Config()
+	r, err := n.prepare(n.ctx, n.h)
+	if err != nil {
+		return err
+	}
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.startLocked(r, adder)
+	return nil
+}
+
+// Prepare validates the durable state without accepting or dialing peers.
+func (n *Node) prepare(ctx context.Context, h *home.Home) (*runtime, error) {
+	cfg := h.Config()
 	if cfg.Key == nil {
-		return home.ErrKey
+		return nil, home.ErrKey
 	}
 	cfg.OnError = func(addr net.Addr, err error) {
 		if addr == nil {
@@ -183,25 +209,32 @@ func (n *Node) rebuild(adder string) error {
 			n.report(addr.String(), err)
 		}
 	}
-	r := new(runtime)
+	r := &runtime{home: h}
 	var err error
 	if cfg.Store == nil {
-		r.links, err = link.New(n.ctx, cfg)
+		r.links, err = link.New(ctx, cfg)
 	} else {
-		r.server = pair.NewServer(n.h, n.ui)
+		r.server = pair.NewServer(h, n.ui)
 		cfg.Handlers.Result = r.server.Result
 		if n.ui != nil {
 			cfg.Handlers.Pair = r.server.Pair
 		}
-		r.syncer, err = syncer.New(n.ctx, cfg)
+		r.syncer, err = syncer.Prepare(ctx, cfg)
 	}
 	if err != nil {
-		return err
+		return nil, err
 	}
 	r.ctx, r.cancel = context.WithCancel(n.ctx)
-	var candidates chan discovery.Event
 	if r.syncer != nil {
 		r.links = r.syncer.Links
+	}
+	return r, nil
+}
+
+func (n *Node) startLocked(r *runtime, adder string) {
+	var candidates chan discovery.Event
+	if r.syncer != nil {
+		r.syncer.StartCleanup()
 		if adder != "" && len(n.manual) < wire.MaxCandidates && !slices.Contains(n.manual, adder) {
 			n.manual = append(n.manual, adder)
 		}
@@ -234,7 +267,6 @@ func (n *Node) rebuild(adder string) error {
 		})
 	}
 	n.run = r
-	return nil
 }
 
 // SetManual replaces the in-memory dial targets, including any address learned
@@ -268,7 +300,7 @@ func (n *Node) Connect(ctx context.Context, address string) error {
 	}
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	if n.run == nil || n.ctx.Err() != nil {
+	if n.run == nil || n.ctx.Err() != nil || n.stale(ctx) {
 		return net.ErrClosed
 	}
 	manual := n.manual

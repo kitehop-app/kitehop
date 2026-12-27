@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/kitehop-app/kitehop/internal/home"
+	"github.com/kitehop-app/kitehop/internal/node"
 	"github.com/kitehop-app/kitehop/internal/pair"
 )
 
@@ -119,14 +120,19 @@ func (o *oldUI) Input(ctx context.Context) (string, error) {
 	return "", context.Canceled
 }
 
-func (o *oldUI) Matched() {
-	if d := o.current(); d != nil {
-		// The other device may only ask for confirmation after this client
-		// has actually displayed the match, not merely queued it for output.
-		if ack, err := d.ask(d.ctx, "matched"); err != nil || ack != "displayed" {
-			d.s.n.CloseWindow()
-		}
+func (o *oldUI) Matched(ctx context.Context) error {
+	d := o.current()
+	if d == nil {
+		return context.Canceled
 	}
+	ack, err := d.ask(ctx, "matched")
+	if err != nil {
+		return err
+	}
+	if ack != "displayed" {
+		return context.Canceled
+	}
+	return nil
 }
 
 func (o *oldUI) Result(out pair.Outcome) {
@@ -181,6 +187,62 @@ func (u *newUI) Confirm(ctx context.Context) (bool, error) {
 func (u *newUI) Result(out pair.Outcome) { u.out = out }
 
 func (s *Server) join(w http.ResponseWriter, r *http.Request) {
+	s.enroll(w, r, false)
+}
+
+func (s *Server) rejoin(w http.ResponseWriter, r *http.Request) {
+	s.enroll(w, r, true)
+}
+
+// The client confirms the exact state shown to the user. Check while holding
+// joining so a delayed confirmation cannot resume or discard another attempt.
+func (s *Server) confirmed(w http.ResponseWriter, in Input) bool {
+	if in.Answer != "y" || in.Name != "" || in.Text != "" {
+		fail(w, "input")
+		return false
+	}
+	if in.Prompt == "" || in.Prompt != s.n.RejoinToken() {
+		fail(w, "rejoin_state")
+		return false
+	}
+	// A removed device cannot open another admission window. Allow a
+	// window opened before removal to finish closing on its own identity.
+	if s.old.current() != nil {
+		fail(w, "busy")
+		return false
+	}
+	return true
+}
+
+func (s *Server) abandonRejoin(w http.ResponseWriter, r *http.Request) {
+	var in Input
+	if !read(w, r, &in) {
+		return
+	}
+	if !s.joining.TryLock() {
+		fail(w, "busy")
+		return
+	}
+	defer s.joining.Unlock()
+	if !s.confirmed(w, in) {
+		return
+	}
+	if in.Address != "" || !s.n.RejoinPending() {
+		fail(w, "rejoin_state")
+		return
+	}
+	if err := s.n.AbandonRejoin(r.Context()); err != nil {
+		if errors.Is(err, home.ErrState) {
+			fail(w, "rejoin_state")
+		} else {
+			fail(w, problem(err))
+		}
+		return
+	}
+	write(w, Result{})
+}
+
+func (s *Server) enroll(w http.ResponseWriter, r *http.Request, rejoin bool) {
 	var in Input
 	if !read(w, r, &in) {
 		return
@@ -198,7 +260,15 @@ func (s *Server) join(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer s.joining.Unlock()
-	if _, grouped := s.n.Group(); grouped {
+	if rejoin {
+		if !s.confirmed(w, in) {
+			return
+		}
+		if s.n.RejoinPending() && in.Address != "" {
+			fail(w, "rejoin_pending")
+			return
+		}
+	} else if _, grouped := s.n.Group(); grouped {
 		fail(w, "grouped")
 		return
 	}
@@ -212,12 +282,38 @@ func (s *Server) join(w http.ResponseWriter, r *http.Request) {
 		attempt, stop := context.WithTimeout(ctx, 5*time.Minute)
 		defer stop()
 		u := &newUI{dialog: d}
-		err := u.enroll(attempt, in.Address)
-		d.post(joinResult(u.out, err, attempt.Err()))
+		err := u.enroll(attempt, in.Address, rejoin)
+		if rejoin {
+			// Discovery can end before dialing anyone. Invalidate even a
+			// token read during the search before reporting the result.
+			if s.n.ConsumeRejoinToken(s.n.RejoinToken()) {
+				s.events.notify(Event{Type: "devices"})
+			}
+			d.post(rejoinResult(u.out, err))
+		} else {
+			d.post(joinResult(u.out, err, attempt.Err()))
+		}
 	}()
 	d.serve(w)
 	cancel()
 	<-done
+}
+
+func rejoinResult(out pair.Outcome, err error) Event {
+	switch {
+	case out.Status == pair.Joined:
+		return Event{Type: "joined", Name: out.Name}
+	case out.Status == pair.Waiting:
+		return Event{Type: "error", Error: "rejoin_pending"}
+	case errors.Is(err, node.ErrRejoinPeer):
+		return Event{Type: "error", Error: "rejoin_peer"}
+	case errors.Is(err, home.ErrState):
+		return Event{Type: "error", Error: "rejoin_state"}
+	case errors.Is(err, home.ErrBusy):
+		return Event{Type: "error", Error: "busy"}
+	default:
+		return Event{Type: "error", Error: "rejoin_failed"}
+	}
 }
 
 func joinResult(out pair.Outcome, err, cause error) Event {
@@ -235,13 +331,19 @@ func joinResult(out pair.Outcome, err, cause error) Event {
 	}
 }
 
-func (u *newUI) enroll(ctx context.Context, address string) error {
+func (u *newUI) enroll(ctx context.Context, address string, rejoin bool) error {
 	n := u.s.n
-	if _, pending := n.Pending(); pending {
+	join := n.Join
+	if rejoin {
+		join = n.Rejoin
+		if n.RejoinPending() {
+			return join(ctx, "", u.s.hostname, u)
+		}
+	} else if _, pending := n.Pending(); pending {
 		return n.Query(ctx, u)
 	}
 	if address != "" {
-		return n.Join(ctx, address, u.s.hostname, u)
+		return join(ctx, address, u.s.hostname, u)
 	}
 	ch, unsubscribe := u.s.events.subscribe()
 	defer unsubscribe()
@@ -257,9 +359,9 @@ func (u *newUI) enroll(ctx context.Context, address string) error {
 				continue
 			}
 			tried[addr] = true
-			err := n.Join(ctx, addr, u.s.hostname, u)
+			err := join(ctx, addr, u.s.hostname, u)
 			// Never retry a handshake once the user has seen digits.
-			if err == nil || u.shown || ctx.Err() != nil || errors.Is(err, home.ErrBusy) || errors.Is(err, home.ErrState) {
+			if err == nil || u.shown || u.out.Status == pair.Waiting || ctx.Err() != nil || errors.Is(err, home.ErrBusy) || errors.Is(err, home.ErrState) {
 				return err
 			}
 		}

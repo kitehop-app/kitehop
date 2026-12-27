@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
+	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -97,6 +98,67 @@ func (s *Server) delete(w http.ResponseWriter, r *http.Request) {
 	write(w, Result{ID: id(v), Cleanup: pending})
 }
 
+func messageEvent(m node.Message) Event {
+	return Event{Type: "message", Message: &Message{ID: id(m.ID), TimeMS: m.TimeMS, Author: id(m.Author),
+		AuthorRemoved: m.AuthorRemoved, Text: m.Item.GetText(), File: m.Item.GetFileName()}}
+}
+
+func (s *Server) archives(w http.ResponseWriter, r *http.Request) {
+	if r.URL.RawQuery != "" {
+		fail(w, "input")
+		return
+	}
+	changed := s.n.Changed(r.Context())
+	defer s.watchArchive(w, r.Context(), changed)()
+	send := s.readStream(w, r.Context())
+	err := s.n.ArchivedHistory(r.Context(), func(m node.Message) error {
+		return send(messageEvent(m))
+	})
+
+	// Payloads are pinned to the old identity. The final frame carries
+	// no payload and must not be dropped when that identity retires.
+	end := Event{Type: "done"}
+	select {
+	case <-changed:
+		err = net.ErrClosed
+	default:
+	}
+	if errors.Is(err, net.ErrClosed) {
+		end = Event{Type: "error", Error: "expired"}
+	} else if err != nil {
+		end = Event{Type: "error", Error: problem(err)}
+	}
+	streaming(w)(end)
+}
+
+// A stopped reader can block even the last Flush. Give a healthy response
+// time to finish on retirement, but always interrupt shutdown immediately.
+func (s *Server) watchArchive(w http.ResponseWriter, ctx context.Context, changed <-chan struct{}) func() {
+	done, stopped := make(chan struct{}), make(chan struct{})
+	c := http.NewResponseController(w)
+	go func() {
+		defer close(stopped)
+		for {
+			select {
+			case <-done:
+				return
+			case <-s.done:
+			case <-ctx.Done():
+			case <-changed:
+				_ = c.SetWriteDeadline(time.Now().Add(time.Second))
+				changed = nil
+				continue
+			}
+			_ = c.SetWriteDeadline(time.Now())
+			return
+		}
+	}()
+	return func() {
+		close(done)
+		<-stopped
+	}
+}
+
 func (s *Server) messages(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.n.Group(); !ok {
 		fail(w, problem(home.ErrState))
@@ -113,7 +175,7 @@ func (s *Server) messages(w http.ResponseWriter, r *http.Request) {
 		limit = n
 	}
 	follow, text := q.Get("follow") == "true", q.Get("text") == "true"
-	emit := streaming(w)
+	emit := s.readStream(w, r.Context())
 	ctx := r.Context()
 	// Subscribe before taking the snapshot. Deduplicate overlap by ID, not
 	// timestamp: an offline device can supply items from yesterday.
@@ -126,8 +188,7 @@ func (s *Server) messages(w http.ResponseWriter, r *http.Request) {
 		seen = make(map[node.ID]bool)
 	}
 	show := func(m node.Message) error {
-		return emit(Event{Type: "message", Message: &Message{ID: id(m.ID), TimeMS: m.TimeMS, Author: id(m.Author),
-			AuthorRemoved: m.AuthorRemoved, Text: m.Item.GetText(), File: m.Item.GetFileName()}})
+		return emit(messageEvent(m))
 	}
 	byID := func(v node.ID) error {
 		m, err := s.n.Message(ctx, v)
@@ -179,6 +240,8 @@ func (s *Server) messages(w http.ResponseWriter, r *http.Request) {
 		case <-ctx.Done():
 			return
 		case <-s.done:
+			return
+		case <-s.n.Changed(ctx):
 			return
 		case <-tick.C:
 			offline := s.events.offline()

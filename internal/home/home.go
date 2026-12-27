@@ -57,11 +57,13 @@ type Group struct {
 }
 
 type state struct {
-	Ref      [16]byte
-	DeviceID [32]byte
-	Retire   *[16]byte
-	Group    *Group
-	Pending  *Pending
+	Ref             [16]byte
+	DeviceID        [32]byte
+	Retire          *[16]byte
+	Group           *Group
+	Pending         *Pending
+	AdmittedBy      *[32]byte `json:",omitempty"`
+	AdmittedAddress string    `json:",omitempty"`
 }
 
 type Home struct {
@@ -72,11 +74,16 @@ type Home struct {
 	key       *record.Key
 	state     state
 	enrolling bool
+	recovery  *Slot // set before exposing a candidate, immutable thereafter
 }
 
 // Open holds an exclusive process lock. Thus an unfinished admission on disk
 // cannot still commit in another process. Stop all connections before Close.
 func Open(ctx context.Context, dir string, keys keystore.Store) (*Home, error) {
+	return open(ctx, dir, keys, false)
+}
+
+func open(ctx context.Context, dir string, keys keystore.Store, existing bool) (*Home, error) {
 	dir, err := DataDir(dir)
 	if err != nil {
 		return nil, err
@@ -90,7 +97,11 @@ func Open(ctx context.Context, dir string, keys keystore.Store) (*Home, error) {
 		lock.Close()
 		return nil, ErrBusy
 	}
-	db, err := store.Open(ctx, local, keys)
+	openDB := store.Open
+	if existing {
+		openDB = store.OpenExisting
+	}
+	db, err := openDB(ctx, local, keys)
 	if err != nil {
 		lock.Close()
 		return nil, err
@@ -98,7 +109,7 @@ func Open(ctx context.Context, dir string, keys keystore.Store) (*Home, error) {
 	h := &Home{db: db, lock: lock, keys: keys}
 	err = db.UpdateLocal(ctx, func(tx *store.LocalTx) error {
 		st, err := readState(tx)
-		if errors.Is(err, sql.ErrNoRows) {
+		if !existing && errors.Is(err, sql.ErrNoRows) {
 			rows, readErr := tx.Devices()
 			if readErr != nil {
 				return readErr

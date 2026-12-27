@@ -46,7 +46,7 @@ func (p *prompts) Input(ctx context.Context) (string, error) {
 		return "", ctx.Err()
 	}
 }
-func (p *prompts) Matched()                              { p.matched.Store(true) }
+func (p *prompts) Matched(context.Context) error         { p.matched.Store(true); return nil }
 func (p *prompts) Confirm(context.Context) (bool, error) { return p.matched.Load(), nil }
 func (p *prompts) Result(out pair.Outcome) {
 	if out.Status == pair.Added && p.onAdded != nil {

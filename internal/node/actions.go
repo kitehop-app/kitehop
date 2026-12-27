@@ -17,14 +17,24 @@ import (
 type ID = link.ID
 
 func (n *Node) ID() ID {
+	n.mu.RLock()
+	defer n.mu.RUnlock()
 	if key := n.h.Key(); key != nil {
 		return key.ID()
 	}
 	return ID{}
 }
 
-func (n *Node) Group() (home.Group, bool)     { return n.h.Group() }
-func (n *Node) Pending() (home.Pending, bool) { return n.h.Pending() }
+func (n *Node) Group() (home.Group, bool) {
+	n.mu.RLock()
+	defer n.mu.RUnlock()
+	return n.h.Group()
+}
+func (n *Node) Pending() (home.Pending, bool) {
+	n.mu.RLock()
+	defer n.mu.RUnlock()
+	return n.h.Pending()
+}
 
 // change never holds the runtime lock across user input. Reconcile with the
 // durable outcome even if the call was canceled just after commit.
@@ -83,14 +93,16 @@ func (n *Node) Query(ctx context.Context, ui pair.NewUI) error {
 	return n.change(ctx, "", func(ctx context.Context) error { return pair.Query(ctx, n.h, ui) })
 }
 
-func (n *Node) Abandon(ctx context.Context) error { return n.change(ctx, "", n.h.Abandon) }
+func (n *Node) Abandon(ctx context.Context) error {
+	return n.change(ctx, "", func(ctx context.Context) error { return n.h.Abandon(ctx) })
+}
 
-// Hold a reference until the operation returns, so shutdown cannot close the
-// database underneath it. A grouped runtime is final until shutdown.
-func (n *Node) acquire() (*runtime, error) {
+// Pin the writer for this operation. A request spanning multiple operations
+// must never silently start using a different database after a switch.
+func (n *Node) acquire(ctx context.Context) (*runtime, error) {
 	n.mu.RLock()
 	defer n.mu.RUnlock()
-	if n.run == nil || n.ctx.Err() != nil {
+	if n.run == nil || n.ctx.Err() != nil || n.stale(ctx) {
 		return nil, net.ErrClosed
 	}
 	if n.run.syncer == nil {
@@ -101,7 +113,7 @@ func (n *Node) acquire() (*runtime, error) {
 }
 
 func (n *Node) OpenWindow(ctx context.Context) error {
-	r, err := n.acquire()
+	r, err := n.acquire(ctx)
 	if err != nil {
 		return err
 	}
@@ -110,14 +122,14 @@ func (n *Node) OpenWindow(ctx context.Context) error {
 }
 
 func (n *Node) CloseWindow() {
-	if r, err := n.acquire(); err == nil {
+	if r, err := n.acquire(context.Background()); err == nil {
 		defer r.wg.Done()
 		r.server.CloseWindow()
 	}
 }
 
 func (n *Node) Devices() []link.Device {
-	r, err := n.acquire()
+	r, err := n.acquire(context.Background())
 	if err != nil {
 		return nil
 	}
@@ -126,7 +138,7 @@ func (n *Node) Devices() []link.Device {
 }
 
 func (n *Node) RemoveDevice(ctx context.Context, target ID) (ID, error) {
-	r, err := n.acquire()
+	r, err := n.acquire(ctx)
 	if err != nil {
 		return ID{}, err
 	}
@@ -135,7 +147,7 @@ func (n *Node) RemoveDevice(ctx context.Context, target ID) (ID, error) {
 }
 
 func (n *Node) SendText(ctx context.Context, text string) (ID, error) {
-	r, err := n.acquire()
+	r, err := n.acquire(ctx)
 	if err != nil {
 		return ID{}, err
 	}
@@ -146,7 +158,7 @@ func (n *Node) SendText(ctx context.Context, text string) (ID, error) {
 // Delete returns the deletion record ID. A store.ErrCleanupPending result
 // means the deletion committed and must not be retried.
 func (n *Node) Delete(ctx context.Context, target ID) (ID, error) {
-	r, err := n.acquire()
+	r, err := n.acquire(ctx)
 	if err != nil {
 		return ID{}, err
 	}
@@ -162,7 +174,7 @@ type Message struct {
 }
 
 func (n *Node) History(ctx context.Context, after *store.Cursor, limit int) ([]Message, error) {
-	r, err := n.acquire()
+	r, err := n.acquire(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -186,12 +198,12 @@ func (n *Node) History(ctx context.Context, after *store.Cursor, limit int) ([]M
 // Message looks up a change by ID, including arrivals older than the last
 // history cursor. A deleted, incomplete or no longer visible item returns nil.
 func (n *Node) Message(ctx context.Context, id ID) (*Message, error) {
-	r, err := n.acquire()
+	r, err := n.acquire(ctx)
 	if err != nil {
 		return nil, err
 	}
 	defer r.wg.Done()
-	row, err := n.h.Config().Store.Get(ctx, id)
+	row, err := r.home.Config().Store.Get(ctx, id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}

@@ -16,6 +16,7 @@ const (
 )
 
 type Event struct {
+	Retired   <-chan struct{} // ignore queued changes from a stopped writer
 	Kind      EventKind
 	Message   syncer.Event
 	Discovery discovery.Event
@@ -35,7 +36,7 @@ func (n *Node) forward(r *runtime) {
 		case <-r.links.Changes():
 			n.emit(Event{Kind: DevicesChanged})
 		case e := <-r.syncer.Events():
-			n.emit(Event{Kind: MessageChanged, Message: e})
+			n.emit(Event{Kind: MessageChanged, Message: e, Retired: r.ctx.Done()})
 		}
 	}
 }

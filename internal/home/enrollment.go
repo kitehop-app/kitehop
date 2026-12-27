@@ -77,8 +77,30 @@ func (h *Home) Join(ctx context.Context, attempt Attempt, g Group, set *link.Dev
 		!set.Members.Current[attempt.NewID] || !set.Members.Current[attempt.OldID] {
 		return ErrState
 	}
+	if h.recovery != nil {
+		st.AdmittedAddress = st.Pending.Address
+	}
 	st.Group, st.Pending = &g, nil
+	st.AdmittedBy = &attempt.OldID
 	return h.save(ctx, st, set.Rows)
+}
+
+// AdmittedBy identifies the peer that returned the verified enrollment.
+func (h *Home) AdmittedBy() [32]byte {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.state.AdmittedBy != nil {
+		return *h.state.AdmittedBy
+	}
+	return [32]byte{}
+}
+
+// AdmittedAddress is the original recovery target if publication was
+// interrupted after admission. It is not a saved dial preference.
+func (h *Home) AdmittedAddress() string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.state.AdmittedAddress
 }
 
 // NotCommitted is the only negative answer that permits keeping the key.
@@ -94,6 +116,11 @@ func (h *Home) NotCommitted(ctx context.Context, a Attempt) error {
 }
 
 func (h *Home) Invalid(ctx context.Context, a Attempt) error {
+	if h.recovery != nil {
+		// An invalid recovery candidate has no other purpose. Discard it
+		// through its owner rather than rotating a key behind the index.
+		return h.recovery.discard(ctx, h, &a)
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if !h.enrolling || h.state.Pending == nil || !a.Matches(h.state.Pending.Attempt) {
@@ -105,6 +132,9 @@ func (h *Home) Invalid(ctx context.Context, a Attempt) error {
 // Abandon forgets a pending enrollment, not a group. An interrupted credential
 // rotation must finish on reopen before this identity can be used again.
 func (h *Home) Abandon(ctx context.Context) error {
+	if h.recovery != nil {
+		return h.recovery.discard(ctx, h, nil)
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.enrolling || h.state.Pending == nil {

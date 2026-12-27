@@ -3,9 +3,11 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"net/netip"
 	"os"
 	"os/exec"
@@ -186,6 +188,8 @@ func TestPairingHint(t *testing.T) {
 		{command{name: "join"}, false, "Ctrl+C", "Ctrl+C"},
 		{command{name: "join", arg: "desk.local"}, false, "firewall", "防火墙"},
 		{command{name: "join", arg: "desk.local"}, true, "pairing result", "配对结果"},
+		{command{name: "rejoin"}, false, "kitehop rejoin", "kitehop rejoin"},
+		{command{name: "rejoin"}, true, "pairing result", "配对结果"},
 	} {
 		for _, useZH := range []bool{false, true} {
 			zh = useZH
@@ -195,6 +199,46 @@ func TestPairingHint(t *testing.T) {
 				test.pending && strings.Contains(got, "kitehop ") {
 				t.Fatal(got)
 			}
+		}
+	}
+}
+
+func TestRejoinCommands(t *testing.T) {
+	for _, args := range [][]string{
+		{"rejoin", "--unknown"}, {"rejoin", "--abandon", "desk.local"},
+		{"log", "--archived", "-f"}, {"log", "-n", "1", "--archived"}, {"copy", "--archived"},
+	} {
+		if _, ok := parse(args); ok {
+			t.Fatalf("accepted %v", args)
+		}
+	}
+	resume, ok := parse([]string{"rejoin"})
+	if !ok || resume.abandon || resume.arg != "" {
+		t.Fatal(resume)
+	}
+	abandon, ok := parse([]string{"rejoin", "--abandon"})
+	if !ok || !abandon.abandon || abandon.arg != "" {
+		t.Fatal(abandon)
+	}
+	st := api.Status{Removed: true, RejoinToken: "test-token"}
+	if _, err := rejoinQuestion(st, abandon); err != problem("rejoin_none") {
+		t.Fatal(err)
+	}
+	st.RejoinPending = true
+	if _, err := rejoinQuestion(st, command{name: "rejoin", arg: "desk.local"}); err != problem("rejoin_pending") {
+		t.Fatal(err)
+	}
+	previous := zh
+	defer func() { zh = previous }()
+	for _, useZH := range []bool{false, true} {
+		zh = useZH
+		q, err := rejoinQuestion(st, resume)
+		if err != nil || !strings.Contains(q, tr("previous pairing", "上次的重新配对")) || !strings.Contains(q, tr("read-only", "只能在本机查看")) {
+			t.Fatal(q, err)
+		}
+		q, err = rejoinQuestion(st, abandon)
+		if err != nil || !strings.Contains(q, "kitehop devices") || !strings.Contains(q, "[y/n]") {
+			t.Fatal(q, err)
 		}
 	}
 }
@@ -259,6 +303,9 @@ func TestCLI(t *testing.T) {
 		localized.env = append(localized.env, "LC_ALL="+locale)
 		help := localized.call(t, "", "--help")
 		if strings.Contains(help, "init") || strings.Contains(help, "组") || strings.Contains(help, "group") || !strings.Contains(help, "kitehop add") {
+			t.Fatal(help)
+		}
+		if !strings.Contains(help, "kitehop rejoin") || !strings.Contains(help, "kitehop log --archived") {
 			t.Fatal(help)
 		}
 	}
@@ -456,4 +503,162 @@ func TestCLI(t *testing.T) {
 		t.Fatalf("restart: %q", all)
 	}
 	a.call(t, "", "stop")
+	t.Run("rejoin", func(t *testing.T) { testRejoin(t, bin) })
+	t.Run("pending rejoin", func(t *testing.T) { testPendingRejoin(t, bin) })
+}
+
+func testRejoin(t *testing.T, bin string) {
+	d, c := newComputer(t, bin), newComputer(t, bin)
+	d.call(t, "", "init", "--name", "Desk")
+	addr := d.status(t).Address
+	pair := func(name, answer string, exit int) {
+		t.Helper()
+		old := d.start(t, "add")
+		old.expect(t, "Waiting")
+		fresh := c.start(t, name, addr)
+		if name == "rejoin" {
+			fresh.expect(t, "Continue? [y/n]")
+			if !strings.Contains(fresh.text(), "read-only on this computer") || strings.Contains(fresh.text(), "Pairing code:") {
+				t.Fatal(fresh.text())
+			}
+			fresh.enter(t, "y")
+		}
+		fresh.expect(t, "Pairing code:")
+		old.expect(t, "Enter the 6 digits")
+		old.enter(t, regexp.MustCompile(`[0-9]{6}`).FindString(fresh.text()))
+		fresh.expect(t, "Does the old device say the digits match?")
+		fresh.enter(t, answer)
+		fresh.wait(t, exit)
+		old.wait(t, exit)
+		if name == "rejoin" && exit == 0 && (!strings.Contains(fresh.text(), "Connected to Desk.") || !strings.Contains(fresh.text(), "kitehop log --archived")) {
+			t.Fatal(fresh.text())
+		}
+	}
+	pair("join", "y", 0)
+	id := c.status(t).ID
+	if _, err := c.exec("y\n", "rejoin", addr); err == nil || !strings.Contains(err.Error(), "Only a removed computer") {
+		t.Fatal("rejoined an active computer", err)
+	}
+	// No saved addresses or discovery. C has not learned about its removal yet.
+	c.call(t, "", "stop")
+	d.call(t, "y\n", "remove", id)
+	c.call(t, "", "send", "local-only")
+	d.call(t, "", "send", "from-desk")
+	c.call(t, "", "connect", addr)
+	eventually(t, "C removed", func() bool { return c.status(t).Removed })
+	for _, op := range []string{"add", "join"} {
+		if _, err := c.exec("", op); err == nil || !strings.Contains(err.Error(), "This computer was removed") || !strings.Contains(err.Error(), "kitehop rejoin") {
+			t.Fatal("missing recovery guidance", op, err)
+		}
+	}
+	before := c.call(t, "", "log")
+	if !strings.Contains(before, "local-only") || strings.Contains(before, "from-desk") {
+		t.Fatal(before)
+	}
+	cn := c
+	cn.env = append(cn.env, "LC_ALL=zh_CN.UTF-8")
+	status := cn.start(t, "devices")
+	status.wait(t, 0)
+	status.expect(t, "kitehop rejoin")
+	cancel := cn.start(t, "rejoin", addr)
+	cancel.expect(t, "只能在本机查看，不会同步到其他设备")
+	cancel.enter(t, "")
+	cancel.expect(t, "请明确输入 y 或 n")
+	cancel.enter(t, "n")
+	cancel.wait(t, 1)
+	pair("rejoin", "n", 1)
+	if st := c.status(t); !st.Removed || st.ID != id || st.RejoinPending || c.call(t, "", "log") != before || c.call(t, "", "log", "--archived") != "" {
+		t.Fatal("refusal changed the identity or archived history")
+	}
+	delayed := c.start(t, "rejoin", addr)
+	delayed.expect(t, "Continue? [y/n]")
+	pair("rejoin", "y", 0)
+	delayed.enter(t, "y")
+	delayed.wait(t, 1)
+	delayed.expect(t, "Only a removed computer")
+	after := c.status(t)
+	if after.ID == id || after.Removed || after.RejoinPending {
+		t.Fatal("expected a new active identity")
+	}
+	eventually(t, "D's history arrives", func() bool { return strings.Contains(c.call(t, "", "log"), "from-desk") })
+	c.call(t, "", "send", "new-message")
+	eventually(t, "new messages sync", func() bool { return strings.Contains(d.call(t, "", "log"), "new-message") })
+	for _, device := range []computer{c, d} {
+		if got := device.call(t, "", "log"); strings.Contains(got, "local-only") {
+			t.Fatal("local history escaped into sync")
+		}
+	}
+	if _, err := c.exec("", "delete", strings.Fields(before)[0]); err == nil || !strings.Contains(err.Error(), "Message not found") {
+		t.Fatal("archived message was deletable", err)
+	}
+	c.call(t, "", "stop")
+	_, oldText, ok := strings.Cut(before, "  ")
+	if !ok || c.call(t, "", "log", "--archived") != oldText || c.status(t).ID != after.ID || c.call(t, "", "copy") != "new-message" {
+		t.Fatal("archive or active history changed across restart")
+	}
+}
+
+// Run the command against a local service with an unresolved attempt. No
+// second pairing or code prompt is allowed while resuming that attempt.
+func testPendingRejoin(t *testing.T, bin string) {
+	c := newComputer(t, bin)
+	lock, err := serviceLock(c.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	ln, err := listen(c.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	actions := make(chan string, 10)
+	server := http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		out := json.NewEncoder(w)
+		if r.Method == "GET" && r.URL.Path == "/status" {
+			out.Encode(api.Status{ID: "old", Version: "dev", Grouped: true, Removed: true, RejoinPending: true, RejoinToken: "previous"})
+			return
+		}
+		var in api.Input
+		if r.Method != "POST" || json.NewDecoder(r.Body).Decode(&in) != nil || in != (api.Input{Prompt: "previous", Answer: "y"}) {
+			http.Error(w, "invalid request", 400)
+			t.Error("missing or incorrect consent")
+			return
+		}
+		actions <- r.URL.Path
+		switch r.URL.Path {
+		case "/rejoin":
+			out.Encode(api.Event{Type: "waiting"})
+			out.Encode(api.Event{Type: "joined", Name: "Desk"})
+		case "/rejoin/abandon":
+			out.Encode(api.Result{})
+		default:
+			http.Error(w, "unexpected request", 400)
+		}
+	})}
+	defer server.Close()
+	go server.Serve(ln)
+	for _, args := range [][]string{{"add"}, {"join"}, {"rejoin", "desk.local"}} {
+		if _, err := c.exec("y\n", args...); err == nil || !strings.Contains(err.Error(), "kitehop rejoin --abandon") {
+			t.Fatal("missing pending guidance", args, err)
+		}
+	}
+	if _, err := c.exec("n\n", "rejoin", "--abandon"); err == nil || len(actions) != 0 {
+		t.Fatal("unconfirmed operation reached the service", err)
+	}
+	p := c.start(t, "rejoin")
+	p.expect(t, "Resume the previous pairing")
+	p.enter(t, "y")
+	p.wait(t, 0)
+	p.expect(t, "Checking the previous pairing result")
+	p.expect(t, "Connected to Desk.")
+	if len(actions) != 1 || <-actions != "/rejoin" || strings.Contains(p.text(), "Pairing code:") {
+		t.Fatal("unexpected resume", p.text())
+	}
+	p = c.start(t, "rejoin", "--abandon")
+	p.expect(t, "Check kitehop devices")
+	p.enter(t, "y")
+	p.wait(t, 0)
+	if len(actions) != 1 || <-actions != "/rejoin/abandon" {
+		t.Fatal("unexpected abandon", p.text())
+	}
 }

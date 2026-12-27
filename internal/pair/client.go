@@ -10,6 +10,7 @@ import (
 
 	"github.com/kitehop-app/kitehop/internal/home"
 	"github.com/kitehop-app/kitehop/internal/link"
+	"github.com/kitehop-app/kitehop/internal/members"
 	"github.com/kitehop-app/kitehop/internal/record"
 	"github.com/kitehop-app/kitehop/internal/wire"
 	pb "github.com/kitehop-app/kitehop/proto/kitehop/v1"
@@ -18,6 +19,21 @@ import (
 // Join makes one attempt. A failure with a pending result requires Query or
 // explicit abandonment, never a fresh automatic handshake.
 func Join(ctx context.Context, h *home.Home, address, name string, ui NewUI) error {
+	return join(ctx, h, address, name, ui, nil)
+}
+
+var ErrDestination = errors.New("pair: wrong destination")
+
+// Rejoin checks the authenticated peer and the original pairing context
+// before sending a commitment or asking the user to compare digits.
+func Rejoin(ctx context.Context, h *home.Home, address, name string, ui NewUI, group home.Group, peers members.Set) error {
+	expected := record.PairContext(group.ID, group.RootID)
+	return join(ctx, h, address, name, ui, func(id link.ID, binding [32]byte) bool {
+		return peers[id] && binding == expected
+	})
+}
+
+func join(ctx context.Context, h *home.Home, address, name string, ui NewUI, accept func(link.ID, [32]byte) bool) error {
 	if err := record.CheckDeviceName(name); err != nil {
 		return err
 	}
@@ -25,7 +41,7 @@ func Join(ctx context.Context, h *home.Home, address, name string, ui NewUI) err
 	if err != nil {
 		return err
 	}
-	return (&client{h: h, ui: ui, address: addr, name: name}).run(ctx, false)
+	return (&client{h: h, ui: ui, address: addr, name: name, destination: accept}).run(ctx, false)
 }
 
 // Query pins the original peer and reuses the saved commitment, not a new
@@ -35,6 +51,7 @@ func Query(ctx context.Context, h *home.Home, ui NewUI) error {
 }
 
 type client struct {
+	destination   func(link.ID, [32]byte) bool
 	h             *home.Home
 	ui            NewUI
 	address, name string
@@ -83,6 +100,9 @@ func (n *client) pair(ctx context.Context, s *link.Session) error {
 		return wire.Protocol
 	}
 	binding := [32]byte(p.GetPairCtx())
+	if n.destination != nil && !n.destination(s.Peer, binding) {
+		return ErrDestination
+	}
 	t, err := record.NewPairing(s.PeerSPKI, n.key.SPKI(), binding, s.PairExporter)
 	if err != nil {
 		return wire.PairFailed

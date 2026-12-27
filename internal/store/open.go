@@ -37,9 +37,10 @@ var (
 )
 
 type Store struct {
-	db        *sql.DB
-	cleanupDB *sql.DB
-	box       *seal.Box
+	db          *sql.DB
+	cleanupDB   *sql.DB
+	box         *seal.Box
+	storageName string
 
 	inventoryMu sync.Mutex
 	inventory   Inventory
@@ -48,6 +49,15 @@ type Store struct {
 // Open needs a dedicated private directory. The caller selects the credential
 // backend so that a file-based fallback can be reported before use.
 func Open(ctx context.Context, dir string, keys keystore.Store) (*Store, error) {
+	return open(ctx, dir, keys, true)
+}
+
+// OpenExisting never initializes a replacement for a missing database.
+func OpenExisting(ctx context.Context, dir string, keys keystore.Store) (*Store, error) {
+	return open(ctx, dir, keys, false)
+}
+
+func open(ctx context.Context, dir string, keys keystore.Store, create bool) (*Store, error) {
 	if dir == "" || keys == nil {
 		return nil, errors.New("store: directory and keystore required")
 	}
@@ -59,7 +69,7 @@ func Open(ctx context.Context, dir string, keys keystore.Store) (*Store, error) 
 		return nil, err
 	}
 	path := filepath.Join(dir, databaseName)
-	if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Lstat(path); create && errors.Is(err, os.ErrNotExist) {
 		if err := initialize(ctx, path, keys, syncDir); err != nil {
 			return nil, err
 		}
@@ -96,6 +106,11 @@ func Open(ctx context.Context, dir string, keys keystore.Store) (*Store, error) 
 }
 
 func (s *Store) Close() error { return errors.Join(s.cleanupDB.Close(), s.db.Close()) }
+
+// StorageCredential identifies the key checked on open, without exposing its
+// contents. A retired history keeps this credential. A discarded staging
+// database can drop it.
+func (s *Store) StorageCredential() string { return s.storageName }
 
 var sidecars = []string{"-wal", "-shm", "-journal"}
 
@@ -264,6 +279,7 @@ func (s *Store) unlock(ctx context.Context, keys keystore.Store) error {
 		}
 	}
 	s.box = box
+	s.storageName = keyName(id)
 	_ = s.finishCleanup(ctx, cleanupID) // A pinned WAL must not prevent opening the store.
 	return nil
 }

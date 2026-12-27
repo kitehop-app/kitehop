@@ -1,6 +1,7 @@
 package link
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"net"
@@ -15,7 +16,20 @@ import (
 )
 
 func TestAlignmentWithBlockedHandler(t *testing.T) {
+	// Build the in-flight burst before the probe starts the device-page
+	// deadline. Exercise the full reader and queue over TLS without racing
+	// the peer's per-packet encoding against an unrelated response timer.
+	data, err := proto.Marshal(signal(pb.Signal_SIGNAL_END))
+	if err != nil {
+		t.Fatal(err)
+	}
+	frame := append(binary.BigEndian.AppendUint32(nil, uint32(len(data))), data...)
 	for _, overflow := range []bool{false, true} {
+		n := wire.MaxPausedPackets
+		if overflow {
+			n++
+		}
+		burst := bytes.Repeat(frame, n)
 		a, b := peers(t)
 		ready := make(chan *Session, 1)
 		resume := make(chan struct{})
@@ -44,12 +58,11 @@ func TestAlignmentWithBlockedHandler(t *testing.T) {
 		if e.read().GetSignal() != pb.Signal_SIGNAL_CHECK_DEVICES {
 			t.Fatal("missing probe")
 		}
-		n := wire.MaxPausedPackets
-		if overflow {
-			n++
+		if err := e.conn.SetWriteDeadline(time.Now().Add(3 * time.Second)); err != nil {
+			t.Fatal(err)
 		}
-		for range n {
-			e.write(signal(pb.Signal_SIGNAL_END))
+		if _, err := e.conn.Write(burst); err != nil {
+			t.Fatal(err)
 		}
 		if overflow {
 			e.wantError(wire.Limit)
