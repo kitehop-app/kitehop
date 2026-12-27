@@ -135,6 +135,11 @@ func TestCaptureAuthorizationAndIsolation(t *testing.T) {
 	forged = request(t, f.Server, "POST", shotPath, "{}", f.auth)
 	forged.Header.Set("Origin", "http://127.0.0.1:1")
 	perform(t, forged, 403)
+	// Capture belongs to a native window, never to a single chat.
+	for _, suffix := range []string{"", "/permission", "/present", "/save", "/close"} {
+		path := "/api/chats/" + strings.Repeat("c", 32) + "/capture" + suffix
+		perform(t, request(t, f.Server, "POST", path, "{}", f.auth), 404)
+	}
 	f.post(t, "?extra=true", "{}", 404)
 	f.post(t, "/permission", `{"prompt":true}`, 400)
 	f.post(t, "", "null", 400)

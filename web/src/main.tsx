@@ -2,6 +2,7 @@ import {useEffect, useState} from 'react'
 import {createRoot} from 'react-dom/client'
 import {login, content, type Status, type Message, type Device, type Preferences} from './api'
 import {Language, useT, describe} from './language'
+import {Relay} from './relay'
 import {ChatWindow,ChatSwitcher,useChats} from './chats'
 import {useAPI,useLive, useLifetime} from './live'
 import {Modal, Pair, type Mode, type PairResult} from './dialog'
@@ -144,6 +145,7 @@ function App({systemZh,setLanguage}:{systemZh:boolean,setLanguage:(value:Prefere
         <button className={!archive&&!library&&!covered?'selected':''} onClick={()=>navigate(false)}><Icon name="message"/>{t('Messages','消息')}</button>
         {canBrowse && <button className={library&&!covered?'selected':''} onClick={()=>navigate(false,true)}><Icon name="folder"/>{t('Files','文件')}</button>}
         {s && typeof s.removed==='boolean' && <button className={archive&&!covered?'selected':''} onClick={()=>navigate(true)}><Icon name="archive"/>{archiveLabel}</button>}
+        {s?.relay&&<Relay notify={setToast}/>}
       </nav>
       <div className="devices-label">{t('Devices','设备')}<span>{s?others.length+1:''}</span></div>
       <div className="devices">

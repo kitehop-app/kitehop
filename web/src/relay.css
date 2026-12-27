@@ -1,0 +1,14 @@
+.relay-link>span { margin-left:auto; padding:1px 7px; font-size:12px; border-radius:20px; color:white; background:var(--primary) }
+.relay { max-height:72dvh; overflow:auto; padding:2px }
+.relay h3 { font-size:13px; color:var(--muted); margin-bottom:5px }
+.relay section { padding-bottom:14px; border-bottom:1px solid var(--hair) }
+.relay .offer,.relay-targets button { display:flex; align-items:center; gap:12px; padding:10px; text-align:left; width:100% }
+.relay-targets { margin:14px 0; overflow:auto; max-height:28dvh }
+.relay .offer span,.relay-targets span { flex:1; min-width:0 }
+.relay bdi,.relay small { display:block; text-overflow:ellipsis; white-space:nowrap; overflow:hidden }
+.relay small { font-weight:400 }
+.relay-targets button[aria-pressed=true] { background:var(--wash); color:var(--accent) }
+.relay .clip-text { font-size:13px; max-height:150px; overflow:auto; white-space:pre-wrap }
+.relay .clip-image { max-width:100%; max-height:180px; object-fit:contain; display:block; margin:12px auto; border-radius:10px }
+.relay>.button { width:100%; margin-top:14px }
+.relay footer { margin-top:14px }

@@ -1,0 +1,61 @@
+export type Clip={kind:'text'|'png',data:string}
+const maxText=1024*1024, maxPng=4*maxText
+
+export function pack(kind:Clip['kind'],bytes:Uint8Array):Clip{
+  if(!bytes.length)throw Error('relay_invalid')
+  if(bytes.length>(kind==='text'?maxText:maxPng))throw Error('relay_large')
+  let raw=''
+  for(let i=0;i<bytes.length;i+=8192)raw+=String.fromCharCode(...bytes.subarray(i,i+8192))
+  return {kind,data:btoa(raw)}
+}
+export function unpack(clip:Clip){
+  if(!clip || !['text','png'].includes(clip.kind)||typeof clip.data!=='string'||!clip.data)throw Error('relay_invalid')
+  if(clip.data.length>4*Math.ceil(maxPng/3))throw Error('relay_large')
+  const raw=atob(clip.data)
+  if(raw.length>(clip.kind==='text'?maxText:maxPng))throw Error('relay_large')
+  return Uint8Array.from(raw,ch=>ch.charCodeAt(0))
+}
+export function packText(text:string){
+  if(text.length>maxText)throw Error('relay_large')
+  return pack('text',new TextEncoder().encode(text))
+}
+export async function packImage(image:Blob){
+  if(image.size>maxPng)throw Error('relay_large')
+  if(image.type!=='image/png')throw Error('relay_invalid')
+  return pack('png',new Uint8Array(await image.arrayBuffer()))
+}
+
+// Called only by a click in the send dialog. Neither polling nor a paste
+// in the message composer should ever trigger a clipboard read.
+export async function readClipboard(){
+  if(navigator.clipboard?.read){
+    const items=await navigator.clipboard.read()
+    for(const item of items){
+      if(item.types.includes('image/png'))return packImage(await item.getType('image/png'))
+      if(item.types.includes('text/plain')){
+        const blob=await item.getType('text/plain')
+        if(blob.size>maxText)throw Error('relay_large')
+        return packText(await blob.text())
+      }
+    }
+    throw Error('relay_invalid')
+  }
+  if(navigator.clipboard?.readText)return packText(await navigator.clipboard.readText())
+  throw Error('clipboard')
+}
+
+export async function contents(clip:Clip){
+  const bytes=unpack(clip)
+  if(clip.kind==='text')return new TextDecoder('utf-8',{fatal:true}).decode(bytes)
+  const blob=new Blob([bytes],{type:'image/png'})
+  // The transport checks dimensions and bounds. Reject incomplete or
+  // undecodable images before they reach a native clipboard.
+  const bitmap=await createImageBitmap(blob)
+  bitmap.close()
+  return blob
+}
+
+export function writeClipboard(value:string|Blob){
+  if(typeof value==='string')return navigator.clipboard.writeText(value)
+  return navigator.clipboard.write([new ClipboardItem({'image/png':value})])
+}
