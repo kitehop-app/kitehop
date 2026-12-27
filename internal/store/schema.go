@@ -4,9 +4,34 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+
+	"github.com/kitehop-app/kitehop/internal/seal"
 )
 
-const schemaVersion = 2
+const schemaVersion = 3
+
+const schemaV3 = `
+CREATE TABLE files (
+    record_id BLOB PRIMARY KEY CHECK(length(record_id) = 32),
+    digest BLOB NOT NULL,
+    local INTEGER NOT NULL DEFAULT 0 CHECK(local IN (0, 1)),
+    cleared INTEGER NOT NULL DEFAULT 0 CHECK(cleared IN (0, 1)),
+    size INTEGER NOT NULL DEFAULT 0 CHECK(size >= 0),
+    saved INTEGER NOT NULL DEFAULT 0 CHECK(saved BETWEEN 0 AND size),
+    next_block INTEGER NOT NULL DEFAULT 0 CHECK(next_block >= 0),
+    token BLOB UNIQUE CHECK(length(token) = 32),
+    progress BLOB,
+    manifest BLOB,
+    CHECK((token IS NULL) = (manifest IS NULL)),
+    CHECK(cleared = 0 OR manifest IS NULL)
+) STRICT;
+CREATE TABLE file_stages (
+    token BLOB PRIMARY KEY CHECK(length(token) = 32)
+) STRICT;
+CREATE TABLE file_garbage (
+    token BLOB PRIMARY KEY CHECK(length(token) = 32)
+) STRICT;
+PRAGMA user_version = 3;`
 
 const schemaV2 = `
 CREATE TABLE local_state (
@@ -56,11 +81,11 @@ func createSchema(ctx context.Context, db *sql.DB, id, check []byte) error {
 	if mode != "wal" {
 		return errors.New("store: WAL mode unavailable")
 	}
-	return migrate(ctx, db, 0, id, check)
+	return migrate(ctx, db, 0, id, check, nil)
 }
 
 // Version zero is reserved for a new, unpublished database.
-func migrate(ctx context.Context, db *sql.DB, from int, id, check []byte) error {
+func migrate(ctx context.Context, db *sql.DB, from int, id, check []byte, box *seal.Box) error {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -88,6 +113,16 @@ func migrate(ctx context.Context, db *sql.DB, from int, id, check []byte) error 
 	case 1:
 		if _, err := tx.ExecContext(ctx, schemaV2); err != nil {
 			return err
+		}
+		fallthrough
+	case 2:
+		if _, err := tx.ExecContext(ctx, schemaV3); err != nil {
+			return err
+		}
+		if from > 0 {
+			if err := indexExistingFiles(ctx, tx, box); err != nil {
+				return err
+			}
 		}
 	default:
 		return ErrSchema

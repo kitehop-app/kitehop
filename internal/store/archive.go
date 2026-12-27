@@ -16,7 +16,10 @@ var ErrArchive = errors.New("store: archive is incomplete or mutable")
 
 // Archive provides read-only access to a closed local history. It exposes no
 // write operations, and it never creates, migrates or cleans up a database.
-type Archive struct{ store *Store }
+type Archive struct {
+	store   *Store
+	version int
+}
 
 // PrepareArchive releases the final SQLite connections so the last writer
 // checkpoints and removes its sidecars. The caller must have drained all
@@ -65,12 +68,13 @@ func OpenArchive(ctx context.Context, dir string, keys keystore.Store) (*Archive
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
-	s := &Store{db: db}
-	if err := s.unlockArchive(ctx, keys); err != nil {
+	s := &Store{db: db, dir: dir}
+	a := &Archive{store: s}
+	if err := a.unlockArchive(ctx, keys); err != nil {
 		db.Close()
 		return nil, err
 	}
-	return &Archive{store: s}, nil
+	return a, nil
 }
 
 func connectArchive(path string) (*sql.DB, error) {
@@ -78,12 +82,13 @@ func connectArchive(path string) (*sql.DB, error) {
 		"&_pragma=query_only(1)&_pragma=trusted_schema(OFF)"))
 }
 
-func (s *Store) unlockArchive(ctx context.Context, keys keystore.Store) error {
+func (a *Archive) unlockArchive(ctx context.Context, keys keystore.Store) error {
+	s := a.store
 	var version int
 	if err := s.db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
 		return err
 	}
-	if version != schemaVersion {
+	if version < 2 || version > schemaVersion {
 		return fmt.Errorf("%w: version %d", ErrSchema, version)
 	}
 	id, _, cleanupID, box, err := readStorageBox(ctx, s.db, keys)
@@ -95,6 +100,7 @@ func (s *Store) unlockArchive(ctx context.Context, keys keystore.Store) error {
 	}
 	s.box = box
 	s.storageName = keyName(id)
+	a.version = version
 	return nil
 }
 

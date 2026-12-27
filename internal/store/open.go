@@ -41,6 +41,10 @@ type Store struct {
 	cleanupDB   *sql.DB
 	box         *seal.Box
 	storageName string
+	dir         string
+	stageMu     sync.RWMutex
+	stages      map[[32]byte]*os.File
+	closed      bool
 
 	inventoryMu sync.Mutex
 	inventory   Inventory
@@ -97,15 +101,33 @@ func open(ctx context.Context, dir string, keys keystore.Store, create bool) (*S
 		return nil, err
 	}
 	cleanupDB.SetMaxOpenConns(1)
-	s := &Store{db: db, cleanupDB: cleanupDB}
+	s := &Store{db: db, cleanupDB: cleanupDB, dir: dir}
 	if err := s.unlock(ctx, keys); err != nil {
+		s.Close()
+		return nil, err
+	}
+	if err := s.removeAbandonedStages(ctx); err != nil && !errors.Is(err, ErrCleanupPending) {
+		s.Close()
+		return nil, err
+	}
+	if err := s.removeOrphanBlocks(ctx); err != nil {
 		s.Close()
 		return nil, err
 	}
 	return s, nil
 }
 
-func (s *Store) Close() error { return errors.Join(s.cleanupDB.Close(), s.db.Close()) }
+func (s *Store) Close() error {
+	err := errors.Join(s.cleanupDB.Close(), s.db.Close())
+	s.stageMu.Lock()
+	defer s.stageMu.Unlock()
+	s.closed = true
+	for token, f := range s.stages {
+		err = errors.Join(err, f.Close())
+		delete(s.stages, token)
+	}
+	return err
+}
 
 // StorageCredential identifies the key checked on open, without exposing its
 // contents. A retired history keeps this credential. A discarded staging
@@ -274,7 +296,7 @@ func (s *Store) unlock(ctx context.Context, keys keystore.Store) error {
 		return err
 	}
 	if version != schemaVersion {
-		if err := migrate(ctx, s.db, version, id, check); err != nil {
+		if err := migrate(ctx, s.db, version, id, check, box); err != nil {
 			return err
 		}
 	}

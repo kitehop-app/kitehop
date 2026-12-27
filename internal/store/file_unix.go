@@ -3,6 +3,7 @@
 package store
 
 import (
+	"errors"
 	"os"
 	"syscall"
 
@@ -29,10 +30,38 @@ func syncDir(path string) error {
 }
 
 func lockFile(f *os.File) error {
+	return flock(f, unix.LOCK_EX)
+}
+
+func flock(f *os.File, flags int) error {
 	for {
-		err := unix.Flock(int(f.Fd()), unix.LOCK_EX)
+		err := unix.Flock(int(f.Fd()), flags)
 		if err != unix.EINTR {
 			return err
 		}
 	}
+}
+
+func tryStageLock(f *os.File, exclusive bool) (bool, error) {
+	mode := unix.LOCK_SH
+	if exclusive {
+		mode = unix.LOCK_EX
+	}
+	err := flock(f, mode|unix.LOCK_NB)
+	if err == unix.EWOULDBLOCK {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+func availableBytes(dir string) (uint64, error) {
+	var stat unix.Statfs_t
+	if err := unix.Statfs(dir, &stat); err != nil {
+		return 0, err
+	}
+	return blockSpace(uint64(stat.Bavail), uint64(stat.Blocks), allocationUnit(&stat))
+}
+
+func diskFull(err error) bool {
+	return errors.Is(err, unix.ENOSPC) || errors.Is(err, unix.EDQUOT)
 }
