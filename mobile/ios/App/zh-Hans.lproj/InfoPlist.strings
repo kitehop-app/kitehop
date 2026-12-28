@@ -1,2 +1,2 @@
-"CFBundleDisplayName" = "KiteHop 样例";
-"NSLocalNetworkUsageDescription" = "在局域网内查找运行 KiteHop 的电脑，并同步一条测试消息。";
+"CFBundleDisplayName" = "KiteHop";
+"NSLocalNetworkUsageDescription" = "在局域网内查找并配对你的设备，传递消息、照片和文件。";

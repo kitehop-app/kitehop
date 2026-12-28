@@ -1,2 +1,2 @@
-"CFBundleDisplayName" = "KiteHop Sample";
-"NSLocalNetworkUsageDescription" = "Find a computer running KiteHop and sync a test message over your local network.";
+"CFBundleDisplayName" = "KiteHop";
+"NSLocalNetworkUsageDescription" = "Find and pair your devices to share messages, photos and files over your local network.";

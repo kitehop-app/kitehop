@@ -1,47 +1,21 @@
 import SwiftUI
 
-@main
-struct KiteHopSample: App {
-    var body: some Scene {
-        WindowGroup { SampleView() }
-    }
-}
-
-private struct SampleView: View {
-    @Environment(\.scenePhase) private var phase
-    @StateObject private var model = SampleModel()
+struct DiagnosticsView: View {
+    @EnvironmentObject private var model: SampleModel
 
     var body: some View {
-        NavigationStack {
-            List {
-                if let problem = model.problem {
-                    Section { Label(problem, systemImage: "exclamationmark.triangle").foregroundStyle(.orange) }
-                }
-                if let status = model.status {
-                    identity(status)
-                    if status.grouped {
-                        messages(status)
-                        addressSection(paired: true)
-                    } else {
-                        pairing(status)
-                    }
-                } else {
-                    Section {
-                        Label("Sync a test message", systemImage: "iphone.and.arrow.forward")
-                            .font(.headline)
-                        Text("Open the local database, then find a computer running KiteHop on this network.")
-                        Button("Open local database") { model.perform(.open) }
-                    }
+        List {
+            if let status = model.status {
+                identity(status)
+                if status.grouped {
+                    messages(status)
+                    Section("Reconnect") { AddressForm(paired: true).buttonStyle(.borderless) }
                 }
             }
-            .disabled(model.busy)
-            .scrollDismissesKeyboard(.interactively)
-            .navigationTitle("KiteHop")
-            .toolbar { if model.busy { ProgressView() } }
         }
-        .opacity(phase == .active ? 1 : 0)
-        .onAppear { model.observe(phase) }
-        .onChange(of: phase) { model.observe($0) }
+        .disabled(model.busy)
+        .scrollDismissesKeyboard(.interactively)
+        .navigationTitle("Diagnostics")
     }
 
     @ViewBuilder private func identity(_ s: Snapshot) -> some View {
@@ -67,87 +41,6 @@ private struct SampleView: View {
                 LabeledContent("Previous port", value: String(check.previousPort))
                 if let id = check.messageID { identifier("Checked message ID", id) }
             }
-        }
-    }
-
-    @ViewBuilder private func pairing(_ s: Snapshot) -> some View {
-        if s.pairing {
-            Section("Pairing") {
-                if s.step == "connecting" {
-                    Label("Connecting…", systemImage: "network")
-                    Button("Cancel pairing", role: .cancel) { model.perform(.cancel) }
-                } else {
-                    Text(verbatim: s.code)
-                        .font(.system(.largeTitle, design: .monospaced).weight(.semibold))
-                        .tracking(4).privacySensitive()
-                    if s.step == "confirm" && !s.token.isEmpty {
-                        Text("Does the computer say the digits match?")
-                        Button("Yes, pair this device") { model.perform(.confirm(token: s.token, accept: true)) }
-                        Button("No, cancel pairing", role: .destructive) {
-                            model.perform(.confirm(token: s.token, accept: false))
-                        }
-                    } else {
-                        Text("Enter these six digits on the computer. Wait for it to confirm a match.")
-                        Button("Cancel pairing", role: .cancel) { model.perform(.cancel) }
-                    }
-                }
-            }
-        } else if s.pending {
-            Section("Pairing") {
-                if s.step == "waiting" && !s.error.isEmpty {
-                    switch s.error {
-                    case "storage": Text("Check local storage and Keychain access.")
-                    case "timeout": Text("The check timed out. Try checking again.")
-                    default: Text("Couldn’t check the pairing result. Try again.")
-                    }
-                }
-                Text("The result is pending. Keep the original computer online.")
-                Button("Check pairing result") { model.perform(.checkPairing(name: model.deviceName)) }
-            }
-        } else {
-            if s.step == "failed" {
-                Section { Text(pairingFailure(s.error)) }
-            }
-            addressSection(paired: false)
-        }
-    }
-
-    private func pairingFailure(_ code: String) -> LocalizedStringKey {
-        switch code {
-        case "canceled": return "Pairing canceled."
-        case "timeout": return "Pairing timed out. Start again with fresh digits."
-        case "storage": return "Check local storage and Keychain access."
-        case "not_committed": return "The computer did not finish pairing. Start again."
-        default: return "Could not pair. Check the address and run kitehop add again."
-        }
-    }
-
-    private func addressSection(paired: Bool) -> some View {
-        Section(LocalizedStringKey(paired ? "Reconnect" : "Pair with a computer")) {
-            if !paired {
-                Text("Run kitehop add on the computer. Select the address it shows or enter it below.")
-            }
-            if model.discoveryFailed || model.peerError {
-                Text("Discovery unavailable. Check Local Network permission or enter an address.")
-            }
-            ForEach(model.nearby, id: \.self) { address in
-                Button {
-                    model.address = address
-                } label: {
-                    HStack {
-                        Text(verbatim: address).font(.system(.body, design: .monospaced))
-                        Spacer()
-                        if address == model.target { Image(systemName: "checkmark") }
-                    }
-                }
-            }
-            Button("Scan again") { model.scan() }
-            TextField("Address and port", text: $model.address)
-                .keyboardType(.asciiCapable).autocorrectionDisabled().textInputAutocapitalization(.never)
-            Button(LocalizedStringKey(paired ? "Connect" : "Start pairing")) {
-                if paired { model.perform(.connect(model.target)) }
-                else { model.perform(.pair(address: model.target, name: model.deviceName)) }
-            }.disabled(model.target.isEmpty)
         }
     }
 

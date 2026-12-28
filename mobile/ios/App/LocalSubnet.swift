@@ -100,3 +100,20 @@ struct LocalSubnet {
         return (offset..<(offset + count)).map { $0 < raw.count ? raw[$0] : 0 }
     }
 }
+
+extension LocalSubnet {
+    static func addresses(port: Int) -> [String] {
+        guard (1...65535).contains(port) else { return [] }
+        return current().compactMap { net in
+            let bytes = net.address
+            if bytes.count == 4 {
+                return bytes.map(String.init).joined(separator: ".") + ":\(port)"
+            }
+            // A link-local IPv6 scope is only meaningful on this device.
+            guard bytes.count == 16, !(bytes[0] == 0xfe && bytes[1] & 0xc0 == 0x80) else { return nil }
+            var address = [CChar](repeating: 0, count: Int(INET6_ADDRSTRLEN))
+            guard inet_ntop(AF_INET6, bytes, &address, socklen_t(INET6_ADDRSTRLEN)) != nil else { return nil }
+            return "[\(String(cString: address))]:\(port)"
+        }
+    }
+}

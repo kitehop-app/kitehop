@@ -292,5 +292,6 @@ private actor FailingSampleStore: SampleStore {
     }
 
     func poll(peers: [String]) throws -> DeviceStore.Update { throw DeviceStore.Failure.storage }
+    func exchange(_ request: DeviceRequest) throws -> Data { throw DeviceStore.Failure.storage }
     func close() throws { closed.fulfill() }
 }

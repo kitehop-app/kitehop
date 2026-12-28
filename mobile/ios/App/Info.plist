@@ -5,7 +5,7 @@
     <key>CFBundleDevelopmentRegion</key>
     <string>en</string>
     <key>CFBundleDisplayName</key>
-    <string>KiteHop Sample</string>
+    <string>KiteHop</string>
     <key>CFBundleExecutable</key>
     <string>$(EXECUTABLE_NAME)</string>
     <key>CFBundleIdentifier</key>
@@ -23,7 +23,7 @@
         <string>_kitehop._tcp</string>
     </array>
     <key>NSLocalNetworkUsageDescription</key>
-    <string>Find a computer running KiteHop and sync a test message over your local network.</string>
+    <string>Find and pair your devices to share messages, photos and files over your local network.</string>
     <key>UILaunchScreen</key>
     <dict/>
     <key>UIApplicationSceneManifest</key>

@@ -23,7 +23,7 @@ struct Snapshot: Decodable, Equatable, Sendable {
     let messages: [SampleMessage]
 
     var pairing: Bool {
-        ["connecting", "code", "confirm"].contains(step)
+        ["connecting", "code", "confirm", "waiting_join", "digits", "matched"].contains(step)
     }
 
     // The bridge can truncate previews at 4096 UTF-8 bytes. A multibyte

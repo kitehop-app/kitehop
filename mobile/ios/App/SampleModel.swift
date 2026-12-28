@@ -20,7 +20,12 @@ private final class CloseTime {
 
 @MainActor
 final class SampleModel: ObservableObject {
-    @Published private(set) var status: Snapshot?
+    @Published private(set) var status: Snapshot? {
+        didSet { updateRelay() }
+    }
+    @Published private(set) var directory: ChatDirectory? { didSet { updateRelay() } }
+    @Published var drafts: [String: String] = [:]
+    @Published var actionError: LocalizedStringKey?
     @Published private(set) var nearby: [String] = []
     @Published private(set) var discoveryFailed = false
     @Published private(set) var peerError = false
@@ -28,14 +33,16 @@ final class SampleModel: ObservableObject {
     @Published private(set) var problem: LocalizedStringKey?
     @Published private(set) var sentID: String?
     @Published private(set) var check: ReopenCheck?
-    @Published var address = ""
     @Published var draft = ""
 
     private let store: any SampleStore
+    private let relay = ClipboardRelay(board: SystemBoard())
+    @Published private(set) var relayEnabled = false
     private let work = DeviceWork()
     private var polling: Task<Void, Never>?
     private let bonjour = Bonjour()
     private var revision = 0
+    private var readSession = 0
     private var foreground = false
     private var started = false
 
@@ -49,13 +56,13 @@ final class SampleModel: ObservableObject {
     }
 
     var deviceName: String { UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone" }
-    var target: String { address.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     deinit { polling?.cancel() }
 
     private func clearSession(resume: Bool) {
         started = resume
         status = nil
+        directory = nil
         check = nil
         sentID = nil
         peerError = false
@@ -66,6 +73,8 @@ final class SampleModel: ObservableObject {
         polling?.cancel()
         polling = nil
         foreground = phase == .active
+        if !foreground { readSession += 1 }
+        updateRelay()
         if phase == .background {
             let time = CloseTime()
             revision += 1
@@ -98,14 +107,31 @@ final class SampleModel: ObservableObject {
                 let update = try await store.poll(peers: nearby)
                 guard foreground, revision == expected else { return }
                 if update.snapshot != status { status = update.snapshot }
+                if let next = update.directory?.usingLocalModel(deviceName), next != directory { directory = next }
                 if peerError != update.peerError { peerError = update.peerError }
+            } catch is CancellationError {
+                return
             } catch {
-                guard revision == expected else { return }
+                guard foreground, revision == expected else { return }
                 problem = "Could not read the local database. Reopen it to retry."
                 clearSession(resume: false)
                 try? await store.close()
             }
         }.value
+    }
+
+    func setRelay(_ enabled: Bool) {
+        relayEnabled = enabled
+        UserDefaults.standard.set(enabled, forKey: "clipboardRelay")
+        updateRelay()
+    }
+
+    private func updateRelay() {
+        let enabled = foreground && relayEnabled && status?.grouped == true && directory?.status.removed == false
+        relay.update(id: enabled ? status?.id : nil, using: store) { [weak self] in
+            self?.setRelay(false)
+            self?.actionError = "Clipboard Relay stopped. Check permissions and try again."
+        }
     }
 
     func scan() {
@@ -121,9 +147,11 @@ final class SampleModel: ObservableObject {
         let restart: Bool
         switch action {
         case .open, .reopen:
+            readSession += 1
             started = true
             restart = true
             check = nil
+            relay.update(id: nil, using: store) {}
             bonjour.stop()
         default:
             restart = false
@@ -135,6 +163,7 @@ final class SampleModel: ObservableObject {
                 let update = try await store.run(action, peers: nearby)
                 guard revision == expected else { return }
                 status = update.snapshot
+                if let next = update.directory { directory = next.usingLocalModel(deviceName) }
                 if let id = update.sentID {
                     sentID = id
                     draft = ""
@@ -146,10 +175,14 @@ final class SampleModel: ObservableObject {
                 }
             } catch {
                 guard revision == expected else { return }
+                defer {
+                    if status != nil { actionError = problem }
+                }
                 switch error as? DeviceStore.Failure {
                 case .address:
                     problem = "Check the computer address and port."
                 case .stale:
+                    updateRelay()
                     problem = "This message is no longer available. Choose another."
                     scan()
                 default:
@@ -160,6 +193,50 @@ final class SampleModel: ObservableObject {
                     } else {
                         problem = "The operation failed. Check the connection and try again."
                     }
+                }
+            }
+        }
+    }
+}
+
+extension SampleModel {
+    func read<T: Decodable & Sendable>(_ type: T.Type, at path: String) async throws -> T {
+        let result = try await data(.api(path))
+        return try JSONDecoder.mobile().decode(T.self, from: result)
+    }
+
+    func data(_ request: DeviceRequest) async throws -> Data {
+        guard foreground, status != nil else { throw CancellationError() }
+        let expected = readSession
+        let response = try await store.exchange(request)
+        try Task.checkCancellation()
+        guard foreground, readSession == expected else { throw CancellationError() }
+        return response
+    }
+
+    func submit<T: Decodable & Sendable>(_ request: DeviceRequest, returning type: T.Type,
+                                         then complete: @escaping (T) -> Void) {
+        guard foreground, !busy, status != nil else { return }
+        busy = true
+        revision += 1
+        let expected = revision
+        work.enqueue { [self] in
+            guard revision == expected else { return }
+            defer { if revision == expected { busy = false } }
+            do {
+                let response = try await store.exchange(request)
+                let value = try JSONDecoder.mobile().decode(T.self, from: response)
+                guard revision == expected else { return }
+                // Once the write succeeds, a later refresh failure must not encourage a duplicate send.
+                if let updated = try? await store.poll(peers: nearby), revision == expected {
+                    status = updated.snapshot
+                    if let next = updated.directory { directory = next.usingLocalModel(deviceName) }
+                }
+                guard revision == expected else { return }
+                complete(value)
+            } catch {
+                if revision == expected {
+                    actionError = "The operation failed. Check the connection and try again."
                 }
             }
         }
