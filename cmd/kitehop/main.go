@@ -25,6 +25,7 @@ type command struct {
 	chat, op, label string
 	n               int
 	follow          bool
+	fullID          bool
 	archived        bool
 	abandon         bool
 }
@@ -61,6 +62,7 @@ func parse(args []string) (command, bool) {
 		}
 		flags.IntVar(&cmd.n, "n", -1, "")
 		flags.BoolVar(&cmd.follow, "f", false, "")
+		flags.BoolVar(&cmd.fullID, "full-id", false, "")
 		if flags.Parse(args) != nil || flags.NArg() != 0 {
 			return cmd, false
 		}

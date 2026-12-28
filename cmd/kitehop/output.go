@@ -42,6 +42,7 @@ func usage(w io.Writer) {
        kitehop fetch ID               Request a download by the ID in log
        kitehop save ID PATH           Save a downloaded file to a new path
        kitehop log [-n COUNT] [-f]    Show history, optionally follow new messages
+       kitehop log --full-id          Show all 64 characters of each message ID
        kitehop log --archived         Read old history kept on this computer
        kitehop copy                   Write the latest text to stdout
        kitehop delete ID              Delete by the ID shown in log
@@ -64,6 +65,7 @@ func usage(w io.Writer) {
       kitehop fetch 编号             用 log 显示的编号请求下载
       kitehop save 编号 路径         将已下载的文件另存为新文件
       kitehop log [-n 条数] [-f]     查看历史，-f 持续显示新消息
+      kitehop log --full-id          显示完整的 64 位消息编号
       kitehop log --archived         查看仅本机的历史（只读）
       kitehop copy                   输出最新一条文字
       kitehop delete 编号            用 log 显示的编号删除消息
