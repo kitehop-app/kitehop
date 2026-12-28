@@ -7,6 +7,7 @@ import (
 	"errors"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/kitehop-app/kitehop/internal/home"
@@ -248,16 +249,58 @@ func TestPromptKeepsTimeoutCause(t *testing.T) {
 	}
 }
 
+func TestWindowDeadlineStopsInput(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		u := user()
+		o := &Server{ui: u, until: time.Now().Add(300 * time.Millisecond)}
+		ctx, a, err := o.begin(t.Context())
+		must(t, err)
+		done := make(chan error, 1)
+		go func() {
+			_, err := prompt(ctx, &link.Session{}, u.Input)
+			done <- err
+		}()
+		await(t, u.entered)
+		time.Sleep(299 * time.Millisecond)
+		synctest.Wait()
+		if ctx.Err() != nil || len(u.cleared) != 0 {
+			t.Fatal("input stopped before the window expired")
+		}
+		time.Sleep(time.Millisecond)
+		synctest.Wait()
+		if !errors.Is(ctx.Err(), context.DeadlineExceeded) || len(u.cleared) != 1 {
+			t.Fatal("window deadline did not stop input")
+		}
+		wantCode(t, await(t, done), wire.Timeout)
+		o.finish(a)
+		_, _, err = o.begin(t.Context())
+		wantCode(t, err, wire.Busy)
+	})
+}
+
 func TestWindowExpiresAtPrompt(t *testing.T) {
 	d, n := fresh(t, "old"), fresh(t, "")
 	u := user()
 	u.show = func(string) {}
 	o, l := start(t, d, u)
+	// Deliver the timeout only once input is actually pending. TLS and the
+	// durable write before Input must not consume the prompt's time budget.
+	done := make(chan error, 1)
+	go func() { done <- Join(t.Context(), n.Home, l.addr, "new", u) }()
+	await(t, u.entered)
 	o.mu.Lock()
-	o.until = time.Now().Add(300 * time.Millisecond)
+	if o.active == nil {
+		o.mu.Unlock()
+		t.Fatal("no active attempt at input")
+	}
+	o.until = time.Now()
+	o.active.cancel(wire.Timeout)
 	o.mu.Unlock()
-	wantCode(t, Join(t.Context(), n.Home, l.addr, "new", u), wire.Timeout)
+	wantCode(t, await(t, done), wire.Timeout)
 	await(t, u.cleared)
+	if await(t, u.old).Status != DoNotConfirm || u.matched.Load() {
+		t.Fatal("expired input was accepted")
+	}
 	wantCode(t, dial(t.Context(), n.Key(), l, wire.Pair, nil, waitPacket), wire.Busy)
 	n.check(t, false, false, 0)
 }
