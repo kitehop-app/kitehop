@@ -60,10 +60,12 @@ export function Relay({notify}:{notify:(s:string)=>void}){
   const [error,setError]=useState<unknown>()
   const life=useLifetime()
   const imageDraft=typeof outgoing!=='string'
+  function focusDraft(){
+    const target=input.current??panel.current
+    target?.focus({preventScroll:true})
+  }
   useEffect(()=>{
-    if(!open||busy)return
-    const focus=incoming||imageDraft?panel.current:input.current
-    focus?.focus({preventScroll:true})
+    if(open&&!busy)focusDraft()
   },[open,busy,incoming,imageDraft])
   useLayoutEffect(()=>()=>read.current?.abort(),[])
   useEffect(()=>{
@@ -132,10 +134,13 @@ export function Relay({notify}:{notify:(s:string)=>void}){
     cancelRead()
     stage('')
     setError(undefined)
-    input.current?.focus()
+    focusDraft()
   }
   async function prepare(data?:DataTransfer){
     if(pending.current||life.current?.aborted)return
+    // A paste may start on a button that becomes disabled or disappears.
+    // Move focus before that transition, even for a same-kind replacement.
+    focusDraft()
     cancelRead()
     const ctl=read.current=new AbortController()
     const {signal}=ctl
@@ -145,7 +150,7 @@ export function Relay({notify}:{notify:(s:string)=>void}){
     const timeout=window.setTimeout(()=>{
       cancelRead()
       setError(Error(failure))
-      input.current?.focus()
+      focusDraft()
     },8000)
     signal.addEventListener('abort',()=>clearTimeout(timeout),{once:true})
     try{
@@ -156,7 +161,7 @@ export function Relay({notify}:{notify:(s:string)=>void}){
     }catch(err){
       if(!signal.aborted){
         setError(err instanceof Error&&['relay_large','relay_invalid'].includes(err.message)?err:Error(failure))
-        input.current?.focus()
+        focusDraft()
       }
     }finally{
       if(!signal.aborted)cancelRead()
@@ -247,7 +252,7 @@ export function Relay({notify}:{notify:(s:string)=>void}){
             <div className="relay-source-bar">
               <strong>{t('Content','接力内容')}</strong>
               {outgoing?<button type="button" disabled={busy} onClick={clear}>{t('Clear','清空')}</button>:
-                <button type="button" className="relay-read" disabled={busy||!!reading} onClick={()=>{input.current?.focus();void prepare()}}>
+                <button type="button" className="relay-read" disabled={busy||!!reading} onClick={()=>void prepare()}>
                   <Icon name="copy" size={16}/>{reading==='paste'?t('Preparing…','正在准备…'):reading?t('Reading…','正在读取…'):t('Read clipboard','读取剪贴板')}
                 </button>}
             </div>
@@ -259,7 +264,7 @@ export function Relay({notify}:{notify:(s:string)=>void}){
           {warning}
           <h3>{t('Send to','发送到')}</h3>
           <div className="relay-targets">
-            {options.map(({peer,route,key})=><button key={key} disabled={busy} aria-pressed={key===selection} onClick={()=>{select(key);if(!outgoing)input.current?.focus()}}>
+            {options.map(({peer,route,key})=><button key={key} disabled={busy} aria-pressed={key===selection} onClick={()=>{select(key);if(!outgoing)focusDraft()}}>
               <Icon name="desktop"/><span><bdi>{peer.name}</bdi><small>{route.name||t('My devices','我的设备')} · {peer.id.slice(0,10)}</small></span>
               {key===selection&&<Icon name="check"/>}
             </button>)}

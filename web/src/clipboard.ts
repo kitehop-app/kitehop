@@ -39,18 +39,17 @@ export async function readClipboard(signal?:AbortSignal){
   if(navigator.clipboard?.read){
     const items=await navigator.clipboard.read()
     signal?.throwIfAborted()
-    for(const item of items){
-      if(item.types.includes('image/png'))return packImage(await item.getType('image/png'),signal)
-      if(item.types.includes('text/plain')){
-        const blob=await item.getType('text/plain')
-        signal?.throwIfAborted()
-        if(blob.size>maxText)throw Error('relay_large')
-        const text=await blob.text()
-        signal?.throwIfAborted()
-        return packText(text)
-      }
-    }
-    throw Error('relay_invalid')
+    const images=items.filter(item=>item.types.includes('image/png'))
+    if(images.length>1)throw Error('relay_invalid')
+    if(images.length===1)return packImage(await images[0].getType('image/png'),signal)
+    const item=items.find(item=>item.types.includes('text/plain'))
+    if(!item)throw Error('relay_invalid')
+    const blob=await item.getType('text/plain')
+    signal?.throwIfAborted()
+    if(blob.size>maxText)throw Error('relay_large')
+    const text=await blob.text()
+    signal?.throwIfAborted()
+    return packText(text)
   }
   if(navigator.clipboard?.readText){
     const text=await navigator.clipboard.readText()

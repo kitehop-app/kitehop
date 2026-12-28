@@ -73,3 +73,11 @@ test('cancellation stops processing late text and image representations',async t
     assert.equal(decoded,false)
   }
 })
+
+test('multiple clipboard images are rejected before loading any content',async t=>{
+  const old=Object.getOwnPropertyDescriptor(navigator,'clipboard')
+  const item={types:['image/png'],getType:async()=>assert.fail('ambiguous image read')}
+  Object.defineProperty(navigator,'clipboard',{configurable:true,value:{read:async()=>[item,item]}})
+  t.after(()=>{if(old)Object.defineProperty(navigator,'clipboard',old);else delete navigator.clipboard})
+  await assert.rejects(readClipboard(),/relay_invalid/)
+})
