@@ -18,13 +18,16 @@ import (
 var errFullscreen = errors.New("exit fullscreen before capture")
 
 type shotHost struct {
-	dispatch func(func())
-	window   func() application.Window
-	screens  func() []*application.Screen
-	closed   <-chan struct{}
-	settle   time.Duration
-	take     func(context.Context, []capture.Display) (*capture.Frame, error)
-	present  func(application.Window, capture.Display) (func(), error)
+	dispatch  func(func())
+	window    func() application.Window
+	matches   func(application.Window, bool) bool
+	worker    *sync.Mutex
+	preflight func() error
+	screens   func() []*application.Screen
+	closed    <-chan struct{}
+	settle    time.Duration
+	take      func(context.Context, []capture.Display) (*capture.Frame, error)
+	present   func(application.Window, capture.Display) (func(), error)
 }
 
 func (w *shell) shotHost(v *view) shotHost {
@@ -37,11 +40,14 @@ func (w *shell) shotHost(v *view) shotHost {
 			}
 			return win
 		},
-		screens: w.app.Screen.GetAll,
-		closed:  v.closed,
-		settle:  90 * time.Millisecond,
-		take:    capture.Take,
-		present: presentOnDisplay,
+		screens:   w.app.Screen.GetAll,
+		matches:   shotWindowMatches,
+		worker:    &w.shotWorker,
+		preflight: capture.Preflight,
+		closed:    v.closed,
+		settle:    90 * time.Millisecond,
+		take:      capture.Take,
+		present:   presentOnDisplay,
 	}
 }
 
@@ -135,21 +141,68 @@ func (l *shotLease) release() {
 	l.dispatch(l.restore)
 }
 
-func (h shotHost) snapshot(ctx context.Context) (*capture.Frame, error) {
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
+// Check both signals synchronously before reserving the shared native worker.
+// A closed view must not delay a new window's first screenshot.
+func (h shotHost) stopped(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	select {
+	case <-h.closed:
+		return context.Canceled
+	default:
+		return nil
+	}
+}
+
+// A system call may outlive cancellation. Only the request owns the window
+// lease. A late worker can neither touch it nor overlap a retry in a new view.
+func (h shotHost) native(ctx context.Context, call func() (*capture.Frame, error)) (*capture.Frame, error) {
+	if err := h.stopped(ctx); err != nil {
+		return nil, err
+	}
+	if !h.worker.TryLock() {
+		return nil, capture.ErrUnavailable
+	}
+	type result struct {
+		frame *capture.Frame
+		err   error
+	}
+	done := make(chan result, 1)
 	go func() {
-		select {
-		case <-h.closed:
-			cancel()
-		case <-ctx.Done():
+		var r result
+		if r.err = h.stopped(ctx); r.err == nil {
+			r.frame, r.err = call()
 		}
+		h.worker.Unlock()
+		done <- r
 	}()
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-h.closed:
+		return nil, context.Canceled
+	case r := <-done:
+		if err := h.stopped(ctx); err != nil {
+			return nil, err
+		}
+		return r.frame, r.err
+	}
+}
+
+func (h shotHost) snapshot(ctx context.Context) (*capture.Frame, error) {
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	if _, err := h.native(ctx, func() (*capture.Frame, error) {
+		return nil, h.preflight()
+	}); err != nil {
+		return nil, err
+	}
 	l := &shotLease{shotHost: h}
 	defer l.release()
 	var displays []capture.Display
 	err := l.onWindow(ctx, func(win application.Window) error {
-		if !win.IsVisible() || win.IsMinimised() {
+		if !h.matches(win, true) || win.IsMinimised() {
 			return capture.ErrUnavailable
 		}
 		// Hiding a fullscreen Space or GTK surface can asynchronously
@@ -164,7 +217,7 @@ func (h shotHost) snapshot(ctx context.Context) (*capture.Frame, error) {
 		}
 		focused := win.IsFocused()
 		l.undo = func() {
-			if win.IsVisible() || win.IsMinimised() {
+			if !h.matches(win, false) || win.IsMinimised() {
 				return
 			}
 			win.Show()
@@ -182,10 +235,12 @@ func (h shotHost) snapshot(ctx context.Context) (*capture.Frame, error) {
 	select {
 	case <-ctx.Done():
 		return nil, ctx.Err()
+	case <-h.closed:
+		return nil, context.Canceled
 	case <-time.After(h.settle):
 	}
 	hidden := func(win application.Window) error {
-		if win.IsVisible() || win.IsMinimised() {
+		if !h.matches(win, false) || win.IsMinimised() {
 			return capture.ErrUnavailable
 		}
 		return nil
@@ -193,7 +248,9 @@ func (h shotHost) snapshot(ctx context.Context) (*capture.Frame, error) {
 	if err := l.onWindow(ctx, hidden); err != nil {
 		return nil, err
 	}
-	f, err := h.take(ctx, displays)
+	f, err := h.native(ctx, func() (*capture.Frame, error) {
+		return h.take(ctx, displays)
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -211,7 +268,7 @@ func (h shotHost) snapshot(ctx context.Context) (*capture.Frame, error) {
 func (h shotHost) enter(ctx context.Context, screen capture.Display) (func(), error) {
 	l := &shotLease{shotHost: h}
 	err := l.onWindow(ctx, func(win application.Window) error {
-		if !win.IsVisible() || win.IsMinimised() {
+		if !h.matches(win, true) || win.IsMinimised() {
 			return capture.ErrUnavailable
 		}
 		if runtime.GOOS != "windows" && win.IsFullscreen() {

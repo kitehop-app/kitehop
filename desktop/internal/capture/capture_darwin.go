@@ -20,6 +20,15 @@ import (
 // an explicit permission request. Take never calls this function.
 func RequestPermission() bool { return bool(C.kh_permission(true)) }
 
+// Preflight checks access before the caller hides its window. Take checks
+// again in case access changed and never requests permission.
+func Preflight() error {
+	if !bool(C.kh_permission(false)) {
+		return ErrPermission
+	}
+	return nil
+}
+
 func take(ctx context.Context, screens []Display) (*Frame, error) {
 	var x, y C.int
 	switch C.kh_pointer(&x, &y) {
@@ -42,6 +51,9 @@ func take(ctx context.Context, screens []Display) (*Frame, error) {
 	}
 	b := d.Bounds
 	rect := C.KHRect{x: C.int(b.Min.X), y: C.int(b.Min.Y), w: C.int(b.Dx()), h: C.int(b.Dy())}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	request := C.kh_begin(C.uint32_t(id), rect, C.int(w), C.int(h))
 	if request == nil {
 		return nil, ErrUnavailable

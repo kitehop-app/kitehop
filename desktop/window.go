@@ -32,13 +32,14 @@ func (v *view) close() {
 }
 
 type shell struct {
-	app      *application.App
-	dir      string
-	assets   fs.FS
-	current  atomic.Pointer[view]
-	opened   atomic.Uint64
-	requests chan struct{}
-	smoke    chan opened
+	app        *application.App
+	dir        string
+	assets     fs.FS
+	current    atomic.Pointer[view]
+	shotWorker sync.Mutex
+	opened     atomic.Uint64
+	requests   chan struct{}
+	smoke      chan opened
 }
 
 func (w *shell) show() {
