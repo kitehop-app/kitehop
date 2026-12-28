@@ -3,12 +3,20 @@ name: Android sample
 on:
   pull_request:
     paths:
+      - 'go.mod'
+      - 'go.sum'
+      - 'internal/home/**'
       - 'internal/store/**'
       - 'mobile/android/**'
       - 'mobile/core/**'
       - 'mobile/bind.sh'
       - '.github/workflows/android-sample.yml'
   workflow_dispatch:
+    inputs:
+      apk_recipient:
+        description: 'Optional public age recipient (age1...) for an encrypted APK. Never enter a private key.'
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -76,8 +84,29 @@ jobs:
           adb install "$RUNNER_TEMP/KiteHopSample.apk"
           adb install mobile/android/build/outputs/apk/androidTest/debug/*.apk
           go test -tags kitehop_emulator -count=1 -timeout 3m -run '^TestAndroidEmulator' -v ./mobile/core
+      - name: Encrypt the tested APK for the requested recipient
+        if: github.event_name == 'workflow_dispatch' && inputs.apk_recipient != ''
+        env:
+          RECIPIENT: ${{ inputs.apk_recipient }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$RECIPIENT" =~ ^age1[a-z0-9]+$ ]]; then
+            echo "Provide the public recipient from age-keygen." >&2
+            exit 1
+          fi
+          cd "$RUNNER_TEMP"
+          go run filippo.io/age/cmd/age@v1.4.0 -r "$RECIPIENT" -o KiteHopSample.apk.age KiteHopSample.apk
+          sha256sum KiteHopSample.apk
+      - name: Keep the encrypted APK for one day
+        if: github.event_name == 'workflow_dispatch' && inputs.apk_recipient != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-device-sample-encrypted
+          path: ${{ runner.temp }}/KiteHopSample.apk.age
+          if-no-files-found: error
+          retention-days: 1
       - name: Keep a short-lived debug APK for device testing
-        if: github.event.repository.private && (github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository)
+        if: github.event.repository.private && inputs.apk_recipient == '' && (github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository)
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: android-device-sample
