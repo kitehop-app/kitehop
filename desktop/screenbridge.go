@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 	"time"
 
 	"github.com/kitehop-app/kitehop/desktop/internal/capture"
@@ -29,7 +30,7 @@ func screenError(err error) error {
 // Only an explicit permission action can prompt or open System Settings.
 // The OS may wait on the user. Never block the UI thread or follow a stale
 // permission request into a different window.
-func (h shotHost) requestAccess(ctx context.Context, prompt func() bool, guide func(application.Window)) bool {
+func (h shotHost) requestAccess(ctx context.Context, prompt func() bool, guide func(application.Window) bool) (bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
 	_, err := h.native(ctx, func() (*capture.Frame, error) {
@@ -38,26 +39,40 @@ func (h shotHost) requestAccess(ctx context.Context, prompt func() bool, guide f
 		}
 		return nil, nil
 	})
-	if errors.Is(err, capture.ErrPermission) {
-		l := &shotLease{shotHost: h}
-		_ = l.onWindow(ctx, func(win application.Window) error {
-			if h.matches(win, true) && !win.IsMinimised() {
-				guide(win)
-			}
-			return nil
-		})
+	if !errors.Is(err, capture.ErrPermission) {
+		return err == nil, err
 	}
-	return err == nil
+	l := &shotLease{shotHost: h}
+	err = l.onWindow(ctx, func(win application.Window) error {
+		if !h.matches(win, true) || win.IsMinimised() || !guide(win) {
+			return capture.ErrUnavailable
+		}
+		return nil
+	})
+	return false, err
 }
 
 func (w *shell) screenBridge(v *view) *browser.CaptureBridge {
+	// Cancel can arrive while macOS is prompting, before the guide has
+	// attached to Settings. Retire the pending request as well as the panel.
+	var generation atomic.Uint64
 	return &browser.CaptureBridge{
-		Permission: func(ctx context.Context) bool {
+		Permission: func(ctx context.Context) (bool, error) {
+			id := generation.Add(1)
 			if ctx.Err() != nil || w.current.Load() != v {
-				return false
+				return false, context.Canceled
 			}
-			return w.shotHost(v).requestAccess(ctx, capture.RequestPermission, func(win application.Window) {
-				screenguide.Open(win.NativeWindow(), zh.Load())
+			return w.shotHost(v).requestAccess(ctx, capture.RequestPermission, func(win application.Window) bool {
+				return generation.Load() == id && screenguide.Open(win.NativeWindow(), zh.Load())
+			})
+		},
+		DismissGuide: func() {
+			id := generation.Add(1)
+			h := w.shotHost(v)
+			h.dispatch(func() {
+				if win := h.window(); win != nil && id == generation.Load() {
+					h.dismissGuide(win)
+				}
 			})
 		},
 		Take: func(ctx context.Context, includeApp bool) (*browser.CapturedImage, error) {

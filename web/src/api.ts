@@ -260,7 +260,7 @@ export async function supportsChats(signal:AbortSignal) {
 export function canCapture(){return sessionStorage.getItem('kitehop.capture')==='1'}
 
 // Native operations are window-bound and never reach a peer or chat route.
-export async function screenRequest(verb:''|'with-app'|'present'|'permission'|'save'|'close',signal:AbortSignal,token='',image?:Blob){
+export async function screenRequest(verb:''|'with-app'|'present'|'permission'|'dismiss'|'save'|'close',signal:AbortSignal,token='',image?:Blob){
   const response=await fetch('/api/capture'+(verb?'/'+verb:''),{
     method:'POST',signal,cache:'no-store',redirect:'error',credentials:'same-origin',
     headers:{'X-KiteHop':key,'Content-Type':image?'image/png':'application/json',

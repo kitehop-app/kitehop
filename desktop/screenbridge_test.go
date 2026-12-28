@@ -26,19 +26,19 @@ func TestScreenBridge(t *testing.T) {
 	app := &shell{}
 	v := &view{}
 	b := app.screenBridge(v)
-	if b.Permission(t.Context()) {
+	if ok, err := b.Permission(t.Context()); ok || err == nil {
 		t.Fatal("stale view")
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	app.current.Store(v)
-	if b.Permission(ctx) {
+	if ok, err := b.Permission(ctx); ok || err == nil {
 		t.Fatal("canceled request")
 	}
 }
 
 func TestShotPermissionGuide(t *testing.T) {
-	for _, state := range []string{"denied", "granted", "canceled", "minimized", "closed"} {
+	for _, state := range []string{"denied", "granted", "canceled", "minimized", "closed", "busy", "failed"} {
 		t.Run(state, func(t *testing.T) {
 			h, w, _ := shotFixture(t)
 			ctx, cancel := context.WithCancel(t.Context())
@@ -46,7 +46,11 @@ func TestShotPermissionGuide(t *testing.T) {
 			shown := false
 			closed := make(chan struct{})
 			h.closed = closed
-			ok := h.requestAccess(ctx, func() bool {
+			if state == "busy" {
+				h.worker.Lock()
+				defer h.worker.Unlock()
+			}
+			ok, err := h.requestAccess(ctx, func() bool {
 				switch state {
 				case "canceled":
 					cancel()
@@ -56,12 +60,19 @@ func TestShotPermissionGuide(t *testing.T) {
 					w.minimised = true
 				}
 				return state == "granted"
-			}, func(win application.Window) {
+			}, func(win application.Window) bool {
 				if win != w || shown {
 					t.Fatal("wrong guide owner")
 				}
+				if state == "failed" {
+					return false
+				}
 				shown = true
+				return true
 			})
+			if (err == nil) != (state == "granted" || state == "denied") {
+				t.Fatal("unexpected guide result", err)
+			}
 			if ok != (state == "granted") || shown != (state == "denied") || w.hides != 0 {
 				t.Fatalf("granted=%v guide=%v hides=%d", ok, shown, w.hides)
 			}

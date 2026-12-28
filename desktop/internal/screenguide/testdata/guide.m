@@ -37,6 +37,12 @@ int main(void) {
         assert(NSMinY(top) > 540);
         NSRect fallback = guideRect(screen, screen, size);
         assert(NSContainsRect(screen, fallback) && NSMaxX(fallback) < NSMidX(screen));
+        NSRect work = NSInsetRect(screen, 12, 12);
+        for (NSValue *v in @[[NSValue valueWithRect:NSMakeRect(50, 100, 790, 600)],
+                             [NSValue valueWithRect:NSMakeRect(-1370, 1150, 1280, 600)],
+                             [NSValue valueWithRect:NSMakeRect(-1370, -700, 1280, 600)]]) {
+            assert(NSContainsRect(work, guideRect(v.rectValue, screen, size)));
+        }
         assert(NSIsEmptyRect(guideRect(screen, NSZeroRect, size)));
     }
 }

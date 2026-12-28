@@ -44,7 +44,9 @@ static NSRect guideRect(NSRect settings, NSRect visible, NSSize size) {
             }
         }
     }
-    return NSMakeRect(MAX(NSMinX(work), x), y, size.width, size.height);
+    x = MIN(NSMaxX(work) - size.width, MAX(NSMinX(work), x));
+    y = MIN(NSMaxY(work) - size.height, MAX(NSMinY(work), y));
+    return NSMakeRect(x, y, size.width, size.height);
 }
 
 @interface KHScreenGuide : NSPanel
@@ -135,7 +137,9 @@ static KHScreenGuide *currentGuide;
     NSWindow *owner = self.owner;
     [self close];
     if (owner.visible) {
-        [NSApp activate];
+        // The button is in a nonactivating panel. Only this explicit
+        // action should bring the app in front of System Settings.
+        [NSApp activateIgnoringOtherApps:YES];
         [owner makeKeyAndOrderFront:nil];
     }
 }

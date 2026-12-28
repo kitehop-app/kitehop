@@ -35,7 +35,7 @@ func newCaptureFixture(t *testing.T, choose SaveDialog, change func(*CaptureBrid
 	t.Helper()
 	f := &captureFixture{restore: make(chan struct{}, 4)}
 	bridge := &CaptureBridge{
-		Permission: func(context.Context) bool { f.permissions.Add(1); return true },
+		Permission: func(context.Context) (bool, error) { f.permissions.Add(1); return true, nil },
 		Take: func(context.Context, bool) (*CapturedImage, error) {
 			f.takes.Add(1)
 			img := image.NewRGBA(image.Rect(0, 0, 32, 24))
@@ -240,6 +240,54 @@ func TestCaptureHandoffRetiresBeforeReuse(t *testing.T) {
 	}
 }
 
+func TestPermissionDismissDuringPrompt(t *testing.T) {
+	started := make(chan struct{})
+	done := make(chan struct{})
+	var dismissed atomic.Int32
+	f := newCaptureFixture(t, nil, func(b *CaptureBridge) {
+		b.Permission = func(ctx context.Context) (bool, error) {
+			close(started)
+			select {
+			case <-done:
+			case <-ctx.Done():
+			}
+			return false, errors.New("platform unavailable")
+		}
+		b.DismissGuide = func() {
+			if dismissed.Add(1) == 1 {
+				close(done)
+			}
+		}
+	})
+	perform(t, request(t, f.Server, "POST", shotPath+"/dismiss", "{}", nil), 403)
+	f.post(t, "/dismiss", `{"extra":"field"}`, 400)
+	if dismissed.Load() != 0 {
+		t.Fatal("dismissed without a valid request")
+	}
+	req := request(t, f.Server, "POST", shotPath+"/permission", "{}", f.auth)
+	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
+	defer cancel()
+	finished := make(chan int, 1)
+	go func() {
+		res, err := http.DefaultClient.Do(req.WithContext(ctx))
+		if err != nil {
+			finished <- 0
+			return
+		}
+		res.Body.Close()
+		finished <- res.StatusCode
+	}()
+	select {
+	case <-started:
+	case <-ctx.Done():
+		t.Fatal("prompt did not start")
+	}
+	f.post(t, "/dismiss", "{}", 200)
+	if <-finished != 503 || dismissed.Load() != 1 || f.takes.Load() != 0 {
+		t.Fatal("unexpected permission result")
+	}
+}
+
 func TestCaptureAuthorizationAndIsolation(t *testing.T) {
 	f := newCaptureFixture(t, nil, nil)
 	ordinary := window(t, t.Context(), t.TempDir())
@@ -257,7 +305,7 @@ func TestCaptureAuthorizationAndIsolation(t *testing.T) {
 	forged.Header.Set("Origin", "http://127.0.0.1:1")
 	perform(t, forged, 403)
 	// Capture belongs to a native window, never to a single chat.
-	for _, suffix := range []string{"", "/with-app", "/permission", "/present", "/save", "/close"} {
+	for _, suffix := range []string{"", "/with-app", "/permission", "/dismiss", "/present", "/save", "/close"} {
 		path := "/api/chats/" + strings.Repeat("c", 32) + "/capture" + suffix
 		perform(t, request(t, f.Server, "POST", path, "{}", f.auth), 404)
 	}

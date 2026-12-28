@@ -20,8 +20,9 @@ import (
 // CaptureBridge is available only in a native window. Raw images are not
 // routed to the device API, staged as files, or retained for later downloads.
 type CaptureBridge struct {
-	Take       func(ctx context.Context, includeApp bool) (*CapturedImage, error)
-	Permission func(context.Context) bool
+	Take         func(ctx context.Context, includeApp bool) (*CapturedImage, error)
+	Permission   func(context.Context) (bool, error)
+	DismissGuide func()
 }
 
 type CapturedImage struct {
@@ -139,7 +140,7 @@ func (s *Server) captureRequest(w http.ResponseWriter, r *http.Request, path str
 		return
 	}
 	tokenRequest := path == "/capture/present" || path == "/capture/close"
-	if path != "/capture" && path != "/capture/with-app" && path != "/capture/permission" && !tokenRequest {
+	if path != "/capture" && path != "/capture/with-app" && path != "/capture/permission" && path != "/capture/dismiss" && !tokenRequest {
 		fail(w, 404, "not_found")
 		return
 	}
@@ -153,6 +154,11 @@ func (s *Server) captureRequest(w http.ResponseWriter, r *http.Request, path str
 	}
 	w.Header().Set("Content-Type", "application/json")
 	switch path {
+	case "/capture/dismiss":
+		if b.DismissGuide != nil {
+			b.DismissGuide()
+		}
+		io.WriteString(w, `{"ok":true}`)
 	case "/capture/present":
 		s.presentCapture(w, r, payload["token"])
 	case "/capture/close":
@@ -176,7 +182,15 @@ func (s *Server) captureRequest(w http.ResponseWriter, r *http.Request, path str
 		}
 		if path == "/capture/permission" {
 			defer s.releaseCapture(c)
-			granted := b.Permission != nil && b.Permission(r.Context())
+			if b.Permission == nil {
+				fail(w, 503, "capture_unavailable")
+				return
+			}
+			granted, err := b.Permission(r.Context())
+			if err != nil {
+				captureError(w, err)
+				return
+			}
 			json.NewEncoder(w).Encode(map[string]bool{"granted": granted})
 			return
 		}

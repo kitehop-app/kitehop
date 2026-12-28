@@ -122,10 +122,17 @@ function Session({mode,attach,close}:{mode:Mode,attach:(image:File)=>void,close:
   const t=useT()
   const zh=useContext(Language)
   const access=useRef<AbortController|null>(null)
+  const guideRequested=useRef(false)
+  function dismissGuide(){
+    if(!guideRequested.current)return
+    guideRequested.current=false
+    const dismiss=screenRequest('dismiss',AbortSignal.timeout(3000)).catch(()=>{})
+    restored=Promise.all([restored,dismiss]).then(()=>{})
+  }
   useLayoutEffect(()=>{
     const el=ref.current!
     el.showModal()
-    return ()=>{access.current?.abort();el.close()}
+    return ()=>{access.current?.abort();dismissGuide();el.close()}
   },[])
   useLayoutEffect(()=>{
     const ctl=new AbortController()
@@ -222,6 +229,7 @@ function Session({mode,attach,close}:{mode:Mode,attach:(image:File)=>void,close:
   async function permission(){
     if(access.current)return
     const ctl=access.current=new AbortController()
+    guideRequested.current=true
     ask(true)
     try{
       const signal=AbortSignal.any([ctl.signal,AbortSignal.timeout(60000)])
@@ -231,7 +239,10 @@ function Session({mode,attach,close}:{mode:Mode,attach:(image:File)=>void,close:
       // because the OS indicated that access was granted.
       fail(result?.granted===true?'allowed':result?.granted===false?'settings':'capture_unavailable')
     }catch(err){
-      if(!ctl.signal.aborted)fail(err instanceof Error&&err.message||'capture_unavailable')
+      if(!ctl.signal.aborted){
+        dismissGuide()
+        fail(err instanceof Error&&err.message==='capture_busy'?'capture_busy':'settings_failed')
+      }
     }finally{
       access.current=null
       if(!ctl.signal.aborted)ask(false)
@@ -274,7 +285,7 @@ function Session({mode,attach,close}:{mode:Mode,attach:(image:File)=>void,close:
     }
     if(!signal.aborted)close()
   }
-  const permissionPage=problem==='capture_permission'||problem==='settings'||problem==='allowed'
+  const permissionPage=problem==='capture_permission'||problem==='settings'||problem==='settings_failed'||problem==='allowed'
   const followUp=problem!=='capture_permission'||attempt>0
   const primary=useRef<HTMLButtonElement>(null)
   useLayoutEffect(()=>{
@@ -289,6 +300,7 @@ function Session({mode,attach,close}:{mode:Mode,attach:(image:File)=>void,close:
     <div role="status">
       {problem==='allowed'?<p>{t('Bring what you want to capture into view, then continue.','准备好要截取的画面，再点「继续截图」。')}</p>:
         <>
+          {problem==='settings_failed'&&<p className="permission-warning">{t('Couldn’t open the permission page. Try again or follow these steps in System Settings.','未能打开权限页。可以重试，或按下面的路径手动设置。')}</p>}
           {!followUp&&<p>{t('macOS requires screen recording access for screenshots. KiteHop takes a single image when you ask and never records audio.','macOS 要求先开启录屏权限。KiteHop 只在你主动截图时截取一张图片，不会录音。')}</p>}
           <p>{t('In Privacy & Security → Screen & System Audio Recording, turn on ','在「隐私与安全」→「录屏与系统录音」里，打开 ')}<strong>KiteHop</strong>{t('.',' 旁的开关。')}</p>
           {followUp&&<p>{t('If KiteHop is missing, click + to add it. If macOS asks you to quit and reopen KiteHop, do that before trying again.','列表里没有 KiteHop？点「＋」添加应用。如果系统提示退出并重新打开，请重开 KiteHop 后再试。')}</p>}
@@ -299,7 +311,7 @@ function Session({mode,attach,close}:{mode:Mode,attach:(image:File)=>void,close:
       <button type="button" className="quiet" onClick={close}>{t('Cancel','取消')}</button>
       {followUp&&problem!=='allowed'&&<button type="button" className="button" disabled={asking} onClick={()=>void permission()}>{settings}</button>}
       <button type="button" ref={primary} className="button primary" disabled={asking} onClick={()=>{
-        if(followUp){fail('');retry(n=>n+1)}else void permission()
+        if(followUp){dismissGuide();fail('');retry(n=>n+1)}else void permission()
       }}>{followUp?t('Continue screenshot','继续截图'):settings}</button>
     </footer>
   </>
