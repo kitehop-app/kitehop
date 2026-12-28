@@ -197,11 +197,17 @@ article.grouped { padding-top:2px }
 
 /* Share the existing header with the window buttons. With open tabs the
    tab row owns the right edge, even when the conversation is underneath. */
-.windows { --caption-width:138px }
+.conversation-tools { display:contents }
+.windows { --caption-width:138px; --caption-height:34px }
 .windows main:not(:has(.tab-row)) .top { padding-right:calc(var(--caption-width) + 16px) }
+.windows main:not(:has(.tab-row)) .conversation .top { position:relative; min-height:78px }
+.windows main:not(:has(.tab-row)) .conversation-tools {
+  position:absolute; top:calc(var(--caption-height) + 5px); right:0; width:var(--caption-width);
+  display:flex; justify-content:center; gap:12px;
+}
 .windows .tab-row { padding-right:calc(var(--caption-width) + 34px) }
 .caption { position:fixed; top:0; right:0; z-index:2; display:flex; width:var(--caption-width) }
-.caption button { width:33.333%; height:34px; border-radius:0; color:var(--ink) }
+.caption button { width:33.333%; height:var(--caption-height); border-radius:0; color:var(--ink) }
 .caption svg { width:12px; height:12px; stroke:currentColor; fill:none }
 .caption button:last-child:hover { background:#c42b1c; color:white }
 .caption button:focus-visible { outline-offset:-3px }

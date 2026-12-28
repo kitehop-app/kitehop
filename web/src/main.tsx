@@ -197,8 +197,10 @@ function App({systemZh,setLanguage}:{systemZh:boolean,setLanguage:(value:Prefere
             <h1>{archive?archiveLabel:library?t('Files','文件'):t('My devices','我的设备')}</h1>}
           <button className="connection" disabled={!s} title={t('Devices','设备')} onClick={()=>setDevices(true)}>{activity}</button>
         </div>
-        {(ready || archive) && <button className="icon search-toggle" title={t('Search messages','搜索消息')} onClick={()=>setQuery(query===undefined?'':undefined)}><Icon name="search" size={20}/></button>}
-        {canAdd && <button className="icon" title={addLabel} onClick={()=>open('add')}><Icon name="plus" size={21}/></button>}
+        <div className="conversation-tools">
+          {(ready || archive) && <button className="icon search-toggle" title={t('Search messages','搜索消息')} onClick={()=>setQuery(query===undefined?'':undefined)}><Icon name="search" size={20}/></button>}
+          {canAdd && <button className="icon" title={addLabel} onClick={()=>open('add')}><Icon name="plus" size={21}/></button>}
+        </div>
       </header>
       {query!==undefined && <div className="search"><input autoFocus value={query} onChange={e=>setQuery(e.target.value)} type="search" placeholder={t('Search messages','搜索消息')} aria-label={t('Search messages','搜索消息')}/><button className="icon" onClick={()=>setQuery(undefined)} title={t('Close search','关闭搜索')}><Icon name="close"/></button></div>}
       {error ? <div className="center" role="alert"><Logo/><h2>{t('Connection interrupted','连接中断')}</h2><p>{describe(error,t)}</p><button className="button" onClick={()=>refresh(v=>v+1)}>{t('Retry','重试')}</button></div> :
