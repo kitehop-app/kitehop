@@ -8,11 +8,14 @@ import android.os.SystemClock
 import core.Core
 import core.Device
 import java.io.File
+import java.net.InetSocketAddress
+import java.net.Socket
 import java.security.KeyStore
 import java.util.UUID
 
 class NativeStorageTest : Instrumentation() {
     private var desktopPort: Int? = null
+    private var stopPort = 0
     private var stage = "configuration"
         set(value) {
             field = value
@@ -22,6 +25,7 @@ class NativeStorageTest : Instrumentation() {
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
         if (arguments?.containsKey("khDesktopPort") == true) {
+            stopPort = arguments.getString("khStopPort")?.toIntOrNull() ?: 0
             desktopPort = arguments.getString("khDesktopPort")
                 ?.takeIf { it.matches(Regex("[0-9]{1,5}")) }?.toIntOrNull() ?: 0
         }
@@ -34,7 +38,7 @@ class NativeStorageTest : Instrumentation() {
             val port = desktopPort
             if (port != null) {
                 stage = "configuration"
-                require(port in 1..65535)
+                require(port in 1..65535 && stopPort in 1..65535 && port != stopPort)
                 check(targetContext.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0)
             }
             stage = "sample state"
@@ -176,7 +180,15 @@ class NativeStorageTest : Instrumentation() {
             val sent = Message(device.send(text), phone, text)
             check(sent.id.matches(Regex("[a-f0-9]{64}")) && sent.id != received.id)
             val ids = listOf(phone, received.author, received.id, sent.id).joinToString(":")
-            sendStatus(2, Bundle().apply { putString("khExchange", ids) })
+            // A momentary loss of connectivity must not trigger a reopen
+            // before the desktop verifies our reply and completes shutdown.
+            stage = "desktop shutdown"
+            Socket().use { signal ->
+                signal.connect(InetSocketAddress("10.0.2.2", stopPort), 5_000)
+                signal.soTimeout = 25_000
+                sendStatus(2, Bundle().apply { putString("khExchange", ids) })
+                check(signal.getInputStream().read() == 1)
+            }
 
             await("desktop shutdown") {
                 check(it.grouped && it.step == "joined")

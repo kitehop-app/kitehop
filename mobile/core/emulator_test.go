@@ -23,10 +23,18 @@ func TestAndroidEmulator(t *testing.T) {
 	_, port, err := net.SplitHostPort(peer.Addr())
 	check(t, err)
 
+	// A transient disconnect is not proof of shutdown. The test device
+	// waits on this loopback channel for one byte after the desktop stops.
+	stopped, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	check(t, err)
+	defer stopped.Close()
+	_, stopPort, err := net.SplitHostPort(stopped.Addr().String())
+	check(t, err)
+
 	// Raw instrumentation output includes transient pairing data. Consume
 	// it here instead of forwarding the stream to the test log.
 	cmd := exec.CommandContext(ctx, "adb", "-s", "emulator-5554", "shell", "am", "instrument", "-w", "-r",
-		"-e", "khDesktopPort", port, "app.kitehop.sample.test/app.kitehop.sample.NativeStorageTest")
+		"-e", "khDesktopPort", port, "-e", "khStopPort", stopPort, "app.kitehop.sample.test/app.kitehop.sample.NativeStorageTest")
 	out, err := cmd.StdoutPipe()
 	check(t, err)
 	check(t, cmd.Start())
@@ -94,6 +102,14 @@ func TestAndroidEmulator(t *testing.T) {
 			for _, row := range rows {
 				if id(row.ID) == replyID && id(row.Author) == phone && row.Item.GetText() == reply {
 					check(t, peer.Stop())
+					// Android connects before sending the exchange status.
+					check(t, stopped.SetDeadline(time.Now().Add(3*time.Second)))
+					signal, err := stopped.AcceptTCP()
+					check(t, err)
+					defer signal.Close()
+					check(t, signal.SetWriteDeadline(time.Now().Add(time.Second)))
+					_, err = signal.Write([]byte{1})
+					check(t, err)
 					stage, deadline, poll = "reopen", nil, nil
 					break
 				}
