@@ -32,6 +32,21 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
         with:
           go-version-file: go.mod
+      - name: Validate the optional public recipient
+        if: github.event_name == 'workflow_dispatch' && inputs.apk_recipient != ''
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          # Do not echo dispatch input in the step environment or diagnostics.
+          if ! jq -er '.inputs.apk_recipient | select(test("\\Aage1(pq1)?[a-z02-9]+\\z"))' "$GITHUB_EVENT_PATH" > apk-recipient.txt; then
+            echo "Provide a public recipient from age-keygen." >&2
+            exit 1
+          fi
+          GOBIN="$RUNNER_TEMP/age-bin" go install filippo.io/age/cmd/age@v1.4.0
+          if ! ./age-bin/age -R apk-recipient.txt </dev/null >/dev/null 2>&1; then
+            echo "Invalid public age recipient." >&2
+            exit 1
+          fi
       - name: Check installed Android tools
         run: |
           test -s "$ANDROID_HOME/licenses/android-sdk-license"
@@ -86,16 +101,10 @@ jobs:
           go test -tags kitehop_emulator -count=1 -timeout 3m -run '^TestAndroidEmulator' -v ./mobile/core
       - name: Encrypt the tested APK for the requested recipient
         if: github.event_name == 'workflow_dispatch' && inputs.apk_recipient != ''
-        env:
-          RECIPIENT: ${{ inputs.apk_recipient }}
         run: |
           set -euo pipefail
-          if [[ ! "$RECIPIENT" =~ ^age1[a-z0-9]+$ ]]; then
-            echo "Provide the public recipient from age-keygen." >&2
-            exit 1
-          fi
           cd "$RUNNER_TEMP"
-          go run filippo.io/age/cmd/age@v1.4.0 -r "$RECIPIENT" -o KiteHopSample.apk.age KiteHopSample.apk
+          ./age-bin/age -R apk-recipient.txt -o KiteHopSample.apk.age KiteHopSample.apk
           sha256sum KiteHopSample.apk
       - name: Keep the encrypted APK for one day
         if: github.event_name == 'workflow_dispatch' && inputs.apk_recipient != ''
