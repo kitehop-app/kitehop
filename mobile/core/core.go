@@ -1,4 +1,4 @@
-// Package core exposes a small mobile smoke test through gomobile bind.
+// Package core exposes the shared conversation services through gomobile bind.
 // The native app owns discovery, credentials, and the user interface.
 // Node owns local storage, pairing, transport and synchronization.
 package core
@@ -16,8 +16,11 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/kitehop-app/kitehop/internal/api"
+	"github.com/kitehop-app/kitehop/internal/chats"
 	"github.com/kitehop-app/kitehop/internal/link"
 	"github.com/kitehop-app/kitehop/internal/node"
+	"github.com/kitehop-app/kitehop/internal/relay"
 	"github.com/kitehop-app/kitehop/internal/store"
 	"github.com/kitehop-app/kitehop/internal/wire"
 )
@@ -30,13 +33,17 @@ var (
 	errUnavailable = errors.New("unavailable")
 )
 
-// Device is one foreground sample instance. Close before reopening its directory.
+// Device is one foreground installation. Close before reopening its directory.
 type Device struct {
-	n    *node.Node
-	keys *nativeKeys
-	ctx  context.Context
-	stop context.CancelFunc
-	port int
+	n           *node.Node
+	server      *chats.Server
+	lease       *relay.Lease
+	changes     <-chan api.Event
+	unsubscribe func()
+	keys        *nativeKeys
+	ctx         context.Context
+	stop        context.CancelFunc
+	port        int
 
 	mu        sync.Mutex
 	active    *attempt
@@ -62,15 +69,17 @@ func open(dir string, keys KeyStore, listen string) (*Device, error) {
 	// Cancel bridge operations before stopping the node. Using their
 	// context as the node's parent would start both shutdowns at once.
 	provider := &nativeKeys{keys: keys}
-	n, err := node.Start(context.Background(), node.Config{Dir: dir, Keys: provider, Listen: listen, NoDiscovery: true})
+	server, err := chats.Start(context.Background(), node.Config{Dir: dir, Keys: provider, Listen: listen, NoDiscovery: true}, "mobile")
 	if err != nil {
 		provider.clear()
 		return nil, errStorage
 	}
 	ctx, stop := context.WithCancel(context.Background())
+	n := server.Primary().Node()
+	changes, unsubscribe := server.Primary().Subscribe()
 	_, port, _ := net.SplitHostPort(n.Addr())
 	number, _ := strconv.Atoi(port)
-	d := &Device{n: n, keys: provider, ctx: ctx, stop: stop, port: number, state: progress{Step: "idle"}}
+	d := &Device{server: server, changes: changes, unsubscribe: unsubscribe, n: n, keys: provider, ctx: ctx, stop: stop, port: number, state: progress{Step: "idle"}}
 	if _, ok := n.Pending(); ok {
 		d.state.Step = "waiting"
 	}
@@ -106,9 +115,14 @@ func (d *Device) Close() error {
 	d.closeOnce.Do(func() {
 		d.mu.Lock()
 		d.stop()
+		if d.lease != nil {
+			d.lease.Close()
+			d.lease = nil
+		}
 		d.mu.Unlock()
 		d.ops.Wait()
-		if err := d.n.Stop(); err != nil {
+		d.unsubscribe()
+		if err := d.server.Close(); err != nil {
 			d.closeErr = errStorage
 		}
 		d.keys.clear()
@@ -226,7 +240,7 @@ func (d *Device) Snapshot() (string, error) {
 		return "", errClosed
 	}
 	v := view{progress: d.state, ID: id(d.n.ID()), Port: d.port, Messages: []message{}}
-	if d.active == nil {
+	if d.active == nil || d.active.adding {
 		_, v.Pending = d.n.Pending()
 		_, v.Grouped = d.n.Group()
 	}
@@ -261,7 +275,7 @@ func (d *Device) history() ([]message, error) {
 	if d.closed() {
 		return nil, errClosed
 	}
-	events := d.n.Events()
+	events := d.changes
 drain:
 	for range cap(events) + 1 {
 		select {
@@ -269,8 +283,8 @@ drain:
 			if !ok {
 				return nil, errClosed
 			}
-			switch event.Kind {
-			case node.Refresh, node.DevicesChanged, node.MessageChanged:
+			switch event.Type {
+			case "refresh", "devices", "message", "deleted":
 				d.recent = nil
 			}
 		default:

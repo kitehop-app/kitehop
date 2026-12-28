@@ -23,6 +23,7 @@ type progress struct {
 // A single attempt owns its digits, confirmation and cancellation. The
 // confirmation nonce never belongs to the next connection or a retry.
 type attempt struct {
+	adding   bool
 	device   *Device
 	ctx      context.Context
 	cancel   context.CancelFunc

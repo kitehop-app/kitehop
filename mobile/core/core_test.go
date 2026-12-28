@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"path/filepath"
@@ -530,9 +531,11 @@ func TestCloseWaitsForCommittedSend(t *testing.T) {
 	var messageID node.ID
 	for messageID == (node.ID{}) {
 		select {
-		case e := <-d.n.Events():
-			if e.Kind == node.MessageChanged {
-				messageID = e.Message.ID
+		case e := <-d.changes:
+			if e.Type == "message" {
+				b, err := hex.DecodeString(e.ID)
+				check(t, err)
+				messageID = node.ID(b)
 			}
 		case r := <-sent:
 			t.Fatalf("send ended before commit: %v", r.err)
