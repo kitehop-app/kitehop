@@ -144,7 +144,14 @@ func (c *client) log(ctx context.Context, cmd command) error {
 				if cmd.archived {
 					_, err = fmt.Printf("%s  %s\n", when, text)
 				} else {
-					_, err = fmt.Printf("%s  %s  %s\n", short(m.ID), when, text)
+					id := m.ID
+					if !fullID(id) {
+						return problem("service")
+					}
+					if !cmd.fullID {
+						id = short(id)
+					}
+					_, err = fmt.Printf("%s  %s  %s\n", id, when, text)
 				}
 			}
 			if err != nil {
