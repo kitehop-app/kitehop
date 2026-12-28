@@ -10,6 +10,25 @@ import (
 	"github.com/kitehop-app/kitehop/internal/store"
 )
 
+// A reader may still hold a snapshot after the deletion commits. Require
+// cleanup to finish before proceeding. Never reissue the write or ignore an
+// underlying filesystem or database error wrapped with ErrCleanupPending.
+func checkFileCleanup(t *testing.T, n *node.Node, err error) {
+	t.Helper()
+	if err != store.ErrCleanupPending {
+		check(t, err)
+		return
+	}
+	wait(t, "committed file cleanup", func() bool {
+		err := n.CleanupForTest(t.Context())
+		if err == store.ErrCleanupPending {
+			return false
+		}
+		check(t, err)
+		return true
+	})
+}
+
 func TestFileFromAnotherHolder(t *testing.T) {
 	ctx := t.Context()
 	ca, cb, cc := config(t), config(t), config(t)
@@ -31,7 +50,7 @@ func TestFileFromAnotherHolder(t *testing.T) {
 	}
 	wait(t, "C to receive the file via B", func() bool { return ready(b, a) && ready(c, b) })
 	check(t, a.Stop())
-	check(t, b.ClearFile(ctx, id))
+	checkFileCleanup(t, b, b.ClearFile(ctx, id))
 	wait(t, "C to see the last copy", func() bool {
 		files, _, err := c.Files(ctx)
 		check(t, err)
@@ -51,7 +70,7 @@ func TestFileFromAnotherHolder(t *testing.T) {
 		t.Fatal("recovered wrong bytes")
 	}
 	_, err = c.Delete(ctx, id)
-	check(t, err)
+	checkFileCleanup(t, c, err)
 	wait(t, "deletion on both devices", func() bool {
 		for _, n := range []*node.Node{b, c} {
 			files, used, err := n.Files(ctx)
