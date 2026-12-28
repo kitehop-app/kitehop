@@ -167,6 +167,7 @@ dialog input,.addresses,blockquote { margin-top:10px }
 .addresses code { display:block; margin-top:7px; color:var(--ink); user-select:all }
 .warning { background:color-mix(in srgb,var(--warn) 7%,transparent); padding:10px 12px; border-radius:10px; margin-block:12px; font-size:13px }
 .digits,.code { display:block; color:var(--accent); text-align:center; letter-spacing:.22em; padding:12px 0 12px .22em; margin-top:16px; border-radius:12px; font-size:28px; font-weight:620; font-variant-numeric:tabular-nums; background:var(--wash) }
+.digits:placeholder-shown { letter-spacing:.04em; padding-left:.04em }
 @media(max-width:760px) {
   .app { display:flex }
   .mobile { display:flex }

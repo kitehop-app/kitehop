@@ -126,7 +126,7 @@ export function Pair({mode, active, status, close, complete}: PairProps) {
     <div aria-live="polite" className="pair-step">
       {event.type === 'digits' ? <form onSubmit={e => {e.preventDefault();answer(new FormData(e.currentTarget).get('digits') as string)}}>
         <label>{t('Enter the six digits shown on the other computer.', '输入另一台电脑上显示的 6 位数字。')}
-          <input className="digits" name="digits" inputMode="numeric" autoFocus autoComplete="off" maxLength={6} pattern="[0-9]{6}" required placeholder="000000"/>
+          <input className="digits" name="digits" inputMode="numeric" autoFocus autoComplete="off" maxLength={6} pattern="[0-9]{6}" required placeholder="_ _ _ _ _ _"/>
         </label>
         <footer><button type="button" className="button" onClick={cancel}>{t('Cancel','取消')}</button><button className="button primary">{t('Check digits','核对数字')}</button></footer>
       </form> : event.type === 'matched' ? <>
