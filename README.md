@@ -6,7 +6,7 @@ Send files, text and images between your own devices.
 - Each chat has its own history. Only devices in that chat receive its messages and files, including when they come back online.
 - End-to-end encrypted.
 
-The desktop app runs on Windows, macOS and Linux. The iOS, iPadOS and Android samples support pairing and a text sync check.
+The desktop app runs on Windows, macOS and Linux. The iOS, iPadOS and Android samples let you pair devices, create chats and share text and files while KiteHop is open.
 
 **Early development.** The command line and desktop interface support text and files. With Go installed, run `go install ./cmd/kitehop` from this checkout on each computer.
 
@@ -22,11 +22,11 @@ Run `npm ci --prefix web` and `npm run build --prefix web` from the project root
 - On macOS, run `mobile/bind.sh ios`, then `cd mobile/ios && xcodegen generate`. Open `KiteHopSample.xcodeproj` in Xcode and select a development team to run on an iPhone or iPad.
 - With the Android SDK and NDK installed, run `mobile/bind.sh android`, then `gradle -p mobile/android assembleDebug`. The debug APK is under `mobile/android/build/outputs/apk/debug/`.
 
-Keep the sample open on the same network. Run `kitehop add` on a test computer, choose its address on the phone and compare the digits. On the computer, run `kitehop send "Phone check"` and then `kitehop log --full-id -n 1`. Compare the full 64-character ID in the first column and the message text with the phone. Use the sample to reopen the database and verify the same message again.
+Keep KiteHop open on the same network. Run `kitehop add` on the computer, choose the history to share and select the computer on the phone. Compare the digits and send a message from each device to **All devices**.
 
 ## Connect two computers
 
-1. Run `kitehop add` on the first computer. Keep the window open.
+1. Run `kitehop add` on the first computer. Choose whether to share available history and keep the window open.
 2. Run `kitehop join` on the second computer. If discovery fails, use the full command with the address shown on the first computer.
 3. Enter the six digits from the second computer on the first. Only answer `y` on the second computer if the first says the digits match.
 
@@ -36,17 +36,21 @@ Run `kitehop` to see **My devices**. The background service starts when needed. 
 
 ## Keep chats separate
 
-You can keep using **My devices** for everything. To share only selected files with a work computer, click the chat name at the top of Messages and choose **New chat**. Name it, then select **Add a device** there. On the work computer, use **Join a chat** and check the digits. You can give the same chat a different name on each computer.
+Every paired device joins **All devices**. At each pairing you choose whether to share the history available to the inviting device or just new messages. For new messages only, update KiteHop on every device first. An offline device starts sharing with the newcomer once it learns about the pairing. Scripts can use `kitehop add --history all` or `kitehop add --history new`.
+
+To share only selected files with a work computer, open **Messages**, choose **+** and create a chat. Pick a name, icon and the devices to invite. You can start with just this device. Offline devices join when they reconnect. Invitees can read existing messages and files in that chat.
 
 On the command line, use `kitehop chat create Work` and `kitehop chats` to find its local ID. Run `kitehop --chat ID add` there and `kitehop chat join Work` on the other computer. With multiple chats, put `--chat ID` before commands such as `send`, `log`, `devices` and `rejoin`. IDs are local to each computer.
 
-Open **Settings** for language and notification previews. Select a downloaded file in Messages or Files to open a preview. In a wide window, the conversation stays on the left while you preview files on the right. Click another file to open it in a new tab. In a narrow window, use the Messages or Files tab to return to the list. Office previews focus on text and tables. Media playback depends on the system.
+Open **Settings** for language and notification previews. Use search to filter by files, photos and videos, links, music or date. On desktop, select a downloaded file to preview it. Open more files in separate tabs and switch between them. Office previews focus on text and tables. Media playback depends on the system.
 
 ## Copy on one computer, paste on another
 
 In the desktop app, turn on **Settings → Clipboard relay** on each computer you want to use. It's off by default. Copy text or an image, then paste as usual (⌘V on Mac or Ctrl+V on Windows and Linux). You can paste it again until the next copy replaces it. The tray keeps relay running when you close the window.
 
-**All directly connected computers with relay on share new copies immediately**, including passwords and verification codes, regardless of which chat is open. KiteHop keeps no clipboard history and never sends earlier copies when you enable relay or reconnect. Your own clipboard manager may keep a separate history. Relay supports up to 1 MiB of text or a 4 MiB PNG. On Wayland, background clipboard access depends on the desktop environment.
+On mobile, relay only runs while KiteHop is active in the foreground. The system may ask for clipboard access.
+
+**All directly connected devices with relay on share new copies immediately**, including passwords and verification codes, regardless of which chat is open. KiteHop keeps no clipboard history and never sends earlier copies when you enable relay or reconnect. Your own clipboard manager may keep a separate history. Relay supports up to 1 MiB of text or a 4 MiB PNG. On Wayland, background clipboard access depends on the desktop environment.
 
 ## Take a screenshot
 
@@ -73,7 +77,7 @@ If the result is uncertain, run `kitehop rejoin` without an address to resume. T
 
 KiteHop 用来在你自己的多台设备之间互传文件、文字和图片。不需要账号，也不需要服务器，同一网络内的设备直接连接，全程端到端加密。每个聊天单独保存历史，只有加入这个聊天的设备会收到其中的消息和文件。
 
-桌面应用支持 Windows、macOS 和 Linux。iOS、iPadOS 和 Android 提供配对和文字同步验证样例。
+桌面应用支持 Windows、macOS 和 Linux。iOS、iPadOS 和 Android 样例可以配对、创建聊天和收发文字与文件，请在同步期间保持应用在前台。
 
 **目前处于早期开发阶段**，命令行和桌面界面已支持文字和文件互传。安装 Go 后，在每台电脑的源码目录运行 `go install ./cmd/kitehop`。
 
@@ -89,11 +93,11 @@ KiteHop 用来在你自己的多台设备之间互传文件、文字和图片。
 - iOS 和 iPadOS 在 Mac 上先运行 `mobile/bind.sh ios`，再运行 `cd mobile/ios && xcodegen generate`。用 Xcode 打开 `KiteHopSample.xcodeproj`，选择开发团队后在真机运行。
 - Android 需要 SDK 和 NDK。先运行 `mobile/bind.sh android`，再运行 `gradle -p mobile/android assembleDebug`。调试 APK 在 `mobile/android/build/outputs/apk/debug/`。
 
-手机和电脑连接同一网络，让样例保持在前台。在测试电脑上运行 `kitehop add`，手机选择电脑地址，核对配对数字。在电脑上运行 `kitehop send "手机测试"`，再运行 `kitehop log --full-id -n 1`。将第一列完整的 64 位消息编号和正文与手机上的消息核对，再用样例重开本机数据库，确认同一条消息仍然一致。
+手机和电脑连接同一网络，让 KiteHop 保持在前台。在电脑上运行 `kitehop add`，选择是否同步历史。手机上选择这台电脑，核对配对数字后，在「所有设备」互发一条消息。
 
 ## 连接两台电脑
 
-1. 在第一台电脑上运行 `kitehop add`，保持窗口打开。
+1. 在第一台电脑上运行 `kitehop add`，选择是否同步历史，保持窗口打开。
 2. 在第二台电脑上运行 `kitehop join`。如果自动发现失败，改用第一台电脑显示的带地址的完整命令。
 3. 把第二台电脑显示的 6 位数字输入第一台电脑。只有第一台电脑显示“数字一致”时，才在第二台电脑上输入 `y`。
 
@@ -103,17 +107,21 @@ KiteHop 用来在你自己的多台设备之间互传文件、文字和图片。
 
 ## 分开使用不同的聊天
 
-平常用**我的设备**就可以。如果只想给工作电脑发部分文件，点消息列表顶部的聊天名称，选择**新建聊天**，命名后在这里点**添加设备**。工作电脑选择**加入聊天**，按提示核对数字。每台电脑可以为同一个聊天取不同的名字。
+新配对的设备会加入**所有设备**。每次配对时，可以同步邀请设备有权查看的历史，也可以只同步新消息。若选择后者，请先更新所有设备上的 KiteHop。离线设备得知这次配对后，新发的消息才会同步给新设备。脚本可以用 `kitehop add --history all` 或 `kitehop add --history new` 明确选择。
+
+如需单独给工作电脑发文件，在**消息**页点 **＋** 创建聊天，选择图标、填写名称并勾选要邀请的设备。可以先只选本机，离线设备重连后会加入。受邀设备可以查看这个聊天已有的消息和文件。
 
 命令行可用 `kitehop chat create 工作` 创建聊天，再用 `kitehop chats` 查看本机的聊天编号。在这台电脑上运行 `kitehop --chat 编号 add`，另一台运行 `kitehop chat join 工作`。有多个聊天时，在 `send`、`log`、`devices`、`rejoin` 等命令前加 `--chat 编号`，编号以当前电脑显示的为准。
 
-在**设置**里选择语言和通知预览。点消息或文件列表中已下载的文件即可预览。窗口较宽时，左边保留聊天，右边显示预览。点其他文件可在新页签打开。窗口较窄时，点「消息」或「文件」页签返回列表。Office 文档主要显示文字和表格，音视频播放能力取决于系统。
+在**设置**里选择语言和通知预览。搜索时可按文件、图片与视频、链接、音乐或日期筛选。桌面端点击已下载的文件即可预览。可以打开多个文件，点击页签切换。Office 文档主要显示文字和表格，音视频播放能力取决于系统。
 
 ## 在一台电脑复制，在另一台粘贴
 
 在需要接力的每台电脑上，打开桌面版的**设置 → 剪贴板接力**。默认关闭。复制文字或图片后，在另一台电脑上直接按 ⌘V（Mac）或 Ctrl+V（Windows 和 Linux）。可以重复粘贴，直到下一次复制覆盖。关掉窗口后，只要托盘还在，接力就会继续。
 
-**所有已开启接力且直接连接的电脑都会立即同步新复制的内容**，包括密码和验证码，不受当前聊天限制。KiteHop 不保存剪贴板历史，开启或重连时不补发之前的内容。系统或其他剪贴板工具可能另有历史记录。接力支持最多 1 MiB 的文字或 4 MiB 的 PNG 图片。Wayland 下能否在后台接力取决于桌面环境。
+手机和平板上的接力只在 KiteHop 位于前台时工作。系统可能会询问是否允许访问剪贴板。
+
+**所有已开启接力且直接连接的设备都会立即同步新复制的内容**，包括密码和验证码，不受当前聊天限制。KiteHop 不保存剪贴板历史，开启或重连时不补发之前的内容。系统或其他剪贴板工具可能另有历史记录。接力支持最多 1 MiB 的文字或 4 MiB 的 PNG 图片。Wayland 下能否在后台接力取决于桌面环境。
 
 ## 截图和标注
 
