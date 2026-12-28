@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io/fs"
 	"runtime"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -68,6 +69,39 @@ func (w *shell) bind(win application.Window) {
 	}
 	win.RegisterHook(events.Common.WindowClosing, func(_ *application.WindowEvent) {
 		w.close(v)
+	})
+}
+
+// WebView2 reports the sender and top document URLs, including any login
+// fragment still present during navigation. Only accept this view's root page.
+func captionSource(page string, from *application.OriginInfo) bool {
+	if from == nil {
+		return false
+	}
+	root, _, _ := strings.Cut(page, "#")
+	sender, _, _ := strings.Cut(from.Origin, "#")
+	top, _, _ := strings.Cut(from.TopOrigin, "#")
+	return root != "" && root == sender && root == top
+}
+
+func (w *shell) caption(win application.Window, message string, from *application.OriginInfo) {
+	v := w.current.Load()
+	if v == nil || !captionSource(v.server.URL(), from) {
+		return
+	}
+	application.InvokeAsync(func() {
+		active, ok := w.app.Window.GetByName(mainWindow)
+		if !ok || active.ID() != win.ID() || w.current.Load() != v || win.IsFullscreen() {
+			return
+		}
+		switch message {
+		case "kitehop:minimize":
+			win.Minimise()
+		case "kitehop:maximize":
+			win.ToggleMaximise()
+		case "kitehop:close":
+			win.Close()
+		}
 	})
 }
 
@@ -171,11 +205,14 @@ func (w *shell) reveal(ctx context.Context) error {
 		url := s.URL()
 		if runtime.GOOS == "darwin" {
 			url += "&mac=1"
+		} else if runtime.GOOS == "windows" {
+			url += "&win=1"
 		}
 		win = w.app.Window.NewWithOptions(application.WebviewWindowOptions{
 			// The web header starts drags. A native strip also intercepts tabs and screenshot selection.
-			Mac:  application.MacWindow{TitleBar: application.MacTitleBarHiddenInset},
-			Name: mainWindow, Title: "KiteHop", URL: url, Width: 1120, Height: 760, MinWidth: 480, MinHeight: 460,
+			Mac:       application.MacWindow{TitleBar: application.MacTitleBarHidden},
+			Frameless: runtime.GOOS == "windows",
+			Name:      mainWindow, Title: "KiteHop", URL: url, Width: 1120, Height: 760, MinWidth: 480, MinHeight: 460,
 			DefaultContextMenuDisabled: true,
 		})
 	}); err != nil || win == nil {

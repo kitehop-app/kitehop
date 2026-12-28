@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {installWindowDrag} from './windowDrag.ts'
+import {caption, installWindowDrag} from './windowDrag.ts'
 
 // Supply just the hit-test and event surfaces used by the loopback page.
 class Target {
@@ -15,14 +15,15 @@ class Target {
   closest(selector) {return selector.split(',').some(s=>this.path.includes(s)) ? this : null}
 }
 
-function fixture(t) {
+function fixture(t, platform='mac') {
   const calls = [], listeners = new Map()
   const runtime = {environment:{OS:'darwin'},invoke:message=>calls.push(message)}
   const controller = new AbortController()
   const addEventListener = (name,fn,{signal}) => listeners.set(name,e=>{if(!signal.aborted)fn(e)})
   globalThis.window = {addEventListener,getComputedStyle:()=>({paddingTop:'36px'})}
   window.top = window
-  globalThis.document = {addEventListener,documentElement:{classList:{contains:name=>name==='mac'}},querySelector:()=>null}
+  window.chrome = {webview:{postMessage:message=>calls.push(message)}}
+  globalThis.document = {addEventListener,documentElement:{classList:{contains:name=>name===platform}},querySelector:()=>null}
   globalThis.Element = Target
   t.after(()=>{delete globalThis.window;delete globalThis.document;delete globalThis.Element})
   installWindowDrag(controller.signal)
@@ -116,4 +117,37 @@ test('a small tremor is ignored but a pressed pointer leaving the header can dra
   fire('mousemove',{defaultPrevented:true})
   fire('mousemove')
   assert.equal(calls.length,1)
+})
+
+test('Windows headers drag and toggle the native window, leaving buttons and tabs alone',t=>{
+  const {calls,fire}=fixture(t,'windows')
+  for (const path of [['.top'],['.tab-row'],['.tabstrip'],['svg','.brand']]) {
+    const target=new Target(...path)
+    fire('mousedown',{target})
+    fire('mousemove')
+    fire('mouseup')
+    fire('dblclick',{target})
+  }
+  assert.deepEqual(calls, Array(4).fill(['wails:drag','kitehop:maximize']).flat())
+  calls.length=0
+  for (const path of [['svg','button','.caption'],['.tab','.tabstrip'],['.connection','button','.top'],['.shot-surface']]) {
+    const target=new Target(...path)
+    fire('mousedown',{target})
+    fire('mousemove')
+    fire('dblclick',{target})
+  }
+  fire('dblclick',{isTrusted:false})
+  document.querySelector=()=>({})
+  fire('dblclick')
+  assert.deepEqual(calls,[])
+  for (const action of ['minimize','maximize','close']) caption(action)
+  window.top={}
+  caption('close')
+  assert.deepEqual(calls,['kitehop:minimize','kitehop:maximize','kitehop:close'])
+})
+
+test('a WebView on its own does not enable Windows controls', t=>{
+  const {calls}=fixture(t,'')
+  caption('close')
+  assert.deepEqual(calls,[])
 })

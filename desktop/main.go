@@ -114,6 +114,9 @@ func run(assets string, smoke bool) error {
 		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
 		Assets: application.AssetOptions{Handler: http.NotFoundHandler(), DisableLogging: true},
 	}
+	if runtime.GOOS == "windows" {
+		options.RawMessageHandler = w.caption
+	}
 	if !smoke && packaged {
 		options.SingleInstance = &application.SingleInstanceOptions{
 			UniqueID:               "app.kitehop.desktop",

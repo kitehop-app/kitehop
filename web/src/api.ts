@@ -69,8 +69,9 @@ let key = ''
 export async function login(signal: AbortSignal) {
   const hash = new URLSearchParams(location.hash.slice(1))
   const token = hash.get('token')
-  if (token) sessionStorage.setItem('kitehop.chrome',hash.get('mac')==='1'?'mac':'')
+  if (token) sessionStorage.setItem('kitehop.chrome',hash.get('mac')==='1'?'mac':hash.get('win')==='1'?'windows':'')
   document.documentElement.classList.toggle('mac',sessionStorage.getItem('kitehop.chrome')==='mac')
+  document.documentElement.classList.toggle('windows',sessionStorage.getItem('kitehop.chrome')==='windows')
   if (location.hash) history.replaceState(null, '', location.pathname)
   if (!token) {
     key = sessionStorage.getItem(sessionKey) || ''

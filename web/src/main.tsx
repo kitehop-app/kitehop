@@ -11,7 +11,7 @@ import {StorageNotice} from './files'
 import {Icon, Logo, Illustration} from './art'
 import {Settings} from './preferences'
 import {usePages, usePanelFocus, TabBar, Viewer} from './viewer'
-import {installWindowDrag} from './windowDrag'
+import {caption, installWindowDrag} from './windowDrag'
 import './style.css'
 import './workspace.css'
 
@@ -248,6 +248,15 @@ const session = login(launch.signal).then(() => true, () => false)
 // login applies the native platform class before its first await.
 installWindowDrag(launch.signal)
 
+function Caption() {
+  const t=useT()
+  return <div className="caption">
+    <button title={t('Minimize','最小化')} onClick={()=>caption('minimize')}><svg viewBox="0 0 12 12"><path d="M1 6.5H11"/></svg></button>
+    <button title={t('Maximize or restore','最大化或还原')} onClick={()=>caption('maximize')}><svg viewBox="0 0 12 12"><rect x="1.5" y="1.5" width="9" height="9"/></svg></button>
+    <button title={t('Close window','关闭窗口')} onClick={()=>caption('close')}><svg viewBox="0 0 12 12"><path d="M1 1L11 11M11 1L1 11"/></svg></button>
+  </div>
+}
+
 function Window() {
   const [language,setLanguage] = useState<Preferences['language']>('system')
   const [systemZh,setSystemZh] = useState(systemChinese)
@@ -263,6 +272,7 @@ function Window() {
   return <Language.Provider value={zh}>
     {state==='ready'?<ChatWindow><App systemZh={systemZh} setLanguage={setLanguage}/></ChatWindow>:
       <div className="center boot"><Logo/>{state==='failed'?(zh?'请重新打开 KiteHop。':'Open KiteHop again.'): 'KiteHop'}</div>}
+    {document.documentElement.classList.contains('windows')&&<Caption/>}
   </Language.Provider>
 }
 

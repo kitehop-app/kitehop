@@ -19,7 +19,7 @@
 .split .attachment-draft { flex-wrap:wrap }
 .split .attachment-draft .file-label { min-width:120px }
 .mac .brand { padding-top:38px; height:113px }
-.mac :is(.top,.brand,.reader-bar,.tabstrip,.tab-row) { -webkit-user-select:none; user-select:none }
+:is(.mac,.windows) :is(.top,.brand,.reader-bar,.tabstrip,.tab-row) { -webkit-user-select:none; user-select:none }
 .avatar { box-shadow:var(--shadow) }
 .tone0,.type { color:var(--accent) }
 .tone1,.type.video,.type.image { color:light-dark(#7252cb,#b79efe) }
@@ -194,3 +194,18 @@ article.grouped { padding-top:2px }
 .image-menu .danger { color:var(--warn) }
 .image-menu [role=separator] { height:1px; margin:4px 7px; background:var(--hair) }
 .image-fit img:focus-visible { outline:2px solid var(--accent); outline-offset:2px }
+
+/* Share the existing header with the window buttons. With open tabs the
+   tab row owns the right edge, even when the conversation is underneath. */
+.windows { --caption-width:138px }
+.windows main:not(:has(.tab-row)) .top { padding-right:calc(var(--caption-width) + 16px) }
+.windows .tab-row { padding-right:calc(var(--caption-width) + 34px) }
+.caption { position:fixed; top:0; right:0; z-index:2; display:flex; width:var(--caption-width) }
+.caption button { width:33.333%; height:34px; border-radius:0; color:var(--ink) }
+.caption svg { width:12px; height:12px; stroke:currentColor; fill:none }
+.caption button:last-child:hover { background:#c42b1c; color:white }
+.caption button:focus-visible { outline-offset:-3px }
+@media(max-width:540px) {
+  .windows { --caption-width:108px }
+  .windows .top { gap:4px }
+}

@@ -5,7 +5,22 @@ type MacBridge = {
   invoke?: (message: 'wails:drag') => void
 }
 
+type CaptionAction = 'minimize' | 'maximize' | 'close'
+type WebView = {postMessage:(message:string)=>void}
+
+function webview() {
+  if (window.top !== window || !document.documentElement.classList.contains('windows')) return
+  return (window as Window & {chrome?:{webview?:WebView}}).chrome?.webview
+}
+
+export function caption(action:CaptionAction) {
+  webview()?.postMessage('kitehop:'+action)
+}
+
 function bridge() {
+  const host = webview()
+  if (host) return {invoke:(message:string)=>host.postMessage(message)}
+  if (!document.documentElement.classList.contains('mac')) return
   const runtime = (window as Window & {_wails?: MacBridge})._wails
   return runtime?.environment?.OS === 'darwin' && typeof runtime.invoke === 'function' ? runtime : undefined
 }
@@ -29,7 +44,11 @@ function dragArea(event: MouseEvent) {
 }
 
 export function installWindowDrag(signal: AbortSignal) {
-  if (window.top !== window || !document.documentElement.classList.contains('mac')) return
+  if (window.top !== window || (!document.documentElement.classList.contains('mac') && !webview())) return
+  if (webview()) window.addEventListener('dblclick', event => {
+    if (event.isTrusted && !event.defaultPrevented && event.button===0 && !event.ctrlKey &&
+        !document.querySelector('dialog[open]') && dragArea(event)) caption('maximize')
+  }, {signal})
   let origin:{target:Element,x:number,y:number}|undefined
   const clear = () => { origin = undefined }
   window.addEventListener('mousedown', event => {
