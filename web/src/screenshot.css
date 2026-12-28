@@ -20,6 +20,7 @@ dialog.screen-session { position:fixed; inset:0; padding:0; margin:0; width:100%
 dialog.screen-session.staging,dialog.screen-session.staging::backdrop {
   background:transparent; box-shadow:none; backdrop-filter:none; -webkit-backdrop-filter:none; outline:none;
 }
+.shot-stage:focus { outline:none }
 .shot-stage,.shot-stage img { display:block; width:100%; height:100%; object-fit:contain }
 .shot-stage img { background:#10141d }
 

@@ -83,7 +83,7 @@ func take(ctx context.Context, screens []Display, includeApp bool) (*Frame, erro
 	if flush.Find() != nil {
 		return nil, ErrUnavailable
 	}
-	if hr, _, _ := flush.Call(); hr != 0 {
+	if hr, _, _ := flush.Call(); int32(hr) != 0 {
 		return nil, ErrUnavailable
 	}
 	if err := ctx.Err(); err != nil {

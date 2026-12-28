@@ -26,7 +26,8 @@ type CaptureBridge struct {
 
 type CapturedImage struct {
 	// Release a pending hide even if encoding, delivery or presentation fails.
-	// This callback must be idempotent and may race with Present.
+	// Called under Server.mu. Only enqueue cleanup, never wait for the UI
+	// or call back into the server. Presentation may have restored it already.
 	Release func()
 	Image   *image.RGBA
 	Windows []image.Rectangle
@@ -50,7 +51,8 @@ type captureSession struct {
 	cancel  context.CancelFunc
 	size    image.Point
 	present func(context.Context) (func(), error)
-	timer   *time.Timer
+	timer   *time.Timer // non-nil only during PNG delivery and editor startup
+	release func()
 	editing bool
 	done    chan struct{}
 }
@@ -79,6 +81,11 @@ func (s *Server) clearCaptureLocked(c *captureSession) {
 		c.timer.Stop()
 	}
 	c.cancel()
+	// Queue restoration before waking a waiting close or admitting a retry.
+	if c.release != nil {
+		c.release()
+		c.release = nil
+	}
 	close(c.done)
 	s.shot = nil
 }
@@ -100,7 +107,7 @@ func (s *Server) stopCapture(token string) <-chan struct{} {
 		return nil
 	}
 	c.cancel()
-	if c.present != nil {
+	if c.timer != nil {
 		s.clearCaptureLocked(c)
 	}
 	return c.done
@@ -181,11 +188,32 @@ func (s *Server) captureRequest(w http.ResponseWriter, r *http.Request, path str
 
 func (s *Server) writeCapture(w http.ResponseWriter, r *http.Request, c *captureSession, includeApp bool) bool {
 	f, err := s.capture.Take(r.Context(), includeApp)
+	// One deadline covers encoding, delivery and editor startup. A hidden
+	// window has 10s of the 30s client budget after preparation (up to 5s)
+	// and the native capture (up to 15s). Expiry releases the slot as well.
+	until := time.Now().Add(30 * time.Second)
 	if f != nil && f.Release != nil {
-		// A session spans multiple HTTP requests. A cancellation, shutdown or
-		// presentation timeout releases the window, never the PNG request alone.
-		context.AfterFunc(c.ctx, f.Release)
+		until = time.Now().Add(10 * time.Second)
 	}
+	s.mu.Lock()
+	if f != nil {
+		c.release = f.Release
+	}
+	if c.ctx.Err() != nil || r.Context().Err() != nil {
+		s.mu.Unlock()
+		return false
+	}
+	if s.expires.Before(until) {
+		until = s.expires
+	}
+	c.timer = time.AfterFunc(time.Until(until), func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.shot == c && c.timer != nil {
+			s.clearCaptureLocked(c)
+		}
+	})
+	s.mu.Unlock()
 	if err != nil || f == nil || f.Image == nil || f.Present == nil {
 		captureError(w, err)
 		return false
@@ -210,7 +238,7 @@ func (s *Server) writeCapture(w http.ResponseWriter, r *http.Request, c *capture
 	w.Header().Set(captureHeader, c.token)
 	w.Header().Set("Content-Type", "image/png")
 	control := http.NewResponseController(w)
-	control.SetWriteDeadline(time.Now().Add(30 * time.Second))
+	control.SetWriteDeadline(until)
 	defer control.SetWriteDeadline(time.Time{})
 	enc := png.Encoder{CompressionLevel: png.BestSpeed}
 	if enc.Encode(w, f.Image) != nil || control.Flush() != nil {
@@ -223,13 +251,6 @@ func (s *Server) writeCapture(w http.ResponseWriter, r *http.Request, c *capture
 	}
 	c.size = bounds.Size()
 	c.present = f.Present
-	c.timer = time.AfterFunc(30*time.Second, func() {
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		if s.shot == c && c.present != nil {
-			s.clearCaptureLocked(c)
-		}
-	})
 	return true
 }
 
@@ -246,6 +267,7 @@ func (s *Server) presentCapture(w http.ResponseWriter, r *http.Request, token st
 	show := c.present
 	c.present = nil
 	c.timer.Stop()
+	c.timer = nil
 	s.mu.Unlock()
 	defer s.releaseCapture(c)
 	ctx, cancel := context.WithCancel(r.Context())

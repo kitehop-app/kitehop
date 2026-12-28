@@ -114,6 +114,7 @@ function rectangles(header:string|null,image:HTMLImageElement){
 function Session({mode,attach,close}:{mode:Mode,attach:(image:File)=>void,close:()=>void}){
   const ref=useRef<HTMLDialogElement>(null)
   const stage=useRef<HTMLDivElement>(null)
+  const errorBox=useRef<HTMLDivElement>(null)
   const [frame,set]=useState<Frame>()
   const [problem,fail]=useState('')
   const [asking,ask]=useState(false)
@@ -307,12 +308,16 @@ function Session({mode,attach,close}:{mode:Mode,attach:(image:File)=>void,close:
     problem==='capture_size'?t('This screen is too large to capture.','当前屏幕尺寸超出截图限制。'):
     problem==='capture_expired'?t('Screenshot session ended. Try again.','截图已结束，请重试。'):
     t('Unable to capture this screen.','暂时无法截取当前屏幕。')
-  const error=<div className="screen-wait" tabIndex={-1}>
+  const error=<div ref={errorBox} className="screen-wait" tabIndex={-1}>
     <Icon name="capture" size={32}/>
     <span role="alert">{note}</span>
     <button type="button" className="button" onClick={close}>{t('Cancel','取消')}</button>
   </div>
   const staging=!frame&&!problem
+  useLayoutEffect(()=>{
+    if(staging)stage.current?.focus({preventScroll:true})
+    else errorBox.current?.focus({preventScroll:true})
+  },[staging,problem])
   return <dialog ref={ref} className={permissionPage?'screen-permission':'screen-session'+(staging?' staging':'')} aria-label={t('Screenshot','截图')}
     aria-busy={staging} onCancel={e=>{e.preventDefault();close()}}
     onKeyDown={e=>{
@@ -324,6 +329,6 @@ function Session({mode,attach,close}:{mode:Mode,attach:(image:File)=>void,close:
     }}>
     {frame?<EditorBoundary failed={()=>{frame.dispose();set(undefined);fail('capture_unavailable')}}>
       <frame.Editor image={frame.image} windows={frame.windows} zh={zh} onCancel={close} onFinish={finish}/>
-    </EditorBoundary>:permissionPage?guide:problem?error:<div ref={stage} className="shot-stage"/>}
+    </EditorBoundary>:permissionPage?guide:problem?error:<div ref={stage} tabIndex={-1} className="shot-stage"/>}
   </dialog>
 }

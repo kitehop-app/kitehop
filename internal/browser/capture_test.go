@@ -11,12 +11,14 @@ import (
 	"image/png"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"testing/fstest"
+	"testing/synctest"
 	"time"
 )
 
@@ -146,12 +148,95 @@ func TestCaptureIncludeAppIsExplicitAndOneShot(t *testing.T) {
 		f.post(t, "/close", tokenBody(token), 200)
 		select {
 		case <-released:
-		case <-time.After(2 * time.Second):
-			t.Fatal("undelivered editor left the window hidden")
+		default:
+			t.Fatal("close acknowledged before the window restore was queued")
 		}
 	}
 	if f.takes.Load() != 3 {
 		t.Fatal("capture started without an explicit request")
+	}
+}
+
+func TestCaptureHandoffRetiresBeforeReuse(t *testing.T) {
+	for _, action := range []string{"close", "expired", "shutdown", "delivery", "presentation"} {
+		t.Run(action, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				released := 0
+				server := &Server{expires: time.Now().Add(time.Hour), capture: &CaptureBridge{
+					Take: func(context.Context, bool) (*CapturedImage, error) {
+						f := &CapturedImage{
+							Image:   image.NewRGBA(image.Rect(0, 0, 2, 2)),
+							Release: func() { released++ },
+							Present: func(context.Context) (func(), error) { return nil, ErrCaptureDisplay },
+						}
+						if action == "delivery" {
+							f.Image = nil
+						}
+						return f, nil
+					},
+				}}
+				call := func(path, body string) int {
+					r := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
+					r.Header.Set("Content-Type", "application/json")
+					w := httptest.NewRecorder()
+					server.captureRequest(w, r, path)
+					return w.Code
+				}
+				status := call("/capture", "{}")
+				if action == "delivery" {
+					if status != 503 {
+						t.Fatal(status)
+					}
+				} else {
+					if status != 200 {
+						t.Fatal(status)
+					}
+					server.mu.Lock()
+					c := server.shot
+					server.mu.Unlock()
+					switch action {
+					case "close":
+						if call("/capture/close", tokenBody(c.token)) != 200 {
+							t.Fatal("close failed")
+						}
+					case "expired":
+						time.Sleep(6 * time.Second)
+						server.mu.Lock()
+						early := released != 0 || server.shot != c
+						server.mu.Unlock()
+						if early {
+							t.Fatal("early hidden window timeout")
+						}
+						time.Sleep(5 * time.Second)
+						synctest.Wait()
+					case "shutdown":
+						server.stopCapture("")
+					case "presentation":
+						if call("/capture/present", tokenBody(c.token)) != 409 {
+							t.Fatal("presentation not rejected")
+						}
+					}
+					select {
+					case <-c.done:
+					default:
+						t.Fatal("capture still busy")
+					}
+				}
+				if released != 1 {
+					t.Fatalf("restore queued %d times before retry", released)
+				}
+				next := server.reserveCapture()
+				if next == nil {
+					t.Fatal("immediate retry failed")
+				}
+				time.Sleep(time.Minute)
+				synctest.Wait()
+				if released != 1 || server.shot != next {
+					t.Fatal("old timer touched a new session")
+				}
+				server.releaseCapture(next)
+			})
+		})
 	}
 }
 

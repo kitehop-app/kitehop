@@ -71,9 +71,7 @@ func (w *shell) screenBridge(v *view) *browser.CaptureBridge {
 			display, hidden := frame.Display, frame.hidden
 			var release func()
 			if hidden != nil {
-				// A frozen or suspended renderer must never strand the user.
-				timer := time.AfterFunc(5*time.Second, hidden.release)
-				release = func() { timer.Stop(); hidden.release() }
+				release = hidden.release
 			}
 			return &browser.CapturedImage{
 				Release: release,
