@@ -171,7 +171,8 @@ func (w *shell) reveal(ctx context.Context) error {
 			url += "&mac=1"
 		}
 		win = w.app.Window.NewWithOptions(application.WebviewWindowOptions{
-			Mac:  application.MacWindow{TitleBar: application.MacTitleBarHiddenInset, InvisibleTitleBarHeight: 12},
+			// The web header starts drags. A native strip also intercepts tabs and screenshot selection.
+			Mac:  application.MacWindow{TitleBar: application.MacTitleBarHiddenInset},
 			Name: mainWindow, Title: "KiteHop", URL: url, Width: 1120, Height: 760, MinWidth: 480, MinHeight: 460,
 			DefaultContextMenuDisabled: true,
 		})

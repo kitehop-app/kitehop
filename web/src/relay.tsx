@@ -173,7 +173,7 @@ export function Relay({notify}:{notify:(s:string)=>void}){
   })
   const title=t('Clipboard relay','剪贴板接力')
   return <>
-    <button className="relay-link" onClick={()=>{setRoutes([]);setOpen(true)}}><Icon name="relay"/>{title}
+    <button className="relay-link" title={title} aria-label={title} onClick={()=>{setRoutes([]);setOpen(true)}}><Icon name="relay" size={21}/>
       {!!count&&<span>{count}</span>}</button>
     {open&&createPortal(<Modal title={title} close={()=>{if(!pending.current)close()}}>
       <div className="relay" ref={panel} tabIndex={-1} aria-busy={busy}>

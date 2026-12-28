@@ -1,4 +1,10 @@
 const paths = {
+  inbox:'M4 5h16l2 9v5H2v-5ZM2 14h6l1.5 2h5l1.5-2H22',
+  panel:'M3 4h18v16H3zM9 4v16',
+  devices:'M12 16H3V5h15v3M7 16v3m-3 0h7M15 10h6v11h-6z',
+  phone:'M8 2.5h8a2 2 0 0 1 2 2v15a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2v-15a2 2 0 0 1 2-2zM11 18.5h2',
+  up:'M12 20V4M5 11l7-7 7 7',
+  caret:'M6 9l6 6 6-6',
   capture:'M3 9V5a2 2 0 0 1 2-2h4m6 0h4a2 2 0 0 1 2 2v4m0 6v4a2 2 0 0 1-2 2h-4m-6 0H5a2 2 0 0 1-2-2v-4 M7 12h10m-5-5v10',
   relay:'M3 8h17l-4-4m5 12H4l4 4M20 8l-4 4M4 16l4-4',
   chevrons:'M7 9l5-5 5 5M7 15l5 5 5-5',

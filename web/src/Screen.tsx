@@ -25,7 +25,7 @@ export function Screen({attach,disabled}:{attach:(image:File)=>void,disabled:boo
   if(!canCapture())return null
   return <>
     <button type="button" className="icon screenshot" disabled={disabled||open} onClick={()=>show(true)} title={t('Take a screenshot','截图')}>
-      <Icon name="capture" size={20}/>
+      <Icon name="capture" size={17}/>{t('Screenshot','截图')}
     </button>
     {open&&createPortal(<Session attach={attach} close={()=>show(false)}/>,document.body)}
   </>

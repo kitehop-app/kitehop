@@ -1,5 +1,6 @@
 .switch-chat,.chat-list button,.chat-actions button { text-align:left; justify-content:flex-start; gap:10px; padding:9px 12px; width:100% }
-.switch-chat { margin-bottom:14px; background:var(--surface); box-shadow:var(--shadow); border:1px solid var(--hair); padding:8px 10px; border-radius:12px }
+.title .switch-chat { width:fit-content; max-width:100%; font-size:19px; font-weight:640; gap:7px; line-height:1.4; padding:0; margin:0 }
+.title .switch-chat:hover:not(:disabled) { color:var(--accent); background:none }
 .switch-chat bdi,.chat-list button span:nth-child(2),.title { min-width:0; flex:1 }
 .switch-chat bdi,.title h1,.chat-list bdi,.chat-list small { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
 .switch-chat svg,.chat-list small { color:var(--muted) }
@@ -11,3 +12,7 @@
 .chat-actions svg { color:var(--muted) }
 .chat-actions button:not(.danger) svg { color:var(--accent) }
 @media(max-height:630px) { .switch-chat { margin-bottom:6px } nav button { padding-block:7px } }
+
+.current-chat { display:flex; align-items:center; gap:9px }
+.current-chat .switch-chat { flex:0 1 auto; min-width:0 }
+.current-chat>span { color:var(--muted); font-size:13px; font-weight:500; letter-spacing:0; border-left:1px solid var(--hair); padding-left:9px; white-space:nowrap; flex:none }

@@ -1,3 +1,4 @@
+import type {FileState,Message} from './api'
 export const types = {
   image: 'jpg jpeg jpe jfif pjpeg pjp png apng gif webp avif bmp ico cur heif heic tif tiff jxl',
   pdf: 'pdf',
@@ -102,4 +103,32 @@ export function closePage(pages:Page[],active:string,id:string) {
   const index=pages.findIndex(p=>p.id===id)
   const rest=pages.filter(p=>p.id!==id)
   return {pages:rest,active:active===id?(rest[index] || rest[index-1])?.id || '':active}
+}
+
+export function nearby(previous:Message, next:Message) {
+  const elapsed=next.time_ms-previous.time_ms
+  return previous.author===next.author && previous.author_removed===next.author_removed &&
+    elapsed>=0 && elapsed<300_000 && new Date(previous.time_ms).toDateString()===new Date(next.time_ms).toDateString()
+}
+
+// Keep each message intact. Never compact across a caption, unavailable file,
+// intervening message, author change or calendar day.
+export function albumRows(items:Message[], files?:ReadonlyMap<string,FileState>) {
+  const rows:Message[][]=[]
+  let album:Message[]|undefined
+  for(const item of items){
+    const file=item.file&&files?.get(item.id)
+    if(!item.text && item.file && file && file.complete && !file.cleared &&
+        file.size && file.size<=8*1024*1024 && format(item.file)==='image'){
+      if(!album || album.length===3 || !nearby(album[0],item)){
+        album=[]
+        rows.push(album)
+      }
+      album.push(item)
+    }else{
+      album=undefined
+      rows.push([item])
+    }
+  }
+  return rows
 }

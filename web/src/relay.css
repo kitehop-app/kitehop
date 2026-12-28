@@ -1,4 +1,4 @@
-.relay-link>span { margin-left:auto; padding:1px 7px; font-size:12px; border-radius:20px; color:white; background:var(--primary) }
+.relay-link>span { position:absolute; top:-3px; right:-3px; padding:1px 5px; font-size:12px; border-radius:20px; color:var(--send-ink); background:var(--primary) }
 .relay { max-height:72dvh; overflow:auto; padding:2px }
 .relay h3 { font-size:13px; color:var(--muted); margin-bottom:5px }
 .relay section { padding-bottom:14px; border-bottom:1px solid var(--hair) }
@@ -12,3 +12,5 @@
 .relay .clip-image { max-width:100%; max-height:180px; object-fit:contain; display:block; margin:12px auto; border-radius:10px }
 .relay>.button { width:100%; margin-top:14px }
 .relay footer { margin-top:14px }
+
+.relay-link { position:relative }

@@ -57,7 +57,7 @@ export function ChatWindow({children}:{children:ReactNode}){
 }
 
 type Mode='choose'|'new'|'join'|'rename'|'discard'
-export function ChatSwitcher({closeDrawer}:{closeDrawer:()=>void}){
+export function ChatSwitcher({closeDrawer,page}:{closeDrawer:()=>void,page?:string}){
   const t=useT()
   const {entries,current,refresh,switchTo}=useChats()
   const [mode,setMode]=useState<Mode>()
@@ -95,9 +95,9 @@ export function ChatSwitcher({closeDrawer}:{closeDrawer:()=>void}){
     finally{if(!signal.aborted)setBusy(false)}
   }
   return <>
-    <button className="switch-chat" aria-label={t('Switch chats','切换聊天')} onClick={()=>{refresh();show('choose')}}>
-      <span className="chat-letter">{Array.from(display)[0]}</span><bdi>{display}</bdi><Icon name="chevrons" size={16}/>
-    </button>
+    <h1 className="current-chat"><button className="switch-chat" aria-label={display+' · '+t('Switch chats','切换聊天')} onClick={()=>{refresh();show('choose')}}>
+      <bdi title={display}>{display}</bdi><Icon name="caret" size={15}/>
+    </button>{page&&<span>{page}</span>}</h1>
     {mode&&<Modal title={titles[mode]} close={()=>{if(!busy)show()}}>
       {mode==='choose'?<>
         <div className="chat-list">{entries.map(c=><button key={c.id} aria-pressed={c.id===current.id}
