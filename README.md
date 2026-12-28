@@ -44,7 +44,7 @@ Open **Settings** for language and notification previews. Select a downloaded fi
 
 ## Pass a clipboard item to one device
 
-Open **Clipboard relay** and choose a connected device from any of your chats. Read the clipboard or paste text or a PNG image, check the preview, then press **Send once**. On the other device, choose **Receive**, then **Copy to clipboard**. Items expire after one minute and stay out of chat history.
+Open **Clipboard relay**. Click **Read clipboard** or paste text or a PNG image into the box (⌘V on Mac, Ctrl+V on Windows and Linux). If reading stalls, paste directly. Check the preview, select one connected device from any chat and click **Send once**. On the other device, choose **Receive**, then **Copy to clipboard**. Items expire after one minute and stay out of chat history.
 
 ## Take a screenshot
 
@@ -109,7 +109,7 @@ KiteHop 用来在你自己的多台设备之间互传文件、文字和图片。
 
 ## 把剪贴板内容传给一台设备
 
-打开**剪贴板接力**，从所有聊天里选一台已连接的设备。读取剪贴板或粘贴文字、PNG 图片，核对预览后点**发送一次**。在另一台设备上点**接收**，再点**复制到剪贴板**。内容一分钟后过期，不写入聊天记录。
+打开**剪贴板接力**，点**读取剪贴板**，或在输入框里粘贴文字、PNG 图片（Mac 按 ⌘V，Windows 和 Linux 按 Ctrl+V）。读取时也可以直接粘贴。核对内容，从所有聊天中选一台已连接的设备，点**发送一次**。在另一台设备上点**接收**，再点**复制到剪贴板**。内容一分钟后过期，不写入聊天记录。
 
 ## 截图和标注
 

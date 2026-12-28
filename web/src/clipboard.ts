@@ -15,6 +15,10 @@ export function unpack(clip:Clip){
   if(raw.length>(clip.kind==='text'?maxText:maxPng))throw Error('relay_large')
   return Uint8Array.from(raw,ch=>ch.charCodeAt(0))
 }
+export function textFits(text:string){
+  // A UTF-16 code unit needs at most three UTF-8 bytes.
+  return text.length<=maxText/3||text.length<=maxText&&new TextEncoder().encode(text).length<=maxText
+}
 export function packText(text:string){
   if(text.length>maxText)throw Error('relay_large')
   return pack('text',new TextEncoder().encode(text))
@@ -27,9 +31,11 @@ export async function packImage(image:Blob){
 
 // Called only by a click in the send dialog. Neither polling nor a paste
 // in the message composer should ever trigger a clipboard read.
-export async function readClipboard(){
+export async function readClipboard(signal?:AbortSignal){
+  signal?.throwIfAborted()
   if(navigator.clipboard?.read){
     const items=await navigator.clipboard.read()
+    signal?.throwIfAborted()
     for(const item of items){
       if(item.types.includes('image/png'))return packImage(await item.getType('image/png'))
       if(item.types.includes('text/plain')){
@@ -41,7 +47,14 @@ export async function readClipboard(){
     throw Error('relay_invalid')
   }
   if(navigator.clipboard?.readText)return packText(await navigator.clipboard.readText())
-  throw Error('clipboard')
+  throw Error('relay_clipboard')
+}
+
+// The paste event's DataTransfer is only readable during dispatch.
+export async function fromPaste(data:DataTransfer):Promise<Clip>{
+  const file=data.files[0]??Array.from(data.items).find(i=>i.kind==='file')?.getAsFile()
+  if(file)return packImage(file)
+  return packText(data.getData('text/plain'))
 }
 
 export async function contents(clip:Clip){

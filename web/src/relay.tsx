@@ -7,7 +7,7 @@ import {Modal} from './dialog'
 import {bytes} from './files'
 import {useLifetime} from './live'
 import {describe,useT} from './language'
-import {contents,packImage,packText,readClipboard,writeClipboard,type Clip} from './clipboard'
+import {contents,fromPaste,packText,textFits,readClipboard,writeClipboard,type Clip} from './clipboard'
 import './relay.css'
 
 type Peer={id:string,name:string}
@@ -49,14 +49,19 @@ export function Relay({notify}:{notify:(s:string)=>void}){
   const [failed,setFailed]=useState(false)
   const [version,refresh]=useState(0)
   const [selection,select]=useState('')
-  const [outgoing,stage]=useState<{clip:Clip,value:Value}>()
+  const [outgoing,stage]=useState<string|{clip:Clip,value:Blob}>('')
+  const [reading,setReading]=useState(false)
+  const read=useRef<AbortController|null>(null)
+  const input=useRef<HTMLTextAreaElement>(null)
   const [incoming,take]=useState<{value:Value,expires:number}>()
   const [busy,setBusy]=useState(false)
   const pending=useRef(false)
   const panel=useRef<HTMLDivElement>(null)
   const [error,setError]=useState<unknown>()
   const life=useLifetime()
-  useEffect(()=>{if(open)panel.current?.focus()},[open])
+  const imageDraft=typeof outgoing!=='string'
+  useEffect(()=>{if(open&&!incoming&&!imageDraft)input.current?.focus()},[open,incoming,imageDraft])
+  useLayoutEffect(()=>()=>read.current?.abort(),[])
   useEffect(()=>{
     const ctl=new AbortController()
     const signal=ctl.signal
@@ -96,11 +101,13 @@ export function Relay({notify}:{notify:(s:string)=>void}){
   const options=routes.flatMap(route=>route.peers.map(peer=>({route,peer,key:route.id+'/'+route.device+'/'+peer.id})))
   const selected=options.find(p=>p.key===selection)
   function close(){
-    setOpen(false);select('');stage(undefined);take(undefined);setError(undefined)
+    cancelRead()
+    setOpen(false);select('');stage('');take(undefined);setError(undefined)
   }
   async function run(work:(signal:AbortSignal)=>Promise<void>){
     const signal=life.current
     if(!signal||signal.aborted||pending.current)return
+    cancelRead()
     pending.current=true
     setBusy(true);setError(undefined)
     try{await work(signal)}
@@ -110,26 +117,62 @@ export function Relay({notify}:{notify:(s:string)=>void}){
       if(!signal.aborted){setBusy(false);refresh(n=>n+1)}
     }
   }
-  function prepare(get:()=>Promise<Clip>){
-    if(!selected)return
-    void run(async signal=>{
-      const clip=await get().catch(err=>{
-        if(err instanceof DOMException||err instanceof TypeError)throw Error('relay_clipboard')
-        throw err
-      })
+  // Reading the system clipboard may wait indefinitely on a permission
+  // sheet. Keep it independent of sending, receiving and closing the dialog.
+  function cancelRead(){
+    read.current?.abort()
+    read.current=null
+    setReading(false)
+  }
+  function clear(){
+    cancelRead()
+    stage('')
+    setError(undefined)
+    input.current?.focus()
+  }
+  async function prepare(get:(signal:AbortSignal)=>Promise<Clip>){
+    if(pending.current||life.current?.aborted)return
+    cancelRead()
+    const ctl=read.current=new AbortController()
+    const {signal}=ctl
+    setReading(true)
+    setError(undefined)
+    const timeout=window.setTimeout(()=>{
+      cancelRead()
+      setError(Error('relay_clipboard'))
+      input.current?.focus()
+    },8000)
+    signal.addEventListener('abort',()=>clearTimeout(timeout),{once:true})
+    try{
+      const clip=await get(signal)
+      if(signal.aborted)return
       const value=await contents(clip).catch(()=>{throw Error('relay_invalid')})
-      if(!signal.aborted)stage({clip,value})
-    })
+      if(!signal.aborted)stage(typeof value==='string'?value:{clip,value})
+    }catch(err){
+      if(!signal.aborted){
+        setError(err instanceof Error&&['relay_large','relay_invalid'].includes(err.message)?err:Error('relay_clipboard'))
+        input.current?.focus()
+      }
+    }finally{
+      if(!signal.aborted)cancelRead()
+    }
+  }
+  function edit(text:string){
+    cancelRead()
+    if(!textFits(text)){setError(Error('relay_large'));return}
+    setError(undefined)
+    stage(text)
   }
   function send(){
-    if(!selected||!outgoing)return
+    if(!selected||!outgoing||read.current)return
     const {route,peer}=selected
     void run(async signal=>{
+      const clip=typeof outgoing==='string'?packText(outgoing):outgoing.clip
       const target=client(route.id)
       const live=await readRoute(route.id,signal)
       const current=live.peers.find(p=>p.id===peer.id)
       if(live.device!==route.device||!current)throw Error('relay_unavailable')
-      await target.relay('send',{device:route.device,peer:peer.id,...outgoing.clip},signal)
+      await target.relay('send',{device:route.device,peer:peer.id,...clip},signal)
       if(!signal.aborted){close();notify(t('Delivered to ','已送达 ')+current.name)}
     })
   }
@@ -145,14 +188,14 @@ export function Relay({notify}:{notify:(s:string)=>void}){
   function copy(){
     if(!incoming||incoming.expires<=Date.now()){take(undefined);setError(Error('relay_expired'));return}
     void run(async signal=>{
-      try{await writeClipboard(incoming.value)}catch{throw Error('relay_clipboard')}
+      try{await writeClipboard(incoming.value)}catch{throw Error('relay_copy')}
       if(!signal.aborted){take(undefined);notify(t('Copied','已复制'));close()}
     })
   }
   // Removing or disabling a focused button can return focus to the page.
   // Only the sole open dialog can own a page-level paste.
   useEffect(()=>{
-    if(!open||!selected||incoming||busy)return
+    if(!open||incoming||busy)return
     const dialog=panel.current?.closest<HTMLDialogElement>('dialog[open]')
     if(!dialog)return
     function paste(e:ClipboardEvent){
@@ -162,16 +205,24 @@ export function Relay({notify}:{notify:(s:string)=>void}){
         if(target!==document&&target!==document.body&&target!==document.documentElement)return
         if(document.querySelectorAll('dialog[open]').length!==1)return
       }
-      e.preventDefault()
       e.stopPropagation()
-      const image=e.clipboardData.files[0]
-      const text=e.clipboardData.getData('text/plain')
-      prepare(async()=>image?packImage(image):packText(text))
+      const data=e.clipboardData
+      // Preserve the native selection, undo and caret when editing text.
+      if(target===input.current&&data.types.includes('text/plain')&&!data.files.length&&
+        !Array.from(data.items).some(item=>item.kind==='file')){
+        cancelRead()
+        return
+      }
+      e.preventDefault()
+      void prepare(()=>fromPaste(data))
     }
     document.addEventListener('paste',paste)
     return ()=>document.removeEventListener('paste',paste)
   })
+  const warning=error?<p role="alert">{describe(error,t)}</p>:null
   const title=t('Clipboard relay','剪贴板接力')
+  const shortcut=document.documentElement.classList.contains('mac')||navigator.platform.startsWith('Mac')?'⌘V':'Ctrl+V'
+  const hint=t('Paste text or a PNG here','在这里粘贴文字或 PNG 图片')
   return <>
     <button className="relay-link" title={title} aria-label={title} onClick={()=>{setRoutes([]);setOpen(true)}}><Icon name="relay" size={21}/>
       {!!count&&<span>{count}</span>}</button>
@@ -187,20 +238,32 @@ export function Relay({notify}:{notify:(s:string)=>void}){
               <button className="icon" title={t('Dismiss','忽略')} disabled={busy} onClick={()=>receive(r,o,true)}><Icon name="close"/></button>
             </div>))}
           </section>}
-          <p>{t('Choose one connected device. Items expire in one minute and stay out of chat history.','从所有已连接的设备中选一台。内容只保留一分钟，不写入聊天记录。')}</p>
+          <div className="relay-source">
+            <div className="relay-source-bar">
+              <strong>{t('Content','接力内容')}</strong>
+              {outgoing?<button type="button" disabled={busy} onClick={clear}>{t('Clear','清空')}</button>:
+                <button type="button" className="relay-read" disabled={busy||reading} onClick={()=>{input.current?.focus();void prepare(readClipboard)}}>
+                  <Icon name="copy" size={16}/>{reading?t('Reading…','正在读取…'):t('Read clipboard','读取剪贴板')}
+                </button>}
+            </div>
+            {typeof outgoing==='string'?<textarea aria-label={hint} placeholder={hint+'  '+shortcut}
+              ref={input} disabled={busy} rows={3} value={outgoing} dir="auto" spellCheck={false} autoComplete="off"
+              onChange={e=>edit(e.target.value)}/>:<ClipPreview value={outgoing.value}/>}
+            {reading&&<small role="status">{t('You can also paste now with ','也可以直接按 ')+shortcut+t('.',' 粘贴。')}</small>}
+          </div>
+          {warning}
+          <h3>{t('Send to','发送到')}</h3>
           <div className="relay-targets">
-            {options.map(({peer,route,key})=><button key={key} disabled={busy} aria-pressed={key===selection} onClick={()=>{select(key);panel.current?.focus()}}>
+            {options.map(({peer,route,key})=><button key={key} disabled={busy} aria-pressed={key===selection} onClick={()=>{select(key);if(!outgoing)input.current?.focus()}}>
               <Icon name="desktop"/><span><bdi>{peer.name}</bdi><small>{route.name||t('My devices','我的设备')} · {peer.id.slice(0,10)}</small></span>
               {key===selection&&<Icon name="check"/>}
             </button>)}
           </div>
-          {!options.length?<p>{t('No compatible devices connected.','暂时没有已连接且支持接力的设备。')}</p>:
-            outgoing?<ClipPreview value={outgoing.value}/>:<button className="button" disabled={busy||!selected} onClick={()=>prepare(readClipboard)}>
-              <Icon name="copy"/>{t('Read clipboard or paste here','读取剪贴板，或在此粘贴')}</button>}
-          {outgoing&&<footer><button className="button" disabled={busy} onClick={()=>stage(undefined)}>{t('Clear','清空')}</button>
-            <button className="button primary" disabled={!selected||busy} onClick={send}>{t('Send once','发送一次')}</button></footer>}
+          {!options.length&&<p>{t('No compatible devices connected.','暂时没有已连接且支持接力的设备。')}</p>}
+          <footer><small>{t('Expires in 1 minute · No chat history','1 分钟后过期 · 不写入聊天记录')}</small>
+            <button className="button primary" disabled={!selected||!outgoing||busy||reading} onClick={send}>{t('Send once','发送一次')}</button></footer>
         </>}
-        {!!error&&<p role="alert">{describe(error,t)}</p>}
+        {incoming&&warning}
       </div>
     </Modal>,document.body)}
   </>

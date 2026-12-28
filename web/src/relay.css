@@ -3,7 +3,7 @@
 .relay h3 { font-size:13px; color:var(--muted); margin-bottom:5px }
 .relay section { padding-bottom:14px; border-bottom:1px solid var(--hair) }
 .relay .offer,.relay-targets button { display:flex; align-items:center; gap:12px; padding:10px; text-align:left; width:100% }
-.relay-targets { margin:14px 0; overflow:auto; max-height:28dvh }
+.relay-targets { margin:6px 0 12px; overflow:auto; max-height:28dvh }
 .relay .offer span,.relay-targets span { flex:1; min-width:0 }
 .relay bdi,.relay small { display:block; text-overflow:ellipsis; white-space:nowrap; overflow:hidden }
 .relay small { font-weight:400 }
@@ -11,6 +11,15 @@
 .relay .clip-text { font-size:13px; max-height:150px; overflow:auto; white-space:pre-wrap }
 .relay .clip-image { max-width:100%; max-height:180px; object-fit:contain; display:block; margin:12px auto; border-radius:10px }
 .relay>.button { width:100%; margin-top:14px }
-.relay footer { margin-top:14px }
+.relay footer { margin-top:14px; justify-content:space-between; flex-wrap:nowrap }
+.relay footer .button { flex:none }
+.relay-source { margin:14px 0 18px; border-radius:12px; border:1px solid var(--hair); background:var(--bg); padding:8px 12px }
+.relay-source:focus-within { border-color:var(--accent) }
+.relay-source-bar { display:flex; gap:6px; align-items:center; justify-content:space-between; font-size:13px }
+.relay-source-bar button { padding:6px; color:var(--accent); gap:5px; font-size:12px }
+.relay-source textarea { display:block; width:100%; resize:vertical; min-height:64px; max-height:20dvh; padding:6px 0; outline:none; font-size:14px }
+.relay-source small { margin-bottom:4px }
+.relay p[role=alert] { font-size:13px; color:var(--warn); margin:6px 0 12px }
+@media(max-width:390px) { .relay footer { flex-wrap:wrap } .relay footer .button { width:100% } }
 
 .relay-link { position:relative }
