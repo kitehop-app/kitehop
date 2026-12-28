@@ -34,7 +34,10 @@ jobs:
         run: mobile/bind.sh android
       - name: Verify the Android app and instrumentation package
         run: |
-          gradle -p mobile/android --no-daemon :checks:run assembleDebug assembleDebugAndroidTest
+          nproc
+          df -h "$RUNNER_TEMP"
+          du -h mobile/android/libs/kitehop.aar
+          gradle -p mobile/android --no-daemon --stacktrace :checks:run assembleDebug assembleDebugAndroidTest
           apk=$(find mobile/android/build/outputs/apk/debug -name '*.apk' -print -quit)
           test -s "$apk"
           unzip -Z1 "$apk" > "$RUNNER_TEMP/contents.txt"
