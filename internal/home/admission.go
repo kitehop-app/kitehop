@@ -57,7 +57,7 @@ func (h *Home) Remember(ctx context.Context, g Group, a Attempt) error {
 
 // Commit binds the exact signed addition to its query, never to a later edge
 // for the same public key. ctx also bounds the lifetime of the admission.
-func (h *Home) Commit(ctx context.Context, s *link.Session, a Attempt, name string) error {
+func (h *Home) Commit(ctx context.Context, s *link.Session, a Attempt, name string, future bool) error {
 	key := h.Key()
 	return s.AddDevice(ctx, func(tx *store.LocalTx, m members.Result) (*pb.Record, error) {
 		st, err := readState(tx)
@@ -82,7 +82,11 @@ func (h *Home) Commit(ctx context.Context, s *link.Session, a Attempt, name stri
 		if err := context.Cause(ctx); err != nil {
 			return nil, err
 		}
-		add, err := key.NewDeviceAdd(entry.Group.ID, ms, s.PeerSPKI, name)
+		sign := key.NewDeviceAdd
+		if future {
+			sign = key.NewFutureDevice
+		}
+		add, err := sign(entry.Group.ID, ms, s.PeerSPKI, name)
 		if err != nil {
 			return nil, err
 		}

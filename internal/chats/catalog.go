@@ -25,6 +25,14 @@ import (
 type location struct {
 	ID   string
 	Name string
+	Icon string `json:",omitempty"`
+	// Only the primary entry stores local display names. Each other chat
+	// maps independently verified signing identities to paired devices.
+	Aliases  map[string]string `json:",omitempty"`
+	Peers    map[string]string `json:",omitempty"`
+	Invites  []string          `json:",omitempty"`
+	Owner    string            `json:",omitempty"`
+	Incoming *offerSource      `json:",omitempty"`
 }
 
 type catalog struct {
@@ -59,6 +67,30 @@ func (c catalog) valid() bool {
 	for i, e := range c.Entries {
 		if !validID(e.ID) || seen[e.ID] || (i != 0 || e.Name != "") && !validName(e.Name) {
 			return false
+		}
+		if e.Icon != "" && !validIcon(e.Icon) || i != 0 && len(e.Aliases) != 0 || i == 0 && (len(e.Invites) > 0 || len(e.Peers) > 0 || e.Incoming != nil) {
+			return false
+		}
+		if e.Owner != "" && !validDevice(e.Owner) || e.Owner == "" && (len(e.Invites) != 0 || len(e.Peers) != 0 || e.Incoming != nil) {
+			return false
+		}
+		if in := e.Incoming; in != nil && (!validDevice(in.Peer) || !validDevice(in.Sender) || !validDevice(in.Binding)) {
+			return false
+		}
+		for id, label := range e.Aliases {
+			if !validDevice(id) || !validName(label) {
+				return false
+			}
+		}
+		for id, remote := range e.Peers {
+			if !validDevice(id) || !validDevice(remote) {
+				return false
+			}
+		}
+		for _, id := range e.Invites {
+			if !validDevice(id) {
+				return false
+			}
 		}
 		seen[e.ID] = true
 	}

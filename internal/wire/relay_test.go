@@ -14,10 +14,13 @@ func TestClipboardRequiresNegotiation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, v := range []Purpose{Sync, File, Pair, Result, "kitehop/1.3/sync"} {
+	for _, v := range []Purpose{Sync, File, Pair, Result, PairHistory, FileHistory, ResultHistory, "kitehop/1.3/sync", "kitehop/3.0/sync"} {
 		if _, err := Parse(v, raw); err != Protocol {
 			t.Fatal(v, err)
 		}
+	}
+	if _, err := Parse(SyncChats, raw); err != nil {
+		t.Fatal(err)
 	}
 	if _, err := Parse(SyncRelay, raw); err != nil {
 		t.Fatal(err)

@@ -79,6 +79,9 @@ func (p *peer) shareFiles() error {
 			} else {
 				retry = nil
 			}
+			if p.owner.Links.HistoryFilter(p.Peer) != nil {
+				ids = slices.DeleteFunc(slices.Clone(ids), func(id ID) bool { return !p.owner.fileVisible(p.ctx, p.Peer, id) })
+			}
 			if !sent || !slices.Equal(last, ids) {
 				if err := p.sendIDs(pb.IdPurpose_IDS_FILES, nil, ids); err != nil {
 					return err
@@ -173,6 +176,9 @@ func (s *Syncer) handleFiles(ctx context.Context, session *link.Session) error {
 				// Keep reading while a simultaneous request or check is on the wire.
 				s.launch(func() error {
 					return session.SendFileReply(func() (*pb.Packet, error) {
+						if !s.fileVisible(ctx, session.Peer, ID(req.RecordId)) {
+							return &pb.Packet{Body: &pb.Packet_Signal{Signal: pb.Signal_SIGNAL_UNAVAILABLE}}, nil
+						}
 						reply, err := s.files.Serve(ctx, session.Peer, req)
 						if err == nil && !matchesRequest(req, reply) {
 							return nil, wire.Protocol

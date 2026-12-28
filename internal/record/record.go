@@ -67,7 +67,7 @@ func parse(wire *pb.Record, groupID [16]byte) (*Record, error) {
 	if wire == nil {
 		return nil, ErrInvalid
 	}
-	if len(wire.Header) > MaxHeaderSize || len(wire.Payload) > MaxPayloadSize {
+	if len(wire.Header) > MaxScopedHeaderSize || len(wire.Payload) > MaxPayloadSize {
 		return nil, ErrLimit
 	}
 	if len(wire.Header) == 0 || !validSignatureEncoding(wire.Signature) {
@@ -76,6 +76,9 @@ func parse(wire *pb.Record, groupID [16]byte) (*Record, error) {
 	h := new(pb.Header)
 	if err := proto.Unmarshal(wire.Header, h); err != nil {
 		return nil, ErrInvalid
+	}
+	if len(wire.Header) > MaxHeaderSize+34*len(h.Admissions) {
+		return nil, ErrLimit
 	}
 	if err := checkHeader(h, groupID); err != nil {
 		return nil, err

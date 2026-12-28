@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
 
@@ -107,6 +108,9 @@ func TestInstallationEventsCarryNoForeignMessages(t *testing.T) {
 	if e := await(secondary, "message"); e.ID != msg.ID {
 		t.Fatalf("wrong message event: %+v", e)
 	}
+	if e := await(primary, "chats"); e != (api.Event{Type: "chats"}) {
+		t.Fatalf("message details escaped through catalog: %+v", e)
+	}
 	request(t, s, "POST", base+"/preferences", `{"preview":"full"}`, "")
 	if e := await(primary, "preferences"); e != (api.Event{Type: "preferences"}) {
 		t.Fatalf("unexpected settings details: %+v", e)
@@ -135,7 +139,7 @@ func TestMissingDeviceCannotBecomeANewIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	s = start(t, cfg)
-	if got := list(t, s); len(got) != 2 || got[1] != c {
+	if got := list(t, s); len(got) != 2 || !reflect.DeepEqual(got[1], c) {
 		t.Fatalf("identity changed: %+v", got)
 	}
 }

@@ -153,3 +153,19 @@ func (h *Home) reset(ctx context.Context) error {
 	h.key = nil
 	return h.loadKey(ctx)
 }
+
+// AcceptInvitation installs an already authenticated grant in a fresh
+// conversation. There is no undecided user prompt to journal. All device
+// records and the local membership become durable in the same transaction.
+func (h *Home) AcceptInvitation(ctx context.Context, g Group, source [32]byte, set *link.DeviceSet) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	st := h.state
+	if h.enrolling || h.recovery != nil || st.Group != nil || st.Pending != nil || h.key == nil ||
+		source == st.DeviceID || !set.Members.Current[st.DeviceID] || !set.Members.Current[source] || !set.AddedBy(source, st.DeviceID) {
+		return ErrState
+	}
+	st.Group = &g
+	st.AdmittedBy = &source
+	return h.save(ctx, st, set.Rows)
+}

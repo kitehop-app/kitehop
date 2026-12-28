@@ -62,16 +62,24 @@ func (t *Timeouts) defaults() {
 	}
 }
 
+// ChatHandler runs only for the lifetime of a negotiated, authenticated
+// primary session. The host is derived from that socket, not from a peer hint.
+type ChatHandler func(ctx context.Context, local, peer ID, host string, in <-chan *pb.ChatControl, send func(*pb.ChatControl) error)
+
 type Config struct {
-	Key       *record.Key
-	Store     *store.Store // nil for a device without a group
-	GroupID   [16]byte
-	RootID    ID
-	Handlers  Handlers
-	Clipboard *relay.Exchange
-	Relay     *relay.Hub // optional, scoped to this manager and identity
-	Timeouts  Timeouts
-	OnError   func(net.Addr, error)
+	// The ephemeral pairing dialer must use the capabilities of the runtime
+	// that will serve the resulting membership, not its own empty store.
+	EnrollScoped bool
+	Chats        ChatHandler
+	Key          *record.Key
+	Store        *store.Store // nil for a device without a group
+	GroupID      [16]byte
+	RootID       ID
+	Handlers     Handlers
+	Clipboard    *relay.Exchange
+	Relay        *relay.Hub // optional, scoped to this manager and identity
+	Timeouts     Timeouts
+	OnError      func(net.Addr, error)
 }
 
 type slot struct {
@@ -168,10 +176,12 @@ type connection struct {
 	manager *Manager
 	slot
 	client    bool
+	history   bool
 	ctx       context.Context
 	stop      context.CancelCauseFunc
 	conn      *tls.Conn
 	stream    *wire.Stream
+	chat      chan *pb.ChatControl
 	clipboard *relay.Endpoint
 	relay     *relay.Route // attached after mutual authorization, guarded by manager.mu
 	started   time.Time
@@ -252,6 +262,12 @@ func (m *Manager) run(parent context.Context, raw net.Conn, p wire.Purpose, cfg 
 	err = conn.HandshakeContext(hctx)
 	cancel()
 	if err != nil {
+		// A v1-only server rejects the newer ALPN identifier during ClientHello,
+		// before it asks for our certificate. Retrying may never follow a
+		// completed handshake or an authorization failure.
+		if client && conn.ConnectionState().NegotiatedProtocol == "" && len(conn.ConnectionState().PeerCertificates) == 0 && len(cfg.NextProtos) > 1 && wire.Purpose(cfg.NextProtos[0]).ScopedHistory() && len(m.snapshot().boundaries) == 0 && legacyHelloError(err) {
+			return errLegacyHello
+		}
 		return err
 	}
 	cs := conn.ConnectionState()
@@ -262,7 +278,7 @@ func (m *Manager) run(parent context.Context, raw net.Conn, p wire.Purpose, cfg 
 		return err
 	}
 	ctx, stop := context.WithCancelCause(parent)
-	c := &connection{manager: m, slot: slot{peer, p}, client: client, ctx: ctx, stop: stop, conn: conn, started: time.Now(),
+	c := &connection{manager: m, history: version.ScopedHistory(), slot: slot{peer, p}, client: client, ctx: ctx, stop: stop, conn: conn, started: time.Now(),
 		stream: wire.New(conn, version, m.cfg.Timeouts.Progress), check: make(chan struct{}, 1)}
 	interrupt := context.AfterFunc(ctx, func() { raw.Close() })
 	defer func() {
@@ -332,6 +348,9 @@ func (c *connection) register() error {
 	m := c.manager
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if len(m.state.boundaries) != 0 && !c.history {
+		return wire.Protocol
+	}
 	if len(m.open) >= wire.MaxConnections {
 		return wire.Limit
 	}
@@ -364,6 +383,9 @@ func (c *connection) unregister() {
 }
 
 func (c *connection) allowed(d *devices) bool {
+	if len(d.boundaries) != 0 && !c.history {
+		return false
+	}
 	switch c.purpose {
 	case wire.Sync, wire.File:
 		return d.Current[c.manager.id] && !d.Removed[c.peer] && (!c.member || d.Current[c.peer])

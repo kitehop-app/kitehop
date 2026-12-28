@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -68,4 +69,10 @@ func (s *Server) copyClipboard(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	write(w, serial)
+}
+
+// OpenClipboard gives the trusted native host the same short-lived lease
+// as the desktop tray. It is never reachable from a browser request.
+func (s *Server) OpenClipboard(ctx context.Context) (*relay.Lease, error) {
+	return s.clipboard.Open(ctx)
 }

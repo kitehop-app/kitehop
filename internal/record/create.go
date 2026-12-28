@@ -24,6 +24,11 @@ func (k *Key) NewDeviceAdd(groupID [16]byte, timeMS int64, spki []byte, name str
 	})
 }
 
+func (k *Key) NewFutureDevice(groupID [16]byte, timeMS int64, spki []byte, name string) (*Record, error) {
+	add := &pb.DeviceAdd{Spki: bytes.Clone(spki), FutureName: &name}
+	return k.sign(groupID, timeMS, nil, pb.Kind_KIND_DEVICE_ADD, &pb.Payload{Body: &pb.Payload_DeviceAdd{DeviceAdd: add}})
+}
+
 func (k *Key) NewDeviceRemove(groupID [16]byte, timeMS int64, targetID [32]byte, keepIDs [][32]byte) (*Record, error) {
 	ids := slices.Clone(keepIDs)
 	slices.SortFunc(ids, func(a, b [32]byte) int { return bytes.Compare(a[:], b[:]) })
@@ -38,7 +43,11 @@ func (k *Key) NewDeviceRemove(groupID [16]byte, timeMS int64, targetID [32]byte,
 }
 
 func (k *Key) NewItem(groupID [16]byte, timeMS int64, pos Position, item *pb.Item) (*Record, error) {
-	return k.sign(groupID, timeMS, &pos, pb.Kind_KIND_ITEM, &pb.Payload{
+	return k.NewScopedItem(groupID, timeMS, pos, item, nil)
+}
+
+func (k *Key) NewScopedItem(groupID [16]byte, timeMS int64, pos Position, item *pb.Item, admissions [][]byte) (*Record, error) {
+	return k.signFor(groupID, timeMS, &pos, pb.Kind_KIND_ITEM, admissions, &pb.Payload{
 		Body: &pb.Payload_Item{Item: proto.CloneOf(item)},
 	})
 }
@@ -50,6 +59,9 @@ func (k *Key) NewDelete(groupID [16]byte, timeMS int64, pos Position, recordID [
 }
 
 func (k *Key) sign(groupID [16]byte, timeMS int64, pos *Position, kind pb.Kind, p *pb.Payload) (*Record, error) {
+	return k.signFor(groupID, timeMS, pos, kind, nil, p)
+}
+func (k *Key) signFor(groupID [16]byte, timeMS int64, pos *Position, kind pb.Kind, admissions [][]byte, p *pb.Payload) (*Record, error) {
 	p.Nonce = make([]byte, 32)
 	rand.Read(p.Nonce)
 	if err := checkPayload(kind, p); err != nil {
@@ -64,6 +76,9 @@ func (k *Key) sign(groupID [16]byte, timeMS int64, pos *Position, kind pb.Kind, 
 	}
 	ph := sha256.Sum256(payload)
 	h := &pb.Header{GroupId: groupID[:], DeviceId: k.id[:], Kind: &kind, TimeMs: &timeMS, PayloadHash: ph[:]}
+	for _, id := range admissions {
+		h.Admissions = append(h.Admissions, bytes.Clone(id))
+	}
 	if pos != nil {
 		h.LogId, h.Seq = pos.LogID[:], &pos.Seq
 	}

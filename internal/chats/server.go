@@ -19,12 +19,19 @@ import (
 )
 
 type Chat struct {
-	ID      string `json:"id"`
-	Name    string `json:"name"`
-	Primary bool   `json:"primary"`
-	Device  string `json:"device"`
-	Grouped bool   `json:"grouped"`
-	Pending bool   `json:"pending"`
+	Revision       uint64       `json:"revision,omitempty"`
+	Incoming       bool         `json:"incoming,omitempty"`
+	Icon           string       `json:"icon,omitempty"`
+	LastMessage    *api.Message `json:"last_message,omitempty"`
+	AuthorName     string       `json:"author_name,omitempty"`
+	Members        []string     `json:"members,omitempty"`
+	PendingDevices []string     `json:"pending_devices,omitempty"`
+	ID             string       `json:"id"`
+	Name           string       `json:"name"`
+	Primary        bool         `json:"primary"`
+	Device         string       `json:"device"`
+	Grouped        bool         `json:"grouped"`
+	Pending        bool         `json:"pending"`
 }
 
 type List struct {
@@ -32,13 +39,17 @@ type List struct {
 }
 
 type service struct {
-	app      *api.Server
-	keys     *keyspace
-	writes   int
-	retiring bool
+	proofs    links
+	addresses map[string]string
+	app       *api.Server
+	keys      *keyspace
+	writes    int
+	retiring  bool
 }
 
 type Server struct {
+	started chan struct{}
+	changed chan struct{}
 	ctx     context.Context
 	cancel  context.CancelFunc
 	cfg     node.Config
@@ -85,7 +96,7 @@ func Start(ctx context.Context, cfg node.Config, version string) (*Server, error
 		return nil, err
 	}
 	ctx, cancel := context.WithCancel(ctx)
-	s := &Server{ctx: ctx, cancel: cancel, cfg: cfg, version: version, dir: index, active: make(map[string]*service)}
+	s := &Server{started: make(chan struct{}), changed: make(chan struct{}), ctx: ctx, cancel: cancel, cfg: cfg, version: version, dir: index, active: make(map[string]*service)}
 	if err := s.start(); err != nil {
 		s.Close()
 		return nil, err
@@ -94,12 +105,16 @@ func Start(ctx context.Context, cfg node.Config, version string) (*Server, error
 	for _, c := range s.catalog.Entries {
 		s.monitor(c.ID, s.active[c.ID])
 	}
+	close(s.started)
+	go s.reconcileInvitations()
 	return s, nil
 }
 
 func (s *Server) start() error {
 	var err error
-	s.primary, err = api.Start(s.ctx, s.cfg, s.version)
+	primary := s.cfg
+	primary.Chats = s.runInvitations
+	s.primary, err = api.Start(s.ctx, primary, s.version)
 	if err != nil {
 		return err
 	}
@@ -127,6 +142,17 @@ func (s *Server) start() error {
 				return home.ErrState
 			}
 			seen[binding] = true
+			if grouped && c.Incoming != nil {
+				if deviceString(binding) != c.Incoming.Binding {
+					return home.ErrState
+				}
+				c = associate(c, c.Incoming.Sender, c.Incoming.Peer)
+				c.Incoming = nil
+				s.catalog.Entries[i] = c
+				if err := s.save(s.ctx, s.catalog); err != nil {
+					return err
+				}
+			}
 		}
 	}
 	return nil
@@ -135,8 +161,25 @@ func (s *Server) start() error {
 // All registered services must remain live. A fatal node error must not
 // silently remove an entry and make previously ambiguous writes succeed.
 func (s *Server) monitor(id string, chat *service) {
+	changes, unsubscribe := chat.app.Subscribe()
 	go func() {
-		<-chat.app.Done()
+		defer unsubscribe()
+		for {
+			select {
+			case <-chat.app.Done():
+				goto stopped
+			case ev := <-changes:
+				switch ev.Type {
+				case "message", "deleted":
+					s.mu.Lock()
+					if s.active[id] == chat {
+						s.notify("chats", chat.app)
+					}
+					s.mu.Unlock()
+				}
+			}
+		}
+	stopped:
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		if s.active[id] == chat {
@@ -212,10 +255,27 @@ func (s *Server) describe(c location) Chat {
 	app := s.active[c.ID].app
 	device := app.DeviceID()
 	_, grouped, pending := app.PairContext()
-	return Chat{ID: c.ID, Name: c.Name, Primary: app == s.primary, Device: hex.EncodeToString(device[:]), Grouped: grouped, Pending: pending}
+	result := Chat{Incoming: c.Incoming != nil, ID: c.ID, Name: c.Name, Icon: c.Icon, Primary: app == s.primary, Device: hex.EncodeToString(device[:]), Grouped: grouped, Pending: pending}
+	if owner := deviceString(s.primary.DeviceID()); app != s.primary && c.Owner == owner {
+		devices := app.Node().Devices()
+		if len(c.Invites) != 0 {
+			result.PendingDevices = pendingInvites(c, owner, result.Device, s.primary.Node().Devices(), devices)
+		}
+		for _, d := range devices {
+			if other := c.Peers[deviceString(d.ID)]; other != "" && !slices.Contains(result.PendingDevices, other) && d.Current && !d.Removed {
+				result.Members = append(result.Members, other)
+			}
+		}
+		slices.Sort(result.Members)
+	}
+	return result
 }
 
 func (s *Server) notify(kind string, exclude *api.Server) {
+	if kind == "chats" && exclude == nil {
+		close(s.changed)
+		s.changed = make(chan struct{})
+	}
 	for _, chat := range s.active {
 		if chat.app != exclude {
 			chat.app.Notify(kind)
@@ -223,8 +283,8 @@ func (s *Server) notify(kind string, exclude *api.Server) {
 	}
 }
 
-func (s *Server) create(ctx context.Context, name string, join bool) (Chat, error) {
-	c := location{ID: randomID(), Name: name}
+func (s *Server) create(ctx context.Context, c location, join bool) (Chat, error) {
+	c.ID = randomID()
 	if s.active[c.ID] != nil || s.catalog.Retire != nil && s.catalog.Retire.ID == c.ID {
 		return Chat{}, home.ErrState
 	}
@@ -244,7 +304,19 @@ func (s *Server) create(ctx context.Context, name string, join bool) (Chat, erro
 	}
 	chat, err := s.open(c.ID, keys, true)
 	if err == nil && !join {
-		err = chat.app.Initialize(ctx)
+		// A local alias must never become the public name of a new signing identity.
+		var name string
+		for _, p := range s.primary.Node().Devices() {
+			if p.ID == s.primary.DeviceID() {
+				name = p.Name
+				break
+			}
+		}
+		if name != "" {
+			_, err = chat.app.Node().CreateGroup(ctx, name)
+		} else {
+			err = chat.app.Initialize(ctx)
+		}
 	}
 	keys.mu.Lock()
 	keys.beforeSet = nil
@@ -271,10 +343,10 @@ func (s *Server) create(ctx context.Context, name string, join bool) (Chat, erro
 	return s.describe(c), nil
 }
 
-func (s *Server) rename(ctx context.Context, i int, name string) (Chat, error) {
+func (s *Server) update(ctx context.Context, i int, entry location) (Chat, error) {
 	next := s.catalog
 	next.Entries = slices.Clone(next.Entries)
-	next.Entries[i].Name = name
+	next.Entries[i] = entry
 	if err := s.save(ctx, next); err != nil {
 		return Chat{}, err
 	}

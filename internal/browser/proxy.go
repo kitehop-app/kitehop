@@ -46,8 +46,8 @@ func LocalTransport(dir string) *http.Transport {
 func allowed(method, path string) bool {
 	switch method + " " + path {
 	case "GET /relay", "POST /relay/send", "POST /relay/take", "POST /relay/dismiss",
-		"GET /files", "GET /status", "GET /addresses", "GET /events", "GET /messages", "GET /archives",
-		"POST /init", "POST /add", "POST /join", "POST /rejoin", "POST /rejoin/abandon",
+		"GET /files", "GET /status", "GET /addresses", "GET /events", "GET /messages", "GET /history", "GET /archives",
+		"POST /init", "POST /pair-device", "POST /add", "POST /join", "POST /rejoin", "POST /rejoin/abandon",
 		"POST /answer", "POST /connect", "POST /messages", "POST /preferences":
 		return true
 	}
@@ -79,7 +79,7 @@ func splitScope(method, path string) (prefix, local string, catalog bool) {
 	if len(id) != 32 || strings.Trim(id, "0123456789abcdef") != "" {
 		return "", "", false
 	}
-	if (!hasPath && method == "DELETE") || (tail == "name" && method == "POST") {
+	if (!hasPath && method == "DELETE") || ((tail == "name" || tail == "alias" || tail == "invite") && method == "POST") {
 		return "", path, true
 	}
 	if !hasPath || tail == "" {
@@ -118,7 +118,7 @@ func (s *Server) proxy(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	if !catalog && !allowed(r.Method, path) || r.URL.RawQuery != "" && (r.Method != "GET" || path != "/messages") {
+	if !catalog && !allowed(r.Method, path) || r.URL.RawQuery != "" && (r.Method != "GET" || path != "/messages" && path != "/history") {
 		fail(w, 404, "not_found")
 		return
 	}

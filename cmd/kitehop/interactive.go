@@ -150,6 +150,32 @@ func rejoinQuestion(st api.Status, cmd command) (string, error) {
 func (c *client) pair(ctx context.Context, cmd command, st api.Status) error {
 	in := &api.Input{Address: cmd.arg}
 	pending := st.Pending
+	route := cmd.name
+	if cmd.name == "add" && cmd.primary {
+		in.History = cmd.history
+		if in.History == "" {
+			q := tr("Share available history in “All devices”? Choose n for new messages only. Other devices must be up to date for that option. [y/n] ", "同步「所有设备」的可用历史吗？选 n 只同步新消息，其他设备也需要升级。[y/n] ")
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case answer := <-ask(q, false):
+				switch answer {
+				case "y":
+					in.History = "all"
+				case "n":
+					in.History = "new"
+				default:
+					return problem("cancel")
+				}
+			}
+		}
+		route = "pair-device"
+	}
+	if cmd.name == "add" && !st.Grouped && (cmd.primary || c.chat != "") {
+		if err := c.prepareAdd(ctx, st); err != nil {
+			return err
+		}
+	}
 	if cmd.name == "rejoin" {
 		q, err := rejoinQuestion(st, cmd)
 		if err != nil {
@@ -176,7 +202,7 @@ func (c *client) pair(ctx context.Context, cmd command, st api.Status) error {
 	// Only the decoder may read or close this response. A concurrent Close
 	// can leave a read waiting for the next request on the same connection.
 	ctx, cancel := context.WithCancel(ctx)
-	body, err := c.request(ctx, "POST", "/"+cmd.name, in)
+	body, err := c.request(ctx, "POST", "/"+route, in)
 	if err != nil {
 		cancel()
 		return err

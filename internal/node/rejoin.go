@@ -106,12 +106,12 @@ func (n *Node) Rejoin(ctx context.Context, address, name string, ui pair.NewUI) 
 				return ErrRejoinPeer
 			}
 			address = pending.Address
-			err = pair.Query(ctx, next, u)
+			err = pair.Query(n.enrollment(ctx), next, u)
 		} else if _, joined := next.Group(); !joined {
 			if address == "" {
 				return home.ErrState
 			}
-			err = pair.Rejoin(ctx, next, address, name, u, group, peers)
+			err = pair.Rejoin(n.enrollment(ctx), next, address, name, u, group, peers)
 		}
 		g, joined := next.Group()
 		if !joined {

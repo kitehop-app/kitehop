@@ -22,6 +22,9 @@ message Header {
   optional int64 seq = 5;
   optional int64 time_ms = 6;
   optional bytes payload_hash = 7;
+  // v2 item only. Present even on a redacted record, so an unauthorized
+  // device can distinguish a withheld payload from a gap needing repair.
+  repeated bytes admissions = 8;
 }
 
 message Payload {
@@ -37,6 +40,9 @@ message Payload {
 message DeviceAdd {
   optional bytes spki = 1;
   optional string device_name = 2;
+  // Exactly one name. Old readers require device_name so they cannot
+  // authorize a device carrying only this restricted addition.
+  optional string future_name = 3;
 }
 
 message DeviceRemove {
@@ -85,7 +91,44 @@ message Packet {
     bytes file_block = 17;
     PairMatched pair_matched = 18;
     Clipboard clipboard = 19;
+    ChatControl chat = 20;
   }
+}
+
+// Only on a negotiated 2.0 primary sync connection. Never stored in a
+// shared message log or forwarded by intermediary devices.
+message ChatControl {
+  enum Step {
+    NONE = 0;
+    OFFER = 1;
+    ACCEPT = 2;
+    GRANT = 3;
+    READY = 4;
+    ADDRESS = 5;
+    WITHDRAWN = 6; // no grant is outstanding for this candidate
+  }
+  Step step = 1;
+  bytes binding = 2;
+  bytes sender = 3;
+  uint32 port = 4;
+  string name = 5;
+  string icon = 6;
+  bytes spki = 7;
+  bytes group = 8;
+  bytes root = 9;
+  repeated Record records = 10;
+  repeated DeviceLink links = 11;
+  bytes member_proof = 12;
+  bytes candidate = 13; // only on WITHDRAWN, identifies the exact unanswered key
+}
+
+// Each device vouches for its own two public identities. Only carried
+// between installations that already share both conversations.
+message DeviceLink {
+  bytes primary = 1;
+  bytes member = 2;
+  bytes primary_signature = 3;
+  bytes member_signature = 4;
 }
 
 // On sync 1.1 or later, manual offers use strictly increasing

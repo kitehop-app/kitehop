@@ -28,11 +28,13 @@ type Server struct {
 	mu      sync.Mutex
 	until   time.Time
 	used    int
+	future  bool
 	active  *attempt
 	queries []time.Time
 }
 
 type attempt struct {
+	future    bool
 	cancel    context.CancelCauseFunc
 	key       home.Attempt
 	nonceSent bool
@@ -41,7 +43,9 @@ type attempt struct {
 
 func NewServer(h *home.Home, ui OldUI) *Server { return &Server{h: h, ui: ui} }
 
-func (o *Server) OpenWindow(ctx context.Context) error {
+func (o *Server) OpenWindow(ctx context.Context) error { return o.OpenWithHistory(ctx, false) }
+
+func (o *Server) OpenWithHistory(ctx context.Context, future bool) error {
 	cfg := o.h.Config()
 	if cfg.Store == nil || o.ui == nil {
 		return wire.Membership
@@ -62,7 +66,7 @@ func (o *Server) OpenWindow(ctx context.Context) error {
 	if o.active != nil || time.Now().Before(o.until) {
 		return wire.Busy
 	}
-	o.until, o.used = time.Now().Add(window), 0
+	o.until, o.used, o.future = time.Now().Add(window), 0, future
 	return nil
 }
 
@@ -83,7 +87,7 @@ func (o *Server) begin(ctx context.Context) (context.Context, *attempt, error) {
 	}
 	ctx, stop := context.WithDeadlineCause(ctx, o.until, wire.Timeout)
 	ctx, cancel := context.WithCancelCause(ctx)
-	o.active = &attempt{cancel: func(err error) { cancel(err); stop() }}
+	o.active = &attempt{future: o.future, cancel: func(err error) { cancel(err); stop() }}
 	return ctx, o.active, nil
 }
 
@@ -111,6 +115,9 @@ func (o *Server) Pair(parent context.Context, s *link.Session) error {
 		return err
 	}
 	defer o.finish(a)
+	if a.future && !s.SupportsHistory {
+		return wire.Protocol
+	}
 	g, ok := o.h.Group()
 	if !ok {
 		return wire.Membership
@@ -186,7 +193,7 @@ func (o *Server) Pair(parent context.Context, s *link.Session) error {
 	if name == "" {
 		return wire.Protocol
 	}
-	if err := o.h.Commit(ctx, s, a.key, name); err != nil {
+	if err := o.h.Commit(ctx, s, a.key, name, a.future); err != nil {
 		if cause := context.Cause(ctx); cause != nil {
 			return cause
 		}

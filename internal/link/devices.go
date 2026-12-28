@@ -22,6 +22,7 @@ type device struct {
 	target ID
 	spki   []byte
 	name   string
+	future bool
 	keep   []members.ID
 }
 
@@ -31,9 +32,13 @@ func (d *device) packetRecord() *pb.Record {
 
 // Published snapshots, including their record bytes, are immutable.
 type devices struct {
-	rows  map[ID]*device
-	keys  map[ID][]byte
-	bytes int
+	rows        map[ID]*device
+	keys        map[ID][]byte
+	bytes       int
+	ordinary    []members.Add
+	boundaries  map[ID]members.Add
+	removes     []members.Remove
+	fullHistory members.Set
 	members.Result
 }
 
@@ -60,8 +65,9 @@ func parseDevice(group [16]byte, raw *pb.Record) (*device, *record.Record, error
 		PayloadHash: ID(h.PayloadHash), Kind: store.Kind(h.GetKind()), Author: ID(h.DeviceId), TimeMS: h.GetTimeMs()}}
 	switch d.row.Kind {
 	case store.DeviceAdd:
+		d.future = p.GetDeviceAdd().FutureName != nil
 		d.spki = p.GetDeviceAdd().Spki
-		d.name = p.GetDeviceAdd().GetDeviceName()
+		d.name = record.DeviceName(p.GetDeviceAdd())
 		d.target, err = record.DeviceID(d.spki)
 		if err != nil {
 			return nil, nil, wire.Record
@@ -144,6 +150,7 @@ func (m *Manager) merge(base *devices, batch deviceBatch, kind batchKind) (*devi
 			return nil, nil, wire.Record
 		}
 	}
+	next.boundaries = make(map[ID]members.Add)
 	var adds []members.Add
 	var removes []members.Remove
 	for _, d := range next.rows {
@@ -151,7 +158,13 @@ func (m *Manager) merge(base *devices, batch deviceBatch, kind batchKind) (*devi
 			if d.row.Author == m.cfg.RootID && d.target == m.cfg.RootID {
 				selfAdd = true
 			}
-			adds = append(adds, members.Add{Author: d.row.Author, Target: d.target})
+			edge := members.Add{Author: d.row.Author, Target: d.target}
+			if d.future {
+				next.boundaries[d.row.ID] = edge
+			} else {
+				next.ordinary = append(next.ordinary, edge)
+			}
+			adds = append(adds, edge)
 		} else {
 			removes = append(removes, members.Remove{Author: d.row.Author, Target: d.target, KeepIDs: d.keep})
 		}
@@ -160,6 +173,8 @@ func (m *Manager) merge(base *devices, batch deviceBatch, kind batchKind) (*devi
 		return nil, nil, wire.Record
 	}
 	next.Result = members.Compute(m.cfg.RootID, adds, removes)
+	next.removes = removes
+	next.fullHistory = members.Visible(m.cfg.RootID, next.ordinary, removes, next.Ever)
 	for _, r := range fresh {
 		if !next.Ever[r.Author] {
 			return nil, nil, wire.Record
@@ -196,6 +211,9 @@ func (m *Manager) apply(ctx context.Context, source *connection, batch deviceBat
 	next, rows, err := m.merge(m.state, batch, kind)
 	if err != nil {
 		return err
+	}
+	if source != nil && len(next.boundaries) != 0 && !source.history {
+		return wire.Protocol
 	}
 	if kind == additions && (!next.Current[m.id] || !next.Current[source.peer]) {
 		return wire.Membership

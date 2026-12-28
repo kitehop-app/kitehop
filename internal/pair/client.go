@@ -19,6 +19,14 @@ import (
 
 var ErrDuplicate = errors.New("pair: already joined on this device")
 
+type scopedKey struct{}
+
+// ScopedEnrollment enables the newer pairing protocol only for a client
+// that can also serve protected sync and files once enrollment succeeds.
+func ScopedEnrollment(ctx context.Context, enabled bool) context.Context {
+	return context.WithValue(ctx, scopedKey{}, enabled)
+}
+
 type excludedKey struct{}
 
 // Excluding prevents a new admission from duplicating an existing membership.
@@ -84,7 +92,8 @@ func (n *client) run(ctx context.Context, query bool) error {
 	}
 	return n.h.WithEnrollment(query, func(key *record.Key, p home.Pending) error {
 		n.key = key
-		cfg := link.Config{Key: key}
+		scoped, _ := ctx.Value(scopedKey{}).(bool)
+		cfg := link.Config{Key: key, EnrollScoped: scoped}
 		purpose := wire.Pair
 		var expected *link.ID
 		if query {
@@ -269,7 +278,7 @@ func (n *client) accept(ctx context.Context, id [16]byte, rows []*pb.Record) err
 			added = true
 		}
 		if target == n.pending.OldID && adder == "" {
-			adder = add.GetDeviceName()
+			adder = record.DeviceName(add)
 		}
 	}
 	if !root {

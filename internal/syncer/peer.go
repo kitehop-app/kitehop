@@ -177,7 +177,7 @@ func (p *peer) poll(progress related) error {
 	if p.side == nil {
 		switch {
 		case p.need:
-			ids, err := p.owner.db.Missing(p.ctx)
+			ids, err := p.owner.db.MissingVisible(p.ctx, p.owner.Links.HistoryFilter(p.owner.key.ID()))
 			if err != nil {
 				return err
 			}
@@ -309,6 +309,8 @@ func (p *peer) queueControl(packet *pb.Packet) error {
 
 func (p *peer) packet(packet *pb.Packet, progress related) error {
 	switch {
+	case packet.GetChat() != nil:
+		return p.DeliverChat(packet.GetChat())
 	case packet.GetRecord() != nil:
 		r, err := p.receive(packet.GetRecord())
 		if err != nil {
@@ -368,6 +370,14 @@ func (p *peer) sendRecord(id ID, payloadOnly bool) error {
 		}
 		if r.Kind < store.Item || payloadOnly && r.State != store.Present {
 			return nil, nil
+		}
+		// Headers preserve log continuity. Resolve the audience for every
+		// transfer, including repairs and explicit requests for old payloads.
+		if r.Kind == store.Item && !p.owner.visibleTo(p.Peer, r) {
+			if payloadOnly {
+				return nil, nil
+			}
+			r.Payload = nil
 		}
 		return &pb.Record{Header: r.Header, Signature: r.Signature, Payload: r.Payload}, nil
 	})

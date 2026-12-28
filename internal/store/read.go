@@ -117,21 +117,29 @@ func (s *Store) After(ctx context.Context, logID [16]byte, seq int64, visit func
 }
 
 func (s *Store) Missing(ctx context.Context) ([][32]byte, error) {
-	rows, err := s.db.QueryContext(ctx, "SELECT id FROM records WHERE payload IS NULL AND deleted = 0 ORDER BY id")
+	return s.MissingVisible(ctx, nil)
+}
+
+// MissingVisible applies a precomputed membership snapshot without
+// acquiring a network lock while a database cursor is held.
+func (s *Store) MissingVisible(ctx context.Context, visible func([]byte) bool) ([][32]byte, error) {
+	rows, err := s.db.QueryContext(ctx, "SELECT id,header FROM records WHERE payload IS NULL AND deleted = 0 ORDER BY id")
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	var ids [][32]byte
 	for rows.Next() {
-		var id []byte
-		if err := rows.Scan(&id); err != nil {
+		var id, header []byte
+		if err := rows.Scan(&id, &header); err != nil {
 			return nil, err
 		}
 		if len(id) != 32 {
 			return nil, ErrInvalidRecord
 		}
-		ids = append(ids, [32]byte(id))
+		if visible == nil || visible(header) {
+			ids = append(ids, [32]byte(id))
+		}
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -167,6 +175,25 @@ func (s *Store) History(ctx context.Context, after *Cursor, limit int, reachable
 		args = []any{after.TimeMS, after.ID[:]}
 	}
 	rows, err := s.db.QueryContext(ctx, q+" ORDER BY time_ms, id", args...)
+	if err != nil {
+		return nil, err
+	}
+	return s.collect(rows, limit, reachable)
+}
+
+// Recent reads a bounded page newest-first. The full key keeps identical
+// timestamps stable across pages, including after a deletion.
+func (s *Store) Recent(ctx context.Context, before *Cursor, limit int, reachable func([32]byte) bool) ([]Record, error) {
+	if limit <= 0 {
+		return nil, errors.New("store: history limit must be positive")
+	}
+	q := selectRecords + "WHERE kind = 3 AND payload IS NOT NULL"
+	var args []any
+	if before != nil {
+		q += " AND (time_ms, id) < (?, ?)"
+		args = []any{before.TimeMS, before.ID[:]}
+	}
+	rows, err := s.db.QueryContext(ctx, q+" ORDER BY time_ms DESC, id DESC", args...)
 	if err != nil {
 		return nil, err
 	}

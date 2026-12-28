@@ -3,7 +3,6 @@ package chats
 import (
 	"context"
 	"encoding/json"
-	"io"
 	"net/http"
 	"path"
 	"slices"
@@ -53,7 +52,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		r = r.Clone(r.Context())
 		r.URL.Path, r.URL.RawPath = p, ""
 	}
-	if p == "/chats" || id != "" && (p == "/" || p == "/name") {
+	if p == "/chats" || id != "" && (p == "/" || p == "/name" || p == "/invite" || p == "/alias") {
 		reply, code := s.manage(w, r, id)
 		if code != "" {
 			fail(w, code)
@@ -66,7 +65,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	write := r.Method != "GET" && r.Method != "HEAD"
 	if write {
 		switch p {
-		case "/add":
+		case "/add", "/pair-device":
 			if !s.adding.TryLock() {
 				fail(w, "busy")
 				return
@@ -93,6 +92,16 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if len(bindings) != 0 {
 		r = r.WithContext(pair.Excluding(r.Context(), bindings))
 	}
+	if p == "/status" {
+		s.mu.Lock()
+		for _, c := range s.catalog.Entries {
+			if s.active[c.ID] == chat {
+				r = r.WithContext(api.WithLabels(r.Context(), s.labels(c, chat.app)))
+				break
+			}
+		}
+		s.mu.Unlock()
+	}
 	chat.app.ServeHTTP(w, r)
 }
 
@@ -113,6 +122,13 @@ func (s *Server) acquire(id, p string, write bool) (*service, [][32]byte, string
 	chat := s.active[id]
 	if chat == nil {
 		return nil, nil, "not_found"
+	}
+	if write && (p == "/join" || p == "/init" || p == "/rejoin" || p == "/add" || p == "/pair-device") {
+		for _, c := range s.catalog.Entries {
+			if c.ID == id && c.Incoming != nil {
+				return nil, nil, "busy"
+			}
+		}
 	}
 	if chat.retiring {
 		return nil, nil, "busy"
@@ -150,34 +166,23 @@ func (s *Server) manage(w http.ResponseWriter, r *http.Request, id string) (any,
 	if r.URL.RawQuery != "" {
 		return nil, "input"
 	}
-	var name string
-	var join bool
+	var in change
 	switch {
-	case r.Method == "GET" && id == "", r.Method == "DELETE" && r.URL.Path == "/":
-	case r.Method == "POST" && (id == "" || r.URL.Path == "/name"):
+	case r.Method == "GET" && id == "":
+		return s.Directory(r.Context(), false)
+	case r.Method == "DELETE" && r.URL.Path == "/":
+	case r.Method == "POST" && (id == "" || r.URL.Path == "/name" || r.URL.Path == "/invite" || r.URL.Path == "/alias"):
 		var code string
-		name, join, code = readName(http.MaxBytesReader(w, r.Body, 1024), id == "")
+		in, code = readChange(http.MaxBytesReader(w, r.Body, 32<<10), r.URL.Path)
 		if code != "" {
 			return nil, code
 		}
 	default:
 		return nil, "not_found"
 	}
-	if r.Method == "GET" {
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		if s.ctx.Err() != nil {
-			return nil, "busy"
-		}
-		var list List
-		for _, c := range s.catalog.Entries {
-			list.Chats = append(list.Chats, s.describe(c))
-		}
-		return list, ""
-	}
 	// A fresh membership must not appear between a joining device's
 	// duplicate check and its final pairing decision.
-	if id == "" && !join {
+	if id == "" && !in.join {
 		if !s.joining.TryLock() {
 			return nil, "busy"
 		}
@@ -197,57 +202,29 @@ func (s *Server) manage(w http.ResponseWriter, r *http.Request, id string) (any,
 	var chat Chat
 	var err error
 	if id == "" {
-		chat, err = s.create(ctx, name, join)
+		if !s.validTargets(in.devices) {
+			return nil, "input"
+		}
+		c := location{Name: in.name, Icon: in.icon, Invites: in.devices}
+		if len(c.Invites) > 0 {
+			c.Owner = deviceString(s.primary.DeviceID())
+		}
+		chat, err = s.create(ctx, c, in.join)
 	} else {
 		i := slices.IndexFunc(s.catalog.Entries, func(c location) bool { return c.ID == id })
 		if i < 0 {
 			return nil, "not_found"
 		}
 		if r.Method == "DELETE" {
+			if s.catalog.Entries[i].Incoming != nil {
+				return nil, "busy"
+			}
 			return s.drop(ctx, i)
 		}
-		chat, err = s.rename(ctx, i, name)
+		return s.modify(ctx, i, r.URL.Path, in)
 	}
 	if err != nil {
 		return nil, "storage"
 	}
 	return chat, ""
-}
-
-func readName(r io.Reader, create bool) (string, bool, string) {
-	var name string
-	var join, hasName, hasJoin bool
-	d := json.NewDecoder(r)
-	if t, err := d.Token(); err != nil || t != json.Delim('{') {
-		return "", false, "input"
-	}
-	for d.More() {
-		k, err := d.Token()
-		if err != nil {
-			return "", false, "input"
-		}
-		v, err := d.Token()
-		if err != nil {
-			return "", false, "input"
-		}
-		switch {
-		case k == "name" && !hasName:
-			name, hasName = v.(string)
-		case k == "join" && create && !hasJoin:
-			join, hasJoin = v.(bool)
-		default:
-			return "", false, "input"
-		}
-		if k == "name" && !hasName || k == "join" && !hasJoin {
-			return "", false, "input"
-		}
-	}
-	if t, err := d.Token(); err != nil || t != json.Delim('}') || d.Decode(new(any)) != io.EOF {
-		return "", false, "input"
-	}
-	name = strings.TrimSpace(name)
-	if !validName(name) {
-		return "", false, "name"
-	}
-	return name, join, ""
 }

@@ -13,6 +13,10 @@ type Purpose string
 
 const (
 	Sync          Purpose = "kitehop/1.0/sync"
+	SyncChats     Purpose = "kitehop/2.0/sync"
+	PairHistory   Purpose = "kitehop/2.0/pair"
+	FileHistory   Purpose = "kitehop/2.0/file"
+	ResultHistory Purpose = "kitehop/2.0/result"
 	SyncClipboard Purpose = "kitehop/1.2/sync"
 	SyncRelay     Purpose = "kitehop/1.1/sync"
 	File          Purpose = "kitehop/1.0/file"
@@ -23,14 +27,29 @@ const (
 // Base is the connection slot. Versions of the same purpose compete
 // for one live session, while the stream retains the negotiated version.
 func (k Purpose) Base() Purpose {
-	if k == SyncRelay || k == SyncClipboard {
+	if k == FileHistory {
+		return File
+	}
+	if k == ResultHistory {
+		return Result
+	}
+	if k == PairHistory {
+		return Pair
+	}
+	if k == SyncRelay || k == SyncClipboard || k == SyncChats {
 		return Sync
 	}
 	return k
 }
 
-func (k Purpose) Valid() bool   { return k.Base() == Sync || k == File || k == Pair || k == Result }
-func (k Purpose) Grouped() bool { return k.Base() == Sync || k == File }
+func (k Purpose) Valid() bool {
+	b := k.Base()
+	return b == Sync || b == File || b == Pair || b == Result
+}
+func (k Purpose) Grouped() bool { return k.Base() == Sync || k.Base() == File }
+func (k Purpose) ScopedHistory() bool {
+	return k == PairHistory || k == SyncChats || k == FileHistory || k == ResultHistory
+}
 
 func Parse(k Purpose, data []byte) (*pb.Packet, error) {
 	if len(data) > MaxPacket {
@@ -44,12 +63,15 @@ func Parse(k Purpose, data []byte) (*pb.Packet, error) {
 }
 
 func checkRecord(r *pb.Record, device bool) error {
-	if len(r.GetHeader()) > record.MaxHeaderSize || len(r.GetPayload()) > record.MaxPayloadSize {
+	if len(r.GetHeader()) > record.MaxScopedHeaderSize || len(r.GetPayload()) > record.MaxPayloadSize {
 		return Limit
 	}
 	var h pb.Header
 	if len(r.GetHeader()) == 0 || len(r.GetSignature()) == 0 || proto.Unmarshal(r.Header, &h) != nil || h.GetKind() <= 0 {
 		return Record
+	}
+	if len(r.Header) > record.MaxHeaderSize+34*len(h.Admissions) {
+		return Limit
 	}
 	if (h.GetKind() <= pb.Kind_KIND_DEVICE_REMOVE) != device || (device && r.Payload == nil) {
 		return Record
@@ -62,6 +84,55 @@ func checkRecord(r *pb.Record, device bool) error {
 func Validate(k Purpose, p *pb.Packet) error {
 	if !k.Valid() {
 		return Protocol
+	}
+	if c := p.GetChat(); c != nil {
+		if k != SyncChats || c.Step < pb.ChatControl_OFFER || c.Step > pb.ChatControl_WITHDRAWN || len(c.Binding) != 32 || len(c.Sender) != 32 || c.Port == 0 || c.Port > 65535 {
+			return Protocol
+		}
+		if len(c.Name) > 255 || len(c.Icon) > 32 || len(c.Spki) > 256 || len(c.Records) > MaxDeviceRecords || proto.Size(c) > 1<<20 {
+			return Limit
+		}
+		if c.Step == pb.ChatControl_WITHDRAWN {
+			if len(c.Candidate) != 32 {
+				return Protocol
+			}
+		} else if len(c.Candidate) > 0 {
+			return Protocol
+		}
+		switch c.Step {
+		case pb.ChatControl_OFFER, pb.ChatControl_ACCEPT, pb.ChatControl_GRANT:
+			if len(c.Spki) != record.SPKISize || len(c.MemberProof) < 8 || len(c.MemberProof) > 72 {
+				return Protocol
+			}
+		default:
+			if len(c.Spki)+len(c.MemberProof) > 0 {
+				return Protocol
+			}
+		}
+		if len(c.Links) > MaxDevices || len(c.Links) > 0 && c.Step != pb.ChatControl_ADDRESS {
+			return Protocol
+		}
+		for _, a := range c.Links {
+			if len(a.GetPrimary()) != 32 || len(a.GetMember()) != 32 || len(a.GetPrimarySignature()) > 72 || len(a.GetMemberSignature()) > 72 {
+				return Protocol
+			}
+		}
+		if c.Step == pb.ChatControl_GRANT {
+			if len(c.Group) != 16 || len(c.Root) != 32 || len(c.Records) == 0 {
+				return Protocol
+			}
+			for _, r := range c.Records {
+				if err := checkRecord(r, true); err != nil {
+					return err
+				}
+			}
+		} else if len(c.Group) != 0 || len(c.Root) != 0 || len(c.Records) != 0 {
+			return Protocol
+		}
+		return nil
+	}
+	if k == SyncChats {
+		k = SyncClipboard
 	}
 	if clip, ok := p.GetBody().(*pb.Packet_Clipboard); ok {
 		if (k != SyncRelay && k != SyncClipboard) || clip.Clipboard.GetSequence() == 0 {

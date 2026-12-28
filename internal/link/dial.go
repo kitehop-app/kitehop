@@ -94,6 +94,17 @@ func (m *Manager) Dial(ctx context.Context, p wire.Purpose, address string, expe
 	return m.connect(ctx, p, addr, expected, nil, release)
 }
 
+var errLegacyHello = errors.New("link: legacy handshake")
+
+func legacyHelloError(err error) bool {
+	// Go TLS returns remote alerts wrapped in net.OpError.
+	var op *net.OpError
+	if !errors.As(err, &op) || op.Op != "remote error" || op.Err == nil {
+		return false
+	}
+	return op.Err.Error() == "tls: internal error" || op.Err.Error() == "tls: no application protocol"
+}
+
 func (m *Manager) connect(ctx context.Context, p wire.Purpose, addr string, expected *ID, identified func(ID), release func()) error {
 	var releasePeer func()
 	finish := sync.OnceFunc(func() {
@@ -139,7 +150,17 @@ func (m *Manager) connect(ctx context.Context, p wire.Purpose, addr string, expe
 			}
 		}
 	}
-	return m.run(ctx, raw, p, cfg, finish)
+	err = m.run(ctx, raw, p, cfg, finish)
+	if !errors.Is(err, errLegacyHello) {
+		return err
+	}
+	legacy := cfg.Clone()
+	legacy.NextProtos = cfg.NextProtos[1:]
+	raw, err = d.DialContext(ctx, "tcp", addr)
+	if err != nil {
+		return err
+	}
+	return m.run(ctx, raw, p, legacy, finish)
 }
 
 type target struct {

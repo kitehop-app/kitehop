@@ -23,6 +23,7 @@ import (
 )
 
 type Server struct {
+	scopedHistory     bool
 	mux               http.ServeMux
 	n                 *node.Node
 	version, hostname string
@@ -51,7 +52,7 @@ func StartShared(ctx context.Context, cfg node.Config, version string, primary *
 	// Pairing callbacks can outlive an HTTP request. Signal shutdown before
 	// waiting for the node, which itself waits for those callbacks.
 	ctx, stop := context.WithCancel(ctx)
-	s := &Server{version: version, done: ctx.Done(), stop: stop}
+	s := &Server{scopedHistory: cfg.Chats != nil, version: version, done: ctx.Done(), stop: stop}
 	s.hostname, _ = os.Hostname()
 	if record.CheckDeviceName(s.hostname) != nil {
 		s.hostname = "KiteHop"
@@ -86,6 +87,9 @@ func StartShared(ctx context.Context, cfg node.Config, version string, primary *
 	s.mux.HandleFunc("POST /init", s.initGroup)
 	s.mux.HandleFunc("POST /connect", s.connect)
 	s.mux.HandleFunc("POST /add", s.add)
+	if s.scopedHistory {
+		s.mux.HandleFunc("POST /pair-device", s.add)
+	}
 	s.mux.HandleFunc("POST /join", s.join)
 	s.mux.HandleFunc("POST /rejoin", s.rejoin)
 	s.mux.HandleFunc("POST /rejoin/abandon", s.abandonRejoin)
@@ -100,6 +104,7 @@ func StartShared(ctx context.Context, cfg node.Config, version string, primary *
 	s.mux.HandleFunc("GET /files/{id}/content", s.content)
 	s.mux.HandleFunc("POST /files/{id}/fetch", s.fileAction)
 	s.mux.HandleFunc("POST /files/{id}/clear", s.fileAction)
+	s.mux.HandleFunc("GET /history", s.page)
 	s.mux.HandleFunc("GET /messages", s.messages)
 	s.mux.HandleFunc("POST /messages", s.send)
 	s.mux.HandleFunc("DELETE /messages/{id}", s.delete)
@@ -128,11 +133,13 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 type Device struct {
-	ID      string `json:"id"`
-	Name    string `json:"name"`
-	Online  bool   `json:"online"`
-	Current bool   `json:"current"`
-	Removed bool   `json:"removed"`
+	OriginalName string `json:"original_name,omitempty"`
+	PrimaryID    string `json:"primary_id,omitempty"`
+	ID           string `json:"id"`
+	Name         string `json:"name"`
+	Online       bool   `json:"online"`
+	Current      bool   `json:"current"`
+	Removed      bool   `json:"removed"`
 }
 
 type Status struct {
@@ -163,10 +170,18 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 	if st.Saved == nil {
 		st.Saved = []string{}
 	}
+	labels, labeled := r.Context().Value(labelsKey{}).(Labels)
+	if labeled && !grouped {
+		dev := Device{ID: st.ID, Name: st.Name, Online: true, Current: true}
+		labels.apply(&dev)
+		st.Name = dev.Name
+		st.Devices = append(st.Devices, dev)
+	}
 	for _, d := range s.n.Devices() {
-		dev := Device{id(d.ID), d.Name, d.Online, d.Current, d.Removed}
+		dev := Device{ID: id(d.ID), Name: d.Name, Online: d.Online, Current: d.Current, Removed: d.Removed}
+		labels.apply(&dev)
 		if dev.ID == st.ID {
-			st.Name = d.Name
+			st.Name = dev.Name
 			st.Removed = d.Removed
 			dev.Online = true
 		}
@@ -199,6 +214,7 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 func id(v node.ID) string { return hex.EncodeToString(v[:]) }
 
 type Input struct {
+	History string `json:"history,omitempty"`
 	Name    string `json:"name,omitempty"`
 	Address string `json:"address,omitempty"`
 	Text    string `json:"text,omitempty"`

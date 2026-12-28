@@ -15,13 +15,15 @@ import (
 )
 
 const (
-	MaxHeaderSize     = 4096
-	MaxPayloadSize    = 2 << 20
-	MaxTextSize       = 1 << 20
-	MaxDeviceNameSize = 255
-	MaxMediaTypeSize  = 255
-	MaxFileNameSize   = 1024
-	MaxThumbnailSize  = 256 << 10
+	MaxHeaderSize       = 4096
+	MaxGrants           = 4096
+	MaxScopedHeaderSize = MaxHeaderSize + MaxGrants*34
+	MaxPayloadSize      = 2 << 20
+	MaxTextSize         = 1 << 20
+	MaxDeviceNameSize   = 255
+	MaxMediaTypeSize    = 255
+	MaxFileNameSize     = 1024
+	MaxThumbnailSize    = 256 << 10
 )
 
 // CanAdvanceClock does not affect whether a record is accepted or sorted.
@@ -54,6 +56,17 @@ func checkHeader(h *pb.Header, groupID [16]byte) error {
 		h.GetKind() <= 0 || h.TimeMs == nil || len(h.PayloadHash) != sha256.Size {
 		return ErrInvalid
 	}
+	if len(h.Admissions) > 0 && h.GetKind() != pb.Kind_KIND_ITEM {
+		return ErrInvalid
+	}
+	if len(h.Admissions) > MaxGrants {
+		return ErrLimit
+	}
+	for i, id := range h.Admissions {
+		if len(id) != 32 || i > 0 && bytes.Compare(h.Admissions[i-1], id) >= 0 {
+			return ErrInvalid
+		}
+	}
 	if isDevice(h.GetKind()) {
 		if h.LogId != nil || h.Seq != nil {
 			return ErrInvalid
@@ -68,6 +81,13 @@ func isDevice(kind pb.Kind) bool {
 	return kind == pb.Kind_KIND_DEVICE_ADD || kind == pb.Kind_KIND_DEVICE_REMOVE
 }
 
+func DeviceName(a *pb.DeviceAdd) string {
+	if a.GetFutureName() != "" {
+		return a.GetFutureName()
+	}
+	return a.GetDeviceName()
+}
+
 func checkPayload(kind pb.Kind, p *pb.Payload) error {
 	if len(p.GetNonce()) != 32 {
 		return ErrInvalid
@@ -75,7 +95,10 @@ func checkPayload(kind pb.Kind, p *pb.Payload) error {
 	switch kind {
 	case pb.Kind_KIND_DEVICE_ADD:
 		add := p.GetDeviceAdd()
-		if err := CheckDeviceName(add.GetDeviceName()); err != nil {
+		if add == nil || (add.FutureName == nil) == (add.DeviceName == nil) {
+			return ErrInvalid
+		}
+		if err := CheckDeviceName(DeviceName(add)); err != nil {
 			return err
 		}
 		_, err := parsePublicKey(add.GetSpki())

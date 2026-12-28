@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"strings"
 	"testing"
@@ -44,7 +45,7 @@ func TestChatSelection(t *testing.T) {
 	if !ok || !cmd.archived {
 		t.Fatal("failed to parse archived history")
 	}
-	if got, err := selectChat(all, cmd.chat); err != nil || got != b {
+	if got, err := selectChat(all, cmd.chat); err != nil || !reflect.DeepEqual(got, b) {
 		t.Fatalf("wrong chat: %+v, %v", got, err)
 	}
 }
@@ -131,6 +132,9 @@ func testChats(t *testing.T, bin string) {
 	if err := ctl.json(t.Context(), "GET", "/chats/"+other+"/status", nil, &st); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := a.exec("", "--chat", other, "add", "--history", "new"); err == nil {
+		t.Fatal("accepted primary history mode in secondary chat")
+	}
 	old := a.start(t, "--chat", other, "add")
 	old.expect(t, "Waiting")
 	fresh := b.start(t, "chat", "join", "Office", st.Address)
@@ -208,6 +212,8 @@ func testImplicitChat(t *testing.T, bin string) {
 	// The implicit /add must keep using the same chat for /answer even
 	// after a second client creates a new conversation.
 	old := a.start(t, "add")
+	old.expect(t, "Share available history")
+	old.enter(t, "y")
 	old.expect(t, "Waiting")
 	old.expect(t, "kitehop chat join NAME")
 	addr := a.status(t).Address
@@ -296,5 +302,19 @@ func TestCancelledChatCleanup(t *testing.T) {
 				t.Fatalf("cleanup returned %t after %d attempts", ok, attempts)
 			}
 		})
+	}
+}
+
+func TestHistorySelection(t *testing.T) {
+	for _, choice := range []string{"all", "new"} {
+		c, ok := parse([]string{"add", "--history", choice})
+		if !ok || c.history != choice {
+			t.Fatalf("missing explicit history option %q", choice)
+		}
+	}
+	for _, choice := range []string{"", "unknown", "ALL"} {
+		if _, ok := parse([]string{"add", "--history", choice}); ok {
+			t.Fatal("unexpected choice accepted")
+		}
 	}
 }

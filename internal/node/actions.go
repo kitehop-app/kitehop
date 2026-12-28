@@ -79,18 +79,22 @@ func (n *Node) CreateGroup(ctx context.Context, name string) (home.Group, error)
 	return g, err
 }
 
+func (n *Node) enrollment(ctx context.Context) context.Context {
+	return pair.ScopedEnrollment(ctx, n.chats != nil && n.clipboard != nil)
+}
+
 func (n *Node) Join(ctx context.Context, address, name string, ui pair.NewUI) error {
 	addr, err := link.Address(address)
 	if err != nil {
 		return err
 	}
 	return n.change(ctx, addr, func(ctx context.Context) error {
-		return pair.Join(ctx, n.h, addr, name, ui)
+		return pair.Join(n.enrollment(ctx), n.h, addr, name, ui)
 	})
 }
 
 func (n *Node) Query(ctx context.Context, ui pair.NewUI) error {
-	return n.change(ctx, "", func(ctx context.Context) error { return pair.Query(ctx, n.h, ui) })
+	return n.change(ctx, "", func(ctx context.Context) error { return pair.Query(n.enrollment(ctx), n.h, ui) })
 }
 
 func (n *Node) Abandon(ctx context.Context) error {
@@ -112,13 +116,14 @@ func (n *Node) acquire(ctx context.Context) (*runtime, error) {
 	return n.run, nil
 }
 
-func (n *Node) OpenWindow(ctx context.Context) error {
+func (n *Node) OpenWindow(ctx context.Context) error { return n.OpenWithHistory(ctx, false) }
+func (n *Node) OpenWithHistory(ctx context.Context, future bool) error {
 	r, err := n.acquire(ctx)
 	if err != nil {
 		return err
 	}
 	defer r.wg.Done()
-	return r.server.OpenWindow(ctx)
+	return r.server.OpenWithHistory(ctx, future)
 }
 
 func (n *Node) CloseWindow() {
@@ -174,12 +179,26 @@ type Message struct {
 }
 
 func (n *Node) History(ctx context.Context, after *store.Cursor, limit int) ([]Message, error) {
+	return n.history(ctx, after, limit, false)
+}
+
+func (n *Node) Recent(ctx context.Context, before *store.Cursor, limit int) ([]Message, error) {
+	return n.history(ctx, before, limit, true)
+}
+
+func (n *Node) history(ctx context.Context, after *store.Cursor, limit int, reverse bool) ([]Message, error) {
 	r, err := n.acquire(ctx)
 	if err != nil {
 		return nil, err
 	}
 	defer r.wg.Done()
-	rows, err := r.syncer.History(ctx, after, limit)
+	var rows []store.Record
+	if reverse {
+		reachable := r.links.Members().Reachable
+		rows, err = r.home.Config().Store.Recent(ctx, after, limit, func(id ID) bool { return reachable[id] })
+	} else {
+		rows, err = r.syncer.History(ctx, after, limit)
+	}
 	if err != nil {
 		return nil, err
 	}

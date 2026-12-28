@@ -3,6 +3,7 @@ package link
 import (
 	"context"
 	"io"
+	"net"
 	"time"
 
 	"github.com/kitehop-app/kitehop/internal/store"
@@ -33,16 +34,17 @@ type Event struct {
 // On clean EOF in Pair or Result, Events closes after the last packet and
 // the handler can finish saving before returning.
 type Session struct {
-	Peer         ID
-	PeerSPKI     []byte
-	Purpose      wire.Purpose
-	Client       bool
-	Started      time.Time
-	PairExporter [32]byte
-	Events       <-chan Event
-	c            *connection
-	send         chan request
-	expect       chan time.Duration
+	SupportsHistory bool
+	Peer            ID
+	PeerSPKI        []byte
+	Purpose         wire.Purpose
+	Client          bool
+	Started         time.Time
+	PairExporter    [32]byte
+	Events          <-chan Event
+	c               *connection
+	send            chan request
+	expect          chan time.Duration
 }
 
 type request struct {
@@ -272,6 +274,7 @@ func (c *connection) serve() error {
 		Client: c.client, Purpose: c.purpose, Started: c.started, Events: events, send: make(chan request), expect: make(chan time.Duration)}
 	if c.purpose == wire.Pair {
 		s.PairExporter = c.exporter
+		s.SupportsHistory = wire.Purpose(c.conn.ConnectionState().NegotiatedProtocol) == wire.PairHistory
 	}
 	if c.purpose == wire.Sync {
 		m := c.manager
@@ -281,6 +284,16 @@ func (c *connection) serve() error {
 			return wire.Membership
 		}
 		version := wire.Purpose(c.conn.ConnectionState().NegotiatedProtocol)
+		if version == wire.SyncChats {
+			host, _, _ := net.SplitHostPort(c.conn.RemoteAddr().String())
+			c.chat = make(chan *pb.ChatControl, 8)
+			c.wg.Go(func() {
+				m.cfg.Chats(c.ctx, m.id, c.peer, host, c.chat, func(msg *pb.ChatControl) error {
+					return s.Send(&pb.Packet{Body: &pb.Packet_Chat{Chat: msg}})
+				})
+			})
+			version = wire.SyncClipboard
+		}
 		if version == wire.SyncClipboard {
 			c.clipboard = m.cfg.Clipboard.Attach(c.ctx)
 			defer c.clipboard.Close()
@@ -469,4 +482,17 @@ func (x *exchange) queueReports() {
 		x.reports = append(x.reports, &pb.Packet{Body: &pb.Packet_Ids{Ids: page}})
 		ids = ids[n:]
 	}
+}
+
+func (s *Session) DeliverChat(msg *pb.ChatControl) error {
+	if s.c.chat == nil {
+		return wire.Protocol
+	}
+	// A stalled disk must not starve normal sync. Invitations retry from
+	// durable state, so losing a control packet is recoverable.
+	select {
+	case s.c.chat <- msg:
+	default:
+	}
+	return nil
 }

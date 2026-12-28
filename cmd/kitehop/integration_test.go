@@ -365,6 +365,9 @@ func TestCLI(t *testing.T) {
 	}
 	legacy.call(t, "", "stop")
 	initial := a.status(t)
+	if _, err := a.exec("invalid\n", "add"); err == nil || a.status(t).Grouped {
+		t.Fatal("EOF while choosing history changed the local identity")
+	}
 	addr := initial.Address
 	ctl := local(a.dir)
 	defer ctl.http.CloseIdleConnections()
@@ -373,6 +376,8 @@ func TestCLI(t *testing.T) {
 	}
 	// A wrong code must terminate both commands without enabling confirmation.
 	old := a.start(t, "add")
+	old.expect(t, "Share available history")
+	old.enter(t, "n")
 	old.expect(t, "Waiting")
 	if !a.status(t).Grouped || strings.Count(old.text(), "unencrypted") != 1 {
 		t.Fatal(old.text())
@@ -380,7 +385,7 @@ func TestCLI(t *testing.T) {
 	if err := ctl.prepareAdd(t.Context(), initial); err != nil {
 		t.Fatal("setup failed after concurrent add", err)
 	}
-	second := a.start(t, "add")
+	second := a.start(t, "add", "--history", "all")
 	second.wait(t, 1)
 	if !strings.Contains(second.text(), "Pairing is already in progress") {
 		t.Fatal(second.text())
@@ -407,7 +412,7 @@ func TestCLI(t *testing.T) {
 	// target. Explicit refusal must not create a member on either side.
 	cn := b
 	cn.env = append(cn.env, "LC_ALL=zh_CN.UTF-8")
-	old = a.start(t, "add")
+	old = a.start(t, "add", "--history", "all")
 	old.expect(t, "Waiting")
 	fresh = cn.start(t, "join")
 	fresh.expect(t, "正在查找旧设备")
@@ -422,7 +427,7 @@ func TestCLI(t *testing.T) {
 		t.Fatal("declined pairing created a member")
 	}
 
-	old = a.start(t, "add")
+	old = a.start(t, "add", "--history", "all")
 	old.expect(t, "Waiting")
 	fresh = b.start(t, "join", addr)
 	fresh.expect(t, "Pairing code:")
@@ -545,7 +550,7 @@ func testRejoin(t *testing.T, bin string) {
 	addr := d.status(t).Address
 	pair := func(name, answer string, exit int) {
 		t.Helper()
-		old := d.start(t, "add")
+		old := d.start(t, "add", "--history", "all")
 		old.expect(t, "Waiting")
 		fresh := c.start(t, name, addr)
 		if name == "rejoin" {

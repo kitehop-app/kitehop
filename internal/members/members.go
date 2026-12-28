@@ -32,6 +32,29 @@ func Compute(root ID, adds []Add, removes []Remove) Result {
 	}
 
 	ever := walk(root, children, nil)
+	removed, keep := revocations(ever, removes)
+	reachable := walk(root, children, keep)
+	current := make(Set)
+	for id := range reachable {
+		if !removed[id] {
+			current[id] = true
+		}
+	}
+	return Result{Ever: ever, Removed: removed, Reachable: reachable, Current: current}
+}
+
+// Visible traverses only edges carrying this record, while retaining all
+// removals authorized by the original unfiltered membership graph.
+func Visible(root ID, allowed []Add, removes []Remove, ever Set) Set {
+	children := map[ID][]ID{}
+	for _, a := range allowed {
+		children[a.Author] = append(children[a.Author], a.Target)
+	}
+	_, keep := revocations(ever, removes)
+	return walk(root, children, keep)
+}
+
+func revocations(ever Set, removes []Remove) (Set, map[ID]Set) {
 	removed := make(Set)
 	keep := make(map[ID]Set)
 	for _, r := range removes {
@@ -49,14 +72,7 @@ func Compute(root ID, adds []Add, removes []Remove) Result {
 		removed[r.Target] = true
 	}
 
-	reachable := walk(root, children, keep)
-	current := make(Set)
-	for id := range reachable {
-		if !removed[id] {
-			current[id] = true
-		}
-	}
-	return Result{Ever: ever, Removed: removed, Reachable: reachable, Current: current}
+	return removed, keep
 }
 
 func walk(root ID, children map[ID][]ID, keep map[ID]Set) Set {
@@ -76,4 +92,17 @@ func walk(root ID, children map[ID][]ID, keep map[ID]Set) Set {
 		}
 	}
 	return seen
+}
+
+// Survives returns a predicate over a fixed set of authorized removals.
+// Removed intermediaries still carry reachability to children explicitly
+// kept by every removal of the parent.
+func Survives(removes []Remove, ever Set) func(Add) bool {
+	removed, keep := revocations(ever, removes)
+	return func(edge Add) bool {
+		if removed[edge.Author] && !keep[edge.Author][edge.Target] {
+			return false
+		}
+		return !removed[edge.Target] || len(keep[edge.Target]) != 0
+	}
 }

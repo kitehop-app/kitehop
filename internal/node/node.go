@@ -24,6 +24,7 @@ import (
 )
 
 type Config struct {
+	Chats       link.ChatHandler
 	Clipboard   *relay.Exchange  // optional, shared by this installation's active chats
 	Downloads   *transfer.Budget // optional installation-wide automatic download quota
 	Dir         string
@@ -48,6 +49,7 @@ type Node struct {
 	eventMu sync.Mutex
 	events  chan Event
 
+	chats      link.ChatHandler
 	clipboard  *relay.Exchange
 	downloads  *transfer.Account
 	changing   sync.Mutex // only one outgoing enrollment or identity change at a time
@@ -113,7 +115,7 @@ func Start(ctx context.Context, cfg Config) (*Node, error) {
 		return nil, err
 	}
 	ctx, cancel := context.WithCancel(ctx)
-	n := &Node{clipboard: cfg.Clipboard, ctx: ctx, cancel: cancel, done: make(chan struct{}), l: l, h: h, ui: cfg.PairUI,
+	n := &Node{chats: cfg.Chats, clipboard: cfg.Clipboard, ctx: ctx, cancel: cancel, done: make(chan struct{}), l: l, h: h, ui: cfg.PairUI,
 		slot: slot, token: rand.Text(),
 		manual: manual, saved: saved, events: make(chan Event, 256)}
 	n.downloads = cfg.Downloads.Account()
@@ -246,6 +248,7 @@ func (n *Node) prepare(ctx context.Context, h *home.Home) (*runtime, error) {
 		r.relay = relay.New()
 		cfg.Relay = r.relay
 		cfg.Clipboard = n.clipboard
+		cfg.Chats = n.chats
 		r.syncer, err = syncer.PrepareFiles(ctx, cfg, r.files)
 		if err != nil {
 			r.relay.Close()

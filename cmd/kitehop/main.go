@@ -21,6 +21,8 @@ import (
 var version = "dev"
 
 type command struct {
+	history         string
+	primary         bool
 	name, arg, path string
 	chat, op, label string
 	n               int
@@ -49,7 +51,19 @@ func parse(args []string) (command, bool) {
 		return cmd, cmd.chat == "" && len(args) == 0
 	case "chat":
 		return parseChat(cmd, args)
-	case "devices", "add", "copy":
+	case "add":
+		if len(args) == 0 {
+			return cmd, true
+		}
+		if len(args) > 2 || !strings.HasPrefix(args[0], "-") {
+			return cmd, false
+		}
+		flags.StringVar(&cmd.history, "history", "", "")
+		if flags.Parse(args) != nil || flags.NArg() != 0 || flags.NFlag() != 1 || (len(args) == 2 && strings.Contains(args[0], "=")) {
+			return cmd, false
+		}
+		return cmd, cmd.history == "all" || cmd.history == "new"
+	case "devices", "copy":
 		return cmd, len(args) == 0
 	case "init":
 		flags.StringVar(&cmd.arg, "name", "", "")
@@ -229,6 +243,7 @@ func execute(ctx context.Context, cmd command) error {
 			return err
 		}
 		cmd.label = chat.Name
+		cmd.primary = chat.Primary
 	}
 	firstAdd := cmd.name == "add" && !st.Grouped
 	if st.Removed && (cmd.name == "add" || cmd.name == "join") {
@@ -258,10 +273,8 @@ func execute(ctx context.Context, cmd command) error {
 			notice(tr("Address saved.", "地址已保存。"))
 		}
 	case "add", "join", "rejoin":
-		if firstAdd {
-			if err := c.prepareAdd(ctx, st); err != nil {
-				return err
-			}
+		if cmd.name == "add" && cmd.history != "" && !cmd.primary {
+			return problem("input")
 		}
 		err = c.pair(ctx, cmd, st)
 	case "send":

@@ -29,6 +29,7 @@ type Event struct {
 // A slow reader must not stall the node or other readers. Overflow asks that
 // reader to fetch a fresh snapshot. Interactive prompts never use this queue.
 type events struct {
+	revision     uint64
 	mu           sync.Mutex
 	listeners    map[chan Event]bool
 	found        []discovery.Event
@@ -162,6 +163,10 @@ func (e *events) notifyUntil(v Event, retired <-chan struct{}) {
 	case <-retired:
 		return
 	default:
+	}
+	switch v.Type {
+	case "message", "deleted", "files", "refresh", "devices":
+		e.revision++
 	}
 	for ch := range e.listeners {
 		select {

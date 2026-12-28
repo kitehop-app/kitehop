@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -119,7 +120,7 @@ func TestUnpublishedChatRecoveryAndConcurrentRequests(t *testing.T) {
 	if got, err := s.active[other.ID].keys.Get("still-active"); err != nil || string(got) != "keep" {
 		t.Fatal("active credential changed", err)
 	}
-	if entries := list(t, s); len(entries) != 2 || entries[1] != other {
+	if entries := list(t, s); len(entries) != 2 || !reflect.DeepEqual(entries[1], other) {
 		t.Fatalf("changed active chat: %+v", entries)
 	}
 	if err := s.stage(t.Context(), &discard{ID: other.ID}); err == nil {

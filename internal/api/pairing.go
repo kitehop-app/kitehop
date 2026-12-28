@@ -146,6 +146,22 @@ func (o *oldUI) Result(out pair.Outcome) {
 }
 
 func (s *Server) add(w http.ResponseWriter, r *http.Request) {
+	var in Input
+	if r.Body != nil && r.ContentLength != 0 {
+		if !read(w, r, &in) {
+			return
+		}
+		if in.History != "" && (r.URL.Path != "/pair-device" || in.History != "all" && in.History != "new") {
+			fail(w, "input")
+			return
+		}
+	}
+	// Use a distinct endpoint for explicit choices: old services ignored
+	// the entire /add body. An unsupported decision must fail closed.
+	if r.URL.Path == "/pair-device" && in.History == "" {
+		fail(w, "input")
+		return
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Minute)
 	defer cancel()
 	d := &dialog{s, ctx, make(chan Event)}
@@ -155,7 +171,7 @@ func (s *Server) add(w http.ResponseWriter, r *http.Request) {
 		fail(w, "busy")
 		return
 	}
-	if err := s.n.OpenWindow(ctx); err != nil {
+	if err := s.n.OpenWithHistory(ctx, in.History == "new"); err != nil {
 		s.old.mu.Unlock()
 		fail(w, problem(err))
 		return

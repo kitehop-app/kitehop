@@ -33,7 +33,7 @@ func tr(en, cn string) string {
 
 func usage(w io.Writer) {
 	fmt.Fprintln(w, tr(`Usage: kitehop                       Show status (or send piped text)
-       kitehop add                    Connect another device
+       kitehop add [--history all|new] Connect another device
        kitehop join [HOST[:PORT]]     Connect from the new device
        kitehop rejoin [HOST[:PORT]]   Re-pair this computer after removal
        kitehop rejoin --abandon       Abandon a pending re-pairing
@@ -56,7 +56,7 @@ func usage(w io.Writer) {
        kitehop --chat ID chat rename NAME
        kitehop --chat ID chat discard Remove an empty, unpaired chat
        kitehop run | stop | version`, `用法：kitehop                       查看状态，也可通过管道发送文字
-      kitehop add                    连接其他设备
+      kitehop add [--history all|new] 连接其他设备
       kitehop join [地址[:端口]]     在新设备上连接
       kitehop rejoin [地址[:端口]]   被移除后重新配对这台电脑
       kitehop rejoin --abandon       放弃待确认的重新配对

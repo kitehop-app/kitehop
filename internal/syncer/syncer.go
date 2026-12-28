@@ -261,8 +261,9 @@ func message(r *record.Record) store.Record {
 }
 
 func (s *Syncer) SendText(ctx context.Context, text string) (ID, error) {
+	admissions := s.Links.Admissions()
 	return s.append(ctx, nil, func(ms int64, pos record.Position) (*record.Record, error) {
-		return s.key.NewItem(s.group, ms, pos, &pb.Item{Text: &text})
+		return s.key.NewScopedItem(s.group, ms, pos, &pb.Item{Text: &text}, admissions)
 	})
 }
 
@@ -272,12 +273,13 @@ func (s *Syncer) SendFile(ctx context.Context, file *store.StagedFile, name, med
 		return ID{}, record.ErrInvalid
 	}
 	h := file.Manifest.Hash()
+	admissions := s.Links.Admissions()
 	item := &pb.Item{FileName: &name, MediaType: &mediaType, ManifestHash: h[:]}
 	if caption != "" {
 		item.Text = &caption
 	}
 	return s.append(ctx, file, func(ms int64, pos record.Position) (*record.Record, error) {
-		return s.key.NewItem(s.group, ms, pos, item)
+		return s.key.NewScopedItem(s.group, ms, pos, item, admissions)
 	})
 }
 
@@ -342,6 +344,9 @@ func (p *peer) receive(raw *pb.Record) (store.Record, error) {
 		return store.Record{}, wire.Record
 	}
 	row := message(r)
+	if row.Kind == store.Item && row.Payload != nil && !p.owner.visibleTo(p.owner.key.ID(), row) {
+		return store.Record{}, wire.Membership
+	}
 	p.owner.commit.Lock()
 	defer p.owner.commit.Unlock()
 	change, err := p.owner.db.SaveMessage(p.ctx, row)
