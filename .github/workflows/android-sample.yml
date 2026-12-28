@@ -71,7 +71,30 @@ jobs:
           adb emu avd name | tr -d '\r' | grep -Fx KiteHopCheck
           adb install "$RUNNER_TEMP/KiteHopSample.apk"
           adb install mobile/android/build/outputs/apk/androidTest/debug/*.apk
-          go test -tags kitehop_emulator -count=1 -timeout 3m -run '^TestAndroidEmulator' -v ./mobile/core
+          if ! go test -tags kitehop_emulator -count=1 -timeout 3m -run '^TestAndroidEmulator' -v ./mobile/core; then
+            # Native crashes can terminate the process before the test can
+            # report a line number. Never print raw logs or stack arguments.
+            adb logcat -d -b crash -b main -v brief -s Go GoLog libc DEBUG AndroidRuntime | awk '
+              /SIGSYS|SYS_SECCOMP|disallowed system call/ { policy = 1 }
+              /libc[.]X(l?stat|open|access|unlink|readlink|fstat|fcntl)/ { fileOp = 1 }
+              /SIGSEGV/ { memory = 1 }
+              /SIGABRT/ { abortSignal = 1 }
+              /panic:|fatal error:/ { panicSeen = 1 }
+              /JNI DETECTED ERROR|UnsatisfiedLinkError/ { binding = 1 }
+              /modernc[.]org\/libc|modernc[.]org\/sqlite/ { sqlite = 1 }
+              /internal\/store/ { storage = 1 }
+              END {
+                if (policy) print "Android rejected a system call"
+                if (fileOp) print "File operation in stack trace"
+                if (memory) print "Native memory fault"
+                if (abortSignal) print "Native abort"
+                if (panicSeen) print "Runtime failure"
+                if (binding) print "Native binding error"
+                if (sqlite) print "SQLite library in stack trace"
+                if (storage) print "Store initialization in stack trace"
+              }'
+            exit 1
+          fi
       - name: Keep a short-lived debug APK for device testing
         if: github.event.repository.private && (github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository)
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

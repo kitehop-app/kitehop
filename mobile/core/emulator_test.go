@@ -30,10 +30,28 @@ func TestAndroidEmulator(t *testing.T) {
 	out, err := cmd.StdoutPipe()
 	check(t, err)
 	check(t, cmd.Start())
+	// Keep reading device failures even while waiting for the desktop
+	// to finish pairing or receive the reply. Join the reader before Wait.
+	scanner := bufio.NewScanner(out)
+	lines := make(chan string)
+	go func() {
+		defer close(lines)
+		for scanner.Scan() {
+			select {
+			case lines <- strings.TrimSpace(scanner.Text()):
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
 	defer func() {
-		if cmd.ProcessState == nil {
+		if t.Failed() {
 			cancel()
-			_ = cmd.Wait()
+		}
+		for range lines {
+		}
+		if err := cmd.Wait(); err != nil && !t.Failed() {
+			t.Error("Android runner failed")
 		}
 	}()
 
@@ -42,25 +60,20 @@ func TestAndroidEmulator(t *testing.T) {
 	digits := regexp.MustCompile(`^[0-9]{6}$`)
 	hexID := regexp.MustCompile(`^[a-f0-9]{64}$`)
 	const status = "INSTRUMENTATION_STATUS: "
-	var sent string
+	var sent, phone, replyID string
+	var deadline, poll <-chan time.Time
 	stage := "pair"
 	deviceStage := "launch"
-	lines := bufio.NewScanner(out)
-	for lines.Scan() {
-		line := strings.TrimSpace(lines.Text())
-		key, value, _ := strings.Cut(line, "=")
-		switch key {
-		case status + "khCode":
-			if stage != "pair" || !digits.MatchString(value) {
-				t.Fatal("unexpected confirmation prompt")
-			}
-			peer.digits <- value
-			select {
-			case <-added:
-			case <-ctx.Done():
-				t.Fatal("pairing canceled or timed out")
-			case <-time.After(35 * time.Second):
-				t.Fatal("pairing did not finish")
+	for {
+		var line string
+		select {
+		case <-ctx.Done():
+			t.Fatalf("runner deadline during %s (Android phase: %s)", stage, deviceStage)
+		case <-deadline:
+			t.Fatalf("desktop timed out during %s (Android phase: %s)", stage, deviceStage)
+		case <-added:
+			if stage != "confirm" {
+				t.Fatal("unexpected pairing result")
 			}
 			select {
 			case <-peer.matched:
@@ -70,7 +83,38 @@ func TestAndroidEmulator(t *testing.T) {
 			msg, err := peer.SendText(ctx, incoming)
 			check(t, err)
 			sent = id(msg)
-			stage = "exchange"
+			stage, deadline = "exchange", nil
+			continue
+		case <-poll:
+			// Do not stop the desktop until the signed reply is present.
+			rows, err := peer.History(ctx, nil, 4)
+			check(t, err)
+			poll = time.After(50 * time.Millisecond)
+			for _, row := range rows {
+				if id(row.ID) == replyID && id(row.Author) == phone && row.Item.GetText() == reply {
+					check(t, peer.Stop())
+					stage, deadline, poll = "reopen", nil, nil
+					break
+				}
+			}
+			continue
+		case next, ok := <-lines:
+			if !ok {
+				if scanner.Err() != nil || stage != "complete" || ctx.Err() != nil {
+					t.Fatalf("Android runner ended during %s (Android phase: %s)", stage, deviceStage)
+				}
+				return
+			}
+			line = next
+		}
+		key, value, _ := strings.Cut(line, "=")
+		switch key {
+		case status + "khCode":
+			if stage != "pair" || !digits.MatchString(value) {
+				t.Fatal("unexpected confirmation prompt")
+			}
+			stage, deadline = "confirm", time.After(35*time.Second)
+			peer.digits <- value
 		case status + "khExchange":
 			ids := strings.Split(value, ":")
 			if stage != "exchange" || len(ids) != 4 {
@@ -84,31 +128,8 @@ func TestAndroidEmulator(t *testing.T) {
 			if ids[0] == ids[1] || ids[1] != id(peer.ID()) || ids[2] != sent || ids[2] == ids[3] {
 				t.Fatal("desktop message or author mismatch")
 			}
-			// Do not stop the desktop until the signed reply is present.
-			deadline := time.Now().Add(20 * time.Second)
-			for {
-				rows, err := peer.History(ctx, nil, 4)
-				check(t, err)
-				found := false
-				for _, row := range rows {
-					if id(row.ID) == ids[3] && id(row.Author) == ids[0] && row.Item.GetText() == reply {
-						found = true
-					}
-				}
-				if found {
-					break
-				}
-				if time.Now().After(deadline) {
-					t.Fatal("Android reply did not match desktop history")
-				}
-				select {
-				case <-ctx.Done():
-					t.Fatal("sync canceled or timed out")
-				case <-time.After(50 * time.Millisecond):
-				}
-			}
-			check(t, peer.Stop())
-			stage = "reopen"
+			phone, replyID = ids[0], ids[3]
+			stage, deadline, poll = "reply", time.After(20*time.Second), time.After(0)
 		case status + "khOffline":
 			if stage != "reopen" || value != "verified" {
 				t.Fatal("unexpected offline verification")
@@ -137,8 +158,5 @@ func TestAndroidEmulator(t *testing.T) {
 				stage = "complete"
 			}
 		}
-	}
-	if lines.Err() != nil || cmd.Wait() != nil || stage != "complete" {
-		t.Fatalf("Android runner ended during %s (Android phase: %s)", stage, deviceStage)
 	}
 }

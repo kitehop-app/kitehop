@@ -33,6 +33,7 @@ class NativeStorageTest : Instrumentation() {
         try {
             val port = desktopPort
             if (port != null) {
+                stage = "configuration"
                 require(port in 1..65535)
                 check(targetContext.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0)
             }
