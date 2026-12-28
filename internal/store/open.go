@@ -15,7 +15,6 @@ import (
 
 	"github.com/kitehop-app/kitehop/internal/keystore"
 	"github.com/kitehop-app/kitehop/internal/seal"
-	_ "modernc.org/sqlite"
 )
 
 const (
@@ -182,14 +181,6 @@ func checkPath(path string, want os.FileMode) error {
 		return fmt.Errorf("store: expected a trusted owner and private permissions (%04o): %s", want.Perm(), path)
 	}
 	return nil
-}
-
-func connect(path string, timeoutMS int) (*sql.DB, error) {
-	// Apply connection-local settings even when database/sql replaces a connection.
-	return sql.Open("sqlite", sqliteURL(path, "mode=rw&_txlock=immediate"+
-		fmt.Sprintf("&_pragma=busy_timeout(%d)", timeoutMS)+
-		"&_pragma=secure_delete(ON)&_pragma=synchronous(FULL)"+
-		"&_pragma=temp_store(MEMORY)&_pragma=trusted_schema(OFF)&_pragma=journal_size_limit(16777216)"))
 }
 
 func sqliteURL(path, query string) string {

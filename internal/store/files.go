@@ -13,8 +13,6 @@ import (
 	"github.com/kitehop-app/kitehop/internal/seal"
 	pb "github.com/kitehop-app/kitehop/proto/kitehop/v1"
 	"google.golang.org/protobuf/proto"
-	"modernc.org/sqlite"
-	sqlite3 "modernc.org/sqlite/lib"
 )
 
 var (
@@ -51,8 +49,7 @@ func blockSpace(available, total uint64, unit int64) (uint64, error) {
 }
 
 func fileWriteError(err error) error {
-	var e *sqlite.Error
-	if diskFull(err) || errors.As(err, &e) && e.Code()&0xff == sqlite3.SQLITE_FULL {
+	if diskFull(err) || sqliteFull(err) {
 		return fmt.Errorf("%w: %w", ErrFileSpace, err)
 	}
 	return err

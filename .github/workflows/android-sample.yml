@@ -3,11 +3,20 @@ name: Android sample
 on:
   pull_request:
     paths:
+      - 'go.mod'
+      - 'go.sum'
+      - 'internal/home/**'
+      - 'internal/store/**'
       - 'mobile/android/**'
       - 'mobile/core/**'
       - 'mobile/bind.sh'
       - '.github/workflows/android-sample.yml'
   workflow_dispatch:
+    inputs:
+      apk_recipient:
+        description: 'Optional public age recipient (age1...) for an encrypted APK. Never enter a private key.'
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -23,6 +32,21 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
         with:
           go-version-file: go.mod
+      - name: Validate the optional public recipient
+        if: github.event_name == 'workflow_dispatch' && inputs.apk_recipient != ''
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          # Do not echo dispatch input in the step environment or diagnostics.
+          if ! jq -er '.inputs.apk_recipient | select(test("\\Aage1(pq1)?[a-z02-9]+\\z"))' "$GITHUB_EVENT_PATH" > apk-recipient.txt; then
+            echo "Provide a public recipient from age-keygen." >&2
+            exit 1
+          fi
+          GOBIN="$RUNNER_TEMP/age-bin" go install filippo.io/age/cmd/age@v1.4.0
+          if ! ./age-bin/age -R apk-recipient.txt </dev/null >/dev/null 2>&1; then
+            echo "Invalid public age recipient." >&2
+            exit 1
+          fi
       - name: Check installed Android tools
         run: |
           test -s "$ANDROID_HOME/licenses/android-sdk-license"
@@ -30,19 +54,68 @@ jobs:
           test -d "$ANDROID_HOME/build-tools/36.0.0"
           test -s "$ANDROID_NDK_HOME/source.properties"
           gradle --version
+      - name: Test the Android SQLite driver on the host
+        run: go test -count=1 -tags kitehop_native_sqlite,sqlite_omit_load_extension ./internal/store ./internal/home ./mobile/core
       - name: Bind the Go core
         run: mobile/bind.sh android
       - name: Verify the Android app and instrumentation package
         run: |
-          gradle -p mobile/android --no-daemon :checks:run assembleDebug assembleDebugAndroidTest
+          gradle -p mobile/android --no-daemon --stacktrace :checks:run assembleDebug assembleDebugAndroidTest
           apk=$(find mobile/android/build/outputs/apk/debug -name '*.apk' -print -quit)
           test -s "$apk"
           unzip -Z1 "$apk" > "$RUNNER_TEMP/contents.txt"
           grep -Fx 'lib/arm64-v8a/libgojni.so' "$RUNNER_TEMP/contents.txt"
+          grep -Fx 'assets/go-sqlite3-LICENSE.txt' "$RUNNER_TEMP/contents.txt"
+          grep -Fx 'lib/x86_64/libgojni.so' "$RUNNER_TEMP/contents.txt"
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify "$apk"
           cp "$apk" "$RUNNER_TEMP/KiteHopSample.apk"
+      - name: Check pairing, sync and offline storage in Android
+        timeout-minutes: 12
+        run: |
+          set -euo pipefail
+          export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+          image='system-images;android-35;default;x86_64'
+          sdkmanager --install 'emulator' 'platform-tools' "$image" </dev/null
+          # Only the temporary hosted runner user needs acceleration.
+          if [[ ! -w /dev/kvm ]]; then
+            sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+          fi
+          emulator -accel-check
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/avds"
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo no | avdmanager create avd -n KiteHopCheck -k "$image"
+          adb start-server
+          emulator -avd KiteHopCheck -port 5554 -no-window -no-boot-anim -no-audio -no-snapshot -gpu swiftshader >"$RUNNER_TEMP/emulator.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          export ANDROID_SERIAL=emulator-5554
+          for _ in {1..120}; do
+            kill -0 "$pid"
+            if [[ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == 1 ]]; then break; fi
+            sleep 2
+          done
+          test "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1
+          adb emu avd name | tr -d '\r' | grep -Fx KiteHopCheck
+          adb install "$RUNNER_TEMP/KiteHopSample.apk"
+          adb install mobile/android/build/outputs/apk/androidTest/debug/*.apk
+          go test -tags kitehop_emulator -count=1 -timeout 3m -run '^TestAndroidEmulator' -v ./mobile/core
+      - name: Encrypt the tested APK for the requested recipient
+        if: github.event_name == 'workflow_dispatch' && inputs.apk_recipient != ''
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          ./age-bin/age -R apk-recipient.txt -o KiteHopSample.apk.age KiteHopSample.apk
+          sha256sum KiteHopSample.apk
+      - name: Keep the encrypted APK for one day
+        if: github.event_name == 'workflow_dispatch' && inputs.apk_recipient != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-device-sample-encrypted
+          path: ${{ runner.temp }}/KiteHopSample.apk.age
+          if-no-files-found: error
+          retention-days: 1
       - name: Keep a short-lived debug APK for device testing
-        if: github.event.repository.private && (github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository)
+        if: github.event.repository.private && inputs.apk_recipient == '' && (github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository)
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: android-device-sample

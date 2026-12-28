@@ -9,9 +9,6 @@ import (
 	"fmt"
 	"math"
 	"time"
-
-	"modernc.org/sqlite"
-	sqlite3 "modernc.org/sqlite/lib"
 )
 
 var (
@@ -183,12 +180,8 @@ const selectCleanupID = "SELECT cleanup_id FROM settings WHERE singleton = 1"
 func (s *Store) Cleanup(ctx context.Context) error {
 	var id []byte
 	if err := s.cleanupDB.QueryRowContext(ctx, selectCleanupID).Scan(&id); err != nil {
-		var e *sqlite.Error
-		if errors.As(err, &e) {
-			switch e.Code() & 0xff { // Include extended busy and locked codes.
-			case sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED:
-				return fmt.Errorf("%w: %w", ErrCleanupPending, err)
-			}
+		if sqliteBusy(err) {
+			return fmt.Errorf("%w: %w", ErrCleanupPending, err)
 		}
 		return err
 	}

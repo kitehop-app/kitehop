@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"database/sql"
 	"errors"
 	"io/fs"
 	"os"
@@ -407,6 +408,17 @@ func TestConnectionSettings(t *testing.T) {
 	// Force replacement connections so one-time settings cannot pass.
 	s.db.SetMaxIdleConns(0)
 	s.cleanupDB.SetMaxIdleConns(0)
+	for _, db := range []*sql.DB{s.db, s.cleanupDB} {
+		for _, setting := range []struct {
+			name string
+			want int
+		}{{"trusted_schema", 0}, {"temp_store", 2}, {"secure_delete", 1}, {"synchronous", 2}} {
+			var got int
+			if err := db.QueryRow("PRAGMA " + setting.name).Scan(&got); err != nil || got != setting.want {
+				t.Fatalf("%s = %d, expected %d, %v", setting.name, got, setting.want, err)
+			}
+		}
+	}
 	var limit, timeout int
 	if err := s.db.QueryRow("PRAGMA journal_size_limit").Scan(&limit); err != nil || limit != 16<<20 {
 		t.Fatalf("journal_size_limit = %d, %v", limit, err)
