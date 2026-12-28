@@ -226,8 +226,9 @@ function Session({mode,attach,close}:{mode:Mode,attach:(image:File)=>void,close:
       const signal=AbortSignal.any([ctl.signal,AbortSignal.timeout(60000)])
       const result=await (await screenRequest('permission',signal)).json()
       signal.throwIfAborted()
-      if(result?.granted===true){fail('');retry(n=>n+1)}
-      else fail(result?.granted===false?'denied':'capture_unavailable')
+      // The Settings window can still be in front. Never capture it just
+      // because the OS indicated that access was granted.
+      fail(result?.granted===true?'allowed':result?.granted===false?'settings':'capture_unavailable')
     }catch(err){
       if(!ctl.signal.aborted)fail(err instanceof Error&&err.message||'capture_unavailable')
     }finally{
@@ -272,8 +273,36 @@ function Session({mode,attach,close}:{mode:Mode,attach:(image:File)=>void,close:
     }
     if(!signal.aborted)close()
   }
-  const note=problem==='capture_permission'||problem==='denied'?t('Allow screen recording for KiteHop in System Settings to take screenshots.','请在系统设置中允许 KiteHop 录制屏幕，以便截图。'):
-    problem==='capture_fullscreen'?t('Exit full screen before taking a screenshot.','请先退出全屏，再截图。'):
+  const permissionPage=problem==='capture_permission'||problem==='settings'||problem==='allowed'
+  const followUp=problem!=='capture_permission'||attempt>0
+  const primary=useRef<HTMLButtonElement>(null)
+  useLayoutEffect(()=>{
+    if(permissionPage&&!asking)primary.current?.focus({preventScroll:true})
+  },[permissionPage,asking,problem])
+  const settings=t('Open System Settings','打开系统设置')
+  const guide=<>
+    <header>
+      <div className="permission-icon"><Icon name={problem==='allowed'?'check':'capture'} size={24}/></div>
+      <h2>{problem==='allowed'?t('Ready to take a screenshot','可以截图了'):t('Allow screenshots','允许 KiteHop 截图')}</h2>
+    </header>
+    <div role="status">
+      {problem==='allowed'?<p>{t('Bring what you want to capture into view, then continue.','准备好要截取的画面，再点「继续截图」。')}</p>:
+        <>
+          {!followUp&&<p>{t('macOS requires screen recording access for screenshots. KiteHop takes a single image when you ask and never records audio.','macOS 要求先开启录屏权限。KiteHop 只在你主动截图时截取一张图片，不会录音。')}</p>}
+          <p>{t('In Privacy & Security → Screen & System Audio Recording, turn on ','在「隐私与安全」→「录屏与系统录音」里，打开 ')}<strong>KiteHop</strong>{t('.',' 旁的开关。')}</p>
+          {followUp&&<p>{t('If KiteHop is missing, click + to add it. If macOS asks you to quit and reopen KiteHop, do that before trying again.','列表里没有 KiteHop？点「＋」添加应用。如果系统提示退出并重新打开，请重开 KiteHop 后再试。')}</p>}
+          {attempt>0&&problem==='capture_permission'&&<p className="permission-warning">{t('Access is still off. Check the switch or reopen KiteHop.','权限还没生效，请检查开关或重新打开 KiteHop。')}</p>}
+        </>}
+    </div>
+    <footer>
+      <button type="button" className="quiet" onClick={close}>{t('Cancel','取消')}</button>
+      {followUp&&problem!=='allowed'&&<button type="button" className="button" disabled={asking} onClick={()=>void permission()}>{settings}</button>}
+      <button type="button" ref={primary} className="button primary" disabled={asking} onClick={()=>{
+        if(followUp){fail('');retry(n=>n+1)}else void permission()
+      }}>{followUp?t('Continue screenshot','继续截图'):settings}</button>
+    </footer>
+  </>
+  const note=problem==='capture_fullscreen'?t('Exit full screen before taking a screenshot.','请先退出全屏，再截图。'):
     problem==='capture_busy'?t('Finish the previous screenshot or save first.','请先完成上一次截图或保存。'):
     problem==='capture_size'?t('This screen is too large to capture.','当前屏幕尺寸超出截图限制。'):
     problem==='capture_expired'?t('Screenshot session ended. Try again.','截图已结束，请重试。'):
@@ -281,11 +310,10 @@ function Session({mode,attach,close}:{mode:Mode,attach:(image:File)=>void,close:
   const error=<div className="screen-wait" tabIndex={-1}>
     <Icon name="capture" size={32}/>
     <span role="alert">{note}</span>
-    {problem==='capture_permission'&&<button type="button" className="button primary" disabled={asking} onClick={()=>void permission()}>{t('Request access','请求权限')}</button>}
     <button type="button" className="button" onClick={close}>{t('Cancel','取消')}</button>
   </div>
   const staging=!frame&&!problem
-  return <dialog ref={ref} className={'screen-session'+(staging?' staging':'')} aria-label={t('Screenshot','截图')}
+  return <dialog ref={ref} className={permissionPage?'screen-permission':'screen-session'+(staging?' staging':'')} aria-label={t('Screenshot','截图')}
     aria-busy={staging} onCancel={e=>{e.preventDefault();close()}}
     onKeyDown={e=>{
       if(staging && e.key==='Escape' && !e.nativeEvent.isComposing){
@@ -296,6 +324,6 @@ function Session({mode,attach,close}:{mode:Mode,attach:(image:File)=>void,close:
     }}>
     {frame?<EditorBoundary failed={()=>{frame.dispose();set(undefined);fail('capture_unavailable')}}>
       <frame.Editor image={frame.image} windows={frame.windows} zh={zh} onCancel={close} onFinish={finish}/>
-    </EditorBoundary>:problem?error:<div ref={stage} className="shot-stage"/>}
+    </EditorBoundary>:permissionPage?guide:problem?error:<div ref={stage} className="shot-stage"/>}
   </dialog>
 }

@@ -6,7 +6,9 @@ import (
 	"time"
 
 	"github.com/kitehop-app/kitehop/desktop/internal/capture"
+	"github.com/kitehop-app/kitehop/desktop/internal/screenguide"
 	"github.com/kitehop-app/kitehop/internal/browser"
+	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
 func screenError(err error) error {
@@ -24,10 +26,39 @@ func screenError(err error) error {
 	}
 }
 
+// Only an explicit permission action can prompt or open System Settings.
+// The OS may wait on the user. Never block the UI thread or follow a stale
+// permission request into a different window.
+func (h shotHost) requestAccess(ctx context.Context, prompt func() bool, guide func(application.Window)) bool {
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	_, err := h.native(ctx, func() (*capture.Frame, error) {
+		if !prompt() {
+			return nil, capture.ErrPermission
+		}
+		return nil, nil
+	})
+	if errors.Is(err, capture.ErrPermission) {
+		l := &shotLease{shotHost: h}
+		_ = l.onWindow(ctx, func(win application.Window) error {
+			if h.matches(win, true) && !win.IsMinimised() {
+				guide(win)
+			}
+			return nil
+		})
+	}
+	return err == nil
+}
+
 func (w *shell) screenBridge(v *view) *browser.CaptureBridge {
 	return &browser.CaptureBridge{
 		Permission: func(ctx context.Context) bool {
-			return ctx.Err() == nil && w.current.Load() == v && capture.RequestPermission()
+			if ctx.Err() != nil || w.current.Load() != v {
+				return false
+			}
+			return w.shotHost(v).requestAccess(ctx, capture.RequestPermission, func(win application.Window) {
+				screenguide.Open(win.NativeWindow(), zh.Load())
+			})
 		},
 		Take: func(ctx context.Context, includeApp bool) (*browser.CapturedImage, error) {
 			h := w.shotHost(v)

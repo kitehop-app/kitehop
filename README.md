@@ -48,9 +48,9 @@ Open **Clipboard relay** and choose a connected device from any of your chats. R
 
 ## Take a screenshot
 
-In the desktop app, click **Screenshot** beside the message box. KiteHop hides its window. Click a detected window or drag to select an area. Draw, add text or change colors, then copy, save or choose **Add to message**. Check the chat and click **Send** when ready. Press Escape to cancel.
+In the desktop app, click the **scissors** beside the message box to take a screenshot without KiteHop. To keep the app in the picture, click the arrow next to the scissors and choose **Include KiteHop this time**. Click a detected window or drag to select an area. Draw, add text or change colors, then copy, save or choose **Add to message**. Check the chat and click **Send** when ready. Press Escape to cancel.
 
-On macOS, allow screen recording when prompted. Exit full screen first on macOS and Linux. Window detection depends on the desktop environment. Wayland requires a compatible compositor and `grim` and only offers area selection.
+On macOS, click **Open System Settings** when prompted. Turn on KiteHop under **Screen & System Audio Recording**, then return to KiteHop and click **Continue screenshot**. If macOS asks you to quit and reopen the app, start a new screenshot after reopening. Exit full screen first on macOS and Linux. Window detection depends on the desktop environment. Wayland requires a compatible compositor and `grim` and only offers area selection.
 
 ## Send and save files
 
@@ -113,9 +113,9 @@ KiteHop 用来在你自己的多台设备之间互传文件、文字和图片。
 
 ## 截图和标注
 
-在桌面应用里点输入框旁的**截图**，KiteHop 会先隐藏窗口。单击识别出的窗口，或拖动框选区域。画线、加文字或形状、选颜色后，可以复制、另存或**添加到消息**。确认当前聊天后再点**发送**。按 Esc 取消。
+点桌面应用输入框旁的**剪刀**，默认截图不包含 KiteHop。想把应用一起截进去，点剪刀旁的箭头，选择**本次包含 KiteHop**。单击识别出的窗口，或拖动框选区域。画线、加文字或形状、选颜色后，可以复制、另存或**添加到消息**。确认当前聊天后再点**发送**。按 Esc 取消。
 
-macOS 首次使用时按提示允许录屏。在 macOS 和 Linux 上请先退出全屏。能否识别窗口取决于桌面环境。Wayland 需要兼容的合成器和 `grim`，仅支持框选。
+在 Mac 上，按提示点**打开系统设置**，在「录屏与系统录音」里打开 KiteHop 旁的开关，返回应用后点**继续截图**。如果系统要求退出并重新打开应用，重开后再点一次剪刀。在 macOS 和 Linux 上请先退出全屏。能否识别窗口取决于桌面环境。Wayland 需要兼容的合成器和 `grim`，仅支持框选。
 
 ## 发送和保存文件
 

@@ -18,18 +18,19 @@ import (
 var errFullscreen = errors.New("exit fullscreen before capture")
 
 type shotHost struct {
-	dispatch    func(func())
-	window      func() application.Window
-	matches     func(application.Window, bool) bool
-	worker      *sync.Mutex
-	preflight   func() error
-	screens     func() []*application.Screen
-	closed      <-chan struct{}
-	settle      time.Duration
-	take        func(context.Context, []capture.Display, bool) (*capture.Frame, error)
-	prepareHide func(application.Window) (func(), error)
-	holdHidden  bool
-	present     func(application.Window, capture.Display) (func(), error)
+	dispatch     func(func())
+	window       func() application.Window
+	matches      func(application.Window, bool) bool
+	worker       *sync.Mutex
+	preflight    func() error
+	screens      func() []*application.Screen
+	closed       <-chan struct{}
+	settle       time.Duration
+	take         func(context.Context, []capture.Display, bool) (*capture.Frame, error)
+	dismissGuide func(application.Window)
+	prepareHide  func(application.Window) (func(), error)
+	holdHidden   bool
+	present      func(application.Window, capture.Display) (func(), error)
 }
 
 func (w *shell) shotHost(v *view) shotHost {
@@ -42,16 +43,17 @@ func (w *shell) shotHost(v *view) shotHost {
 			}
 			return win
 		},
-		screens:     w.app.Screen.GetAll,
-		matches:     shotWindowMatches,
-		worker:      &w.shotWorker,
-		preflight:   capture.Preflight,
-		closed:      v.closed,
-		settle:      90 * time.Millisecond,
-		take:        capture.Take,
-		prepareHide: prepareCaptureHide,
-		holdHidden:  runtime.GOOS == "windows",
-		present:     presentOnDisplay,
+		screens:      w.app.Screen.GetAll,
+		matches:      shotWindowMatches,
+		worker:       &w.shotWorker,
+		preflight:    capture.Preflight,
+		closed:       v.closed,
+		settle:       90 * time.Millisecond,
+		take:         capture.Take,
+		dismissGuide: dismissScreenGuide,
+		prepareHide:  prepareCaptureHide,
+		holdHidden:   runtime.GOOS == "windows",
+		present:      presentOnDisplay,
 	}
 }
 
@@ -220,6 +222,9 @@ func (h shotHost) snapshot(ctx context.Context, includeApp bool) (*snapshot, err
 		displays = shotDisplays(h.screens(), current)
 		if len(displays) == 0 {
 			return capture.ErrNoDisplay
+		}
+		if h.dismissGuide != nil {
+			h.dismissGuide(win)
 		}
 		if includeApp {
 			return nil

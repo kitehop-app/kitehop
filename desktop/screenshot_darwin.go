@@ -84,8 +84,13 @@ import (
 	"strconv"
 
 	"github.com/kitehop-app/kitehop/desktop/internal/capture"
+	"github.com/kitehop-app/kitehop/desktop/internal/screenguide"
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
+
+func dismissScreenGuide(win application.Window) {
+	screenguide.Close(win.NativeWindow())
+}
 
 // Wails derives IsVisible from occlusionState, which can lag orderOut
 // and treats a covered window as hidden. Match AppKit window order instead.
