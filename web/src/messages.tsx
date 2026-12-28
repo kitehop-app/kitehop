@@ -2,12 +2,12 @@ import {useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, us
 import {useVirtualizer} from '@tanstack/react-virtual'
 import {useImageMenu} from './imageMenu'
 import {Screen} from './Screen'
-import {useChats} from './chats'
+import {chatName,useChats} from './chats'
 import {useAPI, useLifetime} from './live'
-import {content, holderNames, type Status, type Message} from './api'
+import {holderNames, type Status, type Message} from './api'
 import type {FileReport} from './feed'
 import {Modal} from './dialog'
-import {albumRows,nearby,attachmentView} from './formats'
+import {albumRows,nearby,attachmentView,hasFilters,matchesSearch,type Search} from './formats'
 import {FileCard, FileLabel, fileError, Thumbnail, useFileActions} from './files'
 import {Language, useT, describe} from './language'
 import {Icon, Illustration} from './art'
@@ -21,7 +21,8 @@ interface HistoryProps {
   covered:boolean
   preview?:(m:Message)=>void
   files?: FileReport
-  query: string
+  query?: Search
+  focus?: {message:string}
   remove: (m: Message) => void
   notify: (text: string) => void
 }
@@ -35,7 +36,7 @@ function trackWidth(change:()=>void) {
   return ()=>compact.removeEventListener('change',change)
 }
 
-export function History({active,items,status,archive,query,files,remove,notify,library,covered,preview}:HistoryProps) {
+export function History({active,items,status,archive,query,focus,files,remove,notify,library,covered,preview}:HistoryProps) {
   const narrow=useSyncExternalStore(trackWidth,()=>compact.matches)
   const thumbnails=!covered && !(library && narrow)
   const zh = useContext(Language)
@@ -45,11 +46,12 @@ export function History({active,items,status,archive,query,files,remove,notify,l
   const [below,setBelow] = useState(false)
   const [expanded,setExpanded] = useState<string>()
   const list = useRef<HTMLDivElement>(null)
+  const searching=!!query&&hasFilters(query)
   const filtered = useMemo(() => {
-    const needle = query.trim().toLowerCase()
-    const source=library?items.filter(m=>m.file).reverse():items
-    return needle ? source.filter(m => content(m,zh?'附件':'Attachment').toLowerCase().includes(needle)) : source
-  },[items,query,zh,library])
+    if(!query || !hasFilters(query))return items
+    const results=items.filter(matchesSearch(query))
+    return library?results.reverse():results
+  },[items,query,library])
   const [details,showDetails]=useState<string>()
   const readOnly=archive || status.removed || !status.attachments
   const compactFiles=!library && !readOnly && !!preview
@@ -64,7 +66,7 @@ export function History({active,items,status,archive,query,files,remove,notify,l
     save:id=>void actions.run(id,'export'),
     remove:id=>{const m=filtered.find(m=>m.id===id);if(m)remove(m)}
   })
-  const rows=useMemo(()=>albumRows(filtered,compactFiles&&!query?files?.data?.files:undefined),[filtered,compactFiles,query,files?.data?.files])
+  const rows=useMemo(()=>albumRows(filtered,compactFiles&&!searching?files?.data?.files:undefined),[filtered,compactFiles,searching,files?.data?.files])
   const authors = useMemo(()=>new Map(status.devices.map(d=>[d.id,d])),[status.devices])
   const locale = zh ? 'zh-CN' : 'en'
   const dates = useMemo(()=> new Intl.DateTimeFormat(locale,{dateStyle:'medium'}),[locale])
@@ -83,7 +85,22 @@ export function History({active,items,status,archive,query,files,remove,notify,l
     setBelow(false)
     if (populated) {if(library) virtual.scrollToOffset(0); else virtual.scrollToEnd()}
   }, [populated,virtual,library])
-  useLayoutEffect(jump, [jump,query])
+  const {arrived}=useChats()
+  const [highlight,mark]=useState<string>()
+  useLayoutEffect(jump, [jump,query?.text.trim()||'',query?.kind,query?.date])
+  useLayoutEffect(()=>{
+    if(!focus)return
+    arrived()
+    const index=rows.findIndex(group=>group.some(item=>item.id===focus.message))
+    if(index===-1){notify(t('Message no longer available','消息已不可用'));return}
+    virtual.scrollToIndex(index,{align:'center'})
+    mark(focus.message)
+  },[focus,rows,virtual,notify,t,arrived])
+  useEffect(()=>{
+    if(!highlight)return
+    const timer=setTimeout(()=>mark(undefined),2400)
+    return ()=>clearTimeout(timer)
+  },[highlight])
   const height = virtual.getTotalSize()
   useLayoutEffect(() => {
     const el = list.current
@@ -96,10 +113,11 @@ export function History({active,items,status,archive,query,files,remove,notify,l
       notify(t('Copied','已复制'))
     } catch { notify(describe(Error('clipboard'),t)) }
   }
+  const justFiles=library&&!query?.text.trim()&&!query?.date
   if (!populated) return <div className="center" role="status">
     <Illustration/>
-    <h2>{query ? t('No matching messages','没有匹配的消息') : library?t('No files yet','暂无文件'): archive ? t('No archived messages','暂无存档消息') : t('Send your first note','发送第一条消息')}</h2>
-    <p>{query ? t('Try a different word or phrase.', '换个关键词再试。') : library?t('Files you send and receive appear here.','收发的文件会在这里显示。'): archive ? t('After re-pairing, old history is kept here for viewing on this computer only.', '重新配对后，旧历史仅保留在这台电脑上，可在这里查看。') :
+    <h2>{justFiles?t('No files yet','暂无文件'):searching ? t('No matching messages','没有匹配的消息') : archive ? t('No archived messages','暂无存档消息') : t('Send your first note','发送第一条消息')}</h2>
+    <p>{justFiles?t('Files you send and receive appear here.','收发的文件会在这里显示。'):searching ? t('Try a different keyword or remove a filter.', '换个关键词，或移除筛选条件。') : archive ? t('After re-pairing, old history is kept here for viewing on this computer only.', '重新配对后，旧历史仅保留在这台电脑上，可在这里查看。') :
       status.devices.filter(d=>d.current).length > 1 ? t('Your devices will pick it up when they come online.', '设备上线后会自动收到这条消息。') : t('Type a note below or add another device to sync your messages.', '在下方写一条消息，或添加另一台设备来同步消息。')}</p>
   </div>
   return <div className={library?'timeline library':'timeline'} {...pictures.events}>
@@ -130,7 +148,7 @@ export function History({active,items,status,archive,query,files,remove,notify,l
             {text && <button className="icon" title={t('Copy text','复制文字')} onClick={()=>void copy(text)}><Icon name="copy" size={16}/></button>}
             {!status.removed && <button className="icon danger" title={t('Delete message','删除消息')} onClick={()=>remove(m)}><Icon name="trash" size={16}/></button>}
           </div>
-          return <article key={row.key} data-index={row.index} ref={virtual.measureElement} className={(own?'mine ':'')+(grouped?'grouped':'')} style={{transform:'translateY('+row.start+'px)'}}>
+          return <article key={row.key} data-index={row.index} ref={virtual.measureElement} className={(own?'mine ':'')+(grouped?'grouped ':'')+(highlight&&messages.some(item=>item.id===highlight)?'found':'')} style={{transform:'translateY('+row.start+'px)'}}>
             {dateStart && <div className="day">{day(m.time_ms)===day(Date.now())?t('Today','今天'):dates.format(m.time_ms)}</div>}
             {!grouped&&<div className="meta">
               <span className={'sender '+(own?'self':phone?'phone':'remote')}><Icon name={own?'laptop':phone?'phone':'desktop'} size={15}/></span>
@@ -184,7 +202,8 @@ export function History({active,items,status,archive,query,files,remove,notify,l
 export function Composer({sent,hidden,status,suspended}: {sent:()=>void,hidden:boolean,status:Status,suspended:boolean}) {
   const t = useT()
   const {action,upload}=useAPI()
-  const {drafts,current}=useChats()
+  const {drafts,current,entries}=useChats()
+  const recipient=current&&chatName(current,t,entries)
   const draftKey=(current?.id||'')+'/'+status.id
   const [text,setText] = useState(()=>drafts.get(draftKey)?.text||'')
   const [file,setFile] = useState<File|undefined>(()=>drafts.get(draftKey)?.file)
@@ -303,7 +322,7 @@ export function Composer({sent,hidden,status,suspended}: {sent:()=>void,hidden:b
         {!suspended&&<Screen disabled={sending||!!file} attach={image=>attach([image])}/>}
       </>}
       <textarea ref={input} value={text} rows={1} readOnly={!!file && sending} onChange={e=>{setText(e.target.value);setError(null)}}
-        placeholder={file?t('Add a caption…','添加说明…'):current?.name?t('Send to '+current.name+'…','发到'+current.name+'…'):t('Write a message…','输入消息…')} aria-label={file?t('Caption','说明'):t('Message','消息')}
+        placeholder={file?t('Add a caption…','添加说明…'):recipient?t('Send to '+recipient+'…','发到'+recipient+'…'):t('Write a message…','输入消息…')} aria-label={file?t('Caption','说明'):t('Message','消息')}
         onKeyDown={e=>{
           if (!file && e.key==='Enter' && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode!==229) {
             e.preventDefault()

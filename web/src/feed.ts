@@ -149,7 +149,9 @@ export function startFeed(archive: boolean, api: import('./api').Client, view: V
           rows = rows.filter(m => m.id !== e.id)
           publish()
         }
-        if (!['ready', 'refresh', 'devices', 'preferences'].includes(e.type)) continue
+        // An incoming invitation can finish while its empty chat is selected.
+        const joining = e.type === 'chats' && !snapshot?.grouped
+        if (!joining && !['ready', 'refresh', 'devices', 'preferences'].includes(e.type)) continue
         const next = await api.get<Status>('status', signal)
         if (signal.aborted) return
         const bound = e.type === 'ready' ? e.id : snapshot?.id

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import {albumRows,attachmentView,addPage,closePage,decode,extension,format,hexDump,imageMime,markdownLines,table} from './formats.ts'
+import {hasFilters,localDate,matchesSearch,historyPath,albumRows,attachmentView,addPage,closePage,decode,extension,format,hexDump,imageMime,markdownLines,table} from './formats.ts'
 
 test('tabs are distinct by file, retain per-file state and select a neighbour on close',()=>{
   const open=id=>({device:'d',id,name:'notes.pdf',size:128})
@@ -86,4 +86,46 @@ test('captions keep images separate without adding file controls underneath',()=
   assert.equal(attachmentView(photo,undefined),'details')
   assert.equal(attachmentView({...photo,file:'note.pdf'},local),'details')
   assert.equal(attachmentView({...before,file:'note.pdf'},local),'compact')
+})
+
+test('search combines calendar, type and text without losing file captions',()=>{
+  const time_ms=new Date(2026,0,2,0,0,1).getTime()
+  const messages=[
+    {file:'Book.PDF',text:'Notes',time_ms},
+    {file:'pic.JPG',text:'old',time_ms:time_ms-3000},
+    {file:'Song.MP3',time_ms},{file:'Clip.MOV',time_ms},
+    {text:'HTTPS://example.com/Book',time_ms},{text:'www.example.net',time_ms},
+  ]
+  const find=(text,kind,date)=>messages.filter(matchesSearch({text,kind,date}))
+  assert.equal(localDate(time_ms),'2026-01-02')
+  assert.equal(hasFilters({text:'   '}),false)
+  assert.equal(hasFilters({text:'',date:'2026-01-02'}),true)
+  assert.deepEqual(find(' BOOK '),[messages[0],messages[4]])
+  assert.deepEqual(find('notes','files','2026-01-02'),[messages[0]])
+  assert.deepEqual(find('','files'),[messages[0]])
+  assert.deepEqual(find('','media'),[messages[1],messages[3]])
+  assert.deepEqual(find('','media','2026-01-02'),[messages[3]])
+  assert.deepEqual(find('','music'),[messages[2]])
+  assert.deepEqual(find('','links'),[messages[4]])
+})
+
+test('history filters encode literal queries and local day boundaries',()=>{
+  const query={text:'  A+ 你 &?  ',kind:'links',date:'2026-03-08'}
+  const path=historyPath(query,'cursor')
+  assert.match(path,/^history\?/)
+  assert.deepEqual(Object.fromEntries(new URLSearchParams(path.split('?')[1])),{
+    q:'A+ 你 &?',kind:'link',limit:'20',before:'cursor',
+    from:String(new Date(2026,2,8).getTime()),to:String(new Date(2026,2,9).getTime()),
+  })
+})
+
+test('incomplete and pre-epoch dates never send negative or unbounded history ranges',()=>{
+  for(const date of ['0002-03-08','1969-12-31','2026-02-30','bad-date']){
+    assert.equal(historyPath({text:'',date}),undefined)
+  }
+  const url=historyPath({text:'',date:'1970-01-01'})
+  const params=new URLSearchParams(url.split('?')[1])
+  assert.equal(Number(params.get('from')),Math.max(0,new Date(1970,0,1).getTime()))
+  assert.equal(Number(params.get('to')),new Date(1970,0,2).getTime())
+  assert.ok(Number(params.get('to'))>0)
 })

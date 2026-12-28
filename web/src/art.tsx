@@ -1,4 +1,23 @@
+import darkMark from './assets/rabbit-dark.svg'
+import lightMark from './assets/rabbit-light.svg'
+import darkLogo from './assets/KiteHop-dark.svg'
+import lightLogo from './assets/KiteHop-light.svg'
+
 const paths = {
+  pin:'M15 3l6 6-3 1-4 5-1 5-9-9 5-1 5-4 1-3zM8.5 15.5 3 21',
+  home:'M3 10l9-8 9 8v10a1 1 0 0 1-1 1h-5v-8H9v8H4a1 1 0 0 1-1-1z',
+  briefcase:'M3 7h18v13H3zM8 7V4h8v3M3 11l9 2 9-2M12 12v3',
+  school:'m2 9 10-5 10 5-10 5zM6 11v6q6 5 12 0v-6M22 9v8',
+  heart:'M12 21 3 12C-2 5 7 0 12 6 17 0 26 5 21 12Z',
+  travel:'M3 10l7 1 7-7c3-3 6-1 3 3l-7 7 1 7-2 1-3-6-5 1-1-1 2-3-4-2z',
+  camera:'M3 7h4l2-3h6l2 3h4v13H3zM16 13a4 4 0 1 1-8 0 4 4 0 0 1 8 0z',
+  game:'M7 6h10q3 0 4 6l1 5q0 4-3 2l-4-4H9l-4 4q-3 2-3-2l1-5q1-6 4-6zM8 9v4m-2-2h4m5 1h.2m2-2h.2',
+  coffee:'M4 7h13v6c0 8-13 8-13 0zM17 8h2a3 3 0 0 1 0 6h-2M3 21h16M7 2v2m4-2v2m4-2v2',
+  book:'M12 6q-4-3-10-2v15q5-1 10 2 5-3 10-2V4q-6-1-10 2v15',
+  rocket:'M7 14C10 6 16 3 21 3c0 5-3 11-11 14zM8 12H3l3-5h5m1 9v5l5-3v-5M7 17q-3 0-4 4 4-1 4-4M17 9a2 2 0 1 1-4 0 2 2 0 1 1 4 0',
+  star:'M12 2.5 15 9l7 .9-5.1 4.9 1.2 7-6.1-3.4-6.1 3.4 1.2-7L2 9.9 9 9z',
+  calendar:'M4 5h16v16H4zM4 10h16M8 3v4m8-4v4M8 14h2m4 0h2m-8 3h2',
+
   inbox:'M4 5h16l2 9v5H2v-5ZM2 14h6l1.5 2h5l1.5-2H22',
   panel:'M3 4h18v16H3zM9 4v16',
   devices:'M12 16H3V5h15v3M7 16v3m-3 0h7M15 10h6v11h-6z',
@@ -50,30 +69,12 @@ export function Icon({name, size=19}: {name: keyof typeof paths, size?: number})
   return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" strokeLinecap="round" aria-hidden="true"><path d={paths[name]}/></svg>
 }
 
-function Fold() {
-  return <g>
-    <path fill="var(--kite,#15ad86)" d="M2 10 24 1 31 20 9 29z"/>
-    <path fill="var(--kite-left,#06715e)" d="M2 10 17 13 9 29z"/>
-    <path fill="var(--kite-top,#82dfb1)" d="M2 10 24 1 17 13z"/>
-    <path fill="var(--kite-right,#11a683)" d="M17 13 24 1 31 20z"/>
-    <path fill="var(--kite-base,#0c886f)" d="M17 13 31 20 9 29z"/>
-  </g>
-}
 export function Logo() {
-  return <svg width="35" height="37" viewBox="0 0 33 35" aria-hidden="true">
-    <path d="M10 28Q7 36 1 32" stroke="var(--kite-tail,#108c72)" strokeWidth="2" strokeLinecap="round" fill="none"/><Fold/>
-  </svg>
+  return <picture><source media="(prefers-color-scheme: dark)" srcSet={darkMark}/>
+    <img src={lightMark} alt="" draggable={false} width="40" height="40"/></picture>
 }
+
 export function Illustration() {
-  return <svg className="illustration" width="258" height="148" viewBox="0 0 258 148" fill="none" aria-hidden="true">
-    <circle cx="137" cy="74" r="70" fill="var(--wash)"/>
-    <path d="M33 113c24-36 65-24 55-6-10 17-43-10-26-27s47-5 64-26" stroke="var(--accent)" strokeWidth="1.7" strokeDasharray="4 6" strokeLinecap="round"/>
-    <g transform="translate(105 5) scale(2.5)"><Fold/></g>
-    <path d="M128 76c-6 21 26 7 23 26s-32 6-32 23 56 9 69-4" stroke="var(--accent)" strokeWidth="2.6" strokeLinecap="round"/>
-    <path d="m140 91-3-8 7 4 7-5-1 10-6-4zm-10 24-7-9 10 2 6-6 2 9-8-2z" fill="var(--kite-bow,#4cb895)"/>
-    <g stroke="var(--accent)" strokeWidth="2" strokeLinecap="round">
-      <path d="M74 28v13m-6.5-6.5h13m119 21v9m-4.5-4.5h9m-8 43v6m-3-3h6"/>
-      <circle cx="92" cy="63" r="2"/><circle cx="171" cy="90" r="2.8"/>
-    </g>
-  </svg>
+  return <picture className="illustration"><source media="(prefers-color-scheme: dark)" srcSet={darkLogo}/>
+    <img src={lightLogo} alt="KiteHop" draggable={false}/></picture>
 }

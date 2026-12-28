@@ -137,3 +137,45 @@ export function albumRows(items:Message[], files?:ReadonlyMap<string,FileState>)
   }
   return rows
 }
+
+export type SearchKind = 'files' | 'media' | 'links' | 'music'
+export interface Search {text:string, kind?:SearchKind, date?:string}
+export const hasFilters=({text,kind,date}:Search)=>!!(text.trim()||kind||date)
+
+// HTML date inputs use the local calendar, while message timestamps are UTC.
+export function localDate(ms:number) {
+  const d=new Date(ms)
+  return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')
+}
+
+export function matchesSearch({text,kind,date}:Search) {
+  const needle=text.trim().toLowerCase()
+  return (message:Message)=>{
+    if(date && localDate(message.time_ms)!==date)return false
+    const file=message.file||''
+    const body=message.text||''
+    if(kind==='files' && (!file||['image','audio','video'].includes(format(file))))return false
+    if(kind==='media' && !['image','video'].includes(format(file)))return false
+    if(kind==='music' && format(file)!=='audio')return false
+    if(kind==='links' && !/https?:\/\//i.test(body))return false
+    return !needle || file.toLowerCase().includes(needle) || body.toLowerCase().includes(needle)
+  }
+}
+
+export function historyPath(query:Search,before?:string) {
+  const params=new URLSearchParams({limit:'20'})
+  if(query.text.trim())params.set('q',query.text.trim())
+  if(query.kind)params.set('kind',({files:'file',media:'media',links:'link',music:'music'})[query.kind])
+  if(before)params.set('before',before)
+  if(query.date) {
+    const day=new Date(query.date+'T00:00:00')
+    // Date inputs emit intermediate years during keyboard editing. An
+    // invalid range must never become an unbounded request (to=0).
+    if(day.getFullYear()<1970 || localDate(day.getTime())!==query.date)return
+    params.set('from',String(Math.max(0,day.getTime())))
+    day.setDate(day.getDate()+1)
+    if(!(day.getTime()>0))return
+    params.set('to',String(day.getTime()))
+  }
+  return 'history?'+params
+}

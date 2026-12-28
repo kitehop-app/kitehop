@@ -28,7 +28,7 @@ function bridge() {
 function dragArea(event: MouseEvent) {
   const target = event.target
   if (!(target instanceof Element) || target.closest('button,input,select,textarea,a,label,summary,[contenteditable],[draggable=true],[role=button],[role=tab],[role=link],[role=menuitem],[role=slider],[role=switch],[role=checkbox],[role=combobox],.tab,[inert]')) return
-  if (target.closest('.brand,.top,.reader-bar') || target.matches('.tab-row')) return target
+  if (target.closest('.brand,.top,.reader-bar,.sidebar-head') || target.matches('.tab-row')) return target
   if (!target.matches('main,.tabstrip,.boot')) return
   // Leave scrollbars alone, including when macOS always shows them.
   const rect=target.getBoundingClientRect()

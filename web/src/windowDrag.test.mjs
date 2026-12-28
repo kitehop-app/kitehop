@@ -52,7 +52,7 @@ test('a drag needs a native Mac window, a real primary press and one move', t=>{
   }
   runtime.environment.OS = 'darwin'
   assert.deepEqual(calls,[])
-  for (const path of [['.top'],['svg','.brand'],['h1','.top'],['.reader-bar'],['.tab-row'],['.tabstrip'],['main']]) {
+  for (const path of [['.top'],['svg','.brand'],['h1','.top'],['.sidebar-head'],['.reader-bar'],['.tab-row'],['.tabstrip'],['main']]) {
     assert.equal(fire('mousedown',{target:new Target(...path)}),true)
     fire('mousemove')
     fire('mousemove')
@@ -61,13 +61,13 @@ test('a drag needs a native Mac window, a real primary press and one move', t=>{
   controller.abort()
   fire('mousedown')
   fire('mousemove')
-  assert.deepEqual(calls,Array(7).fill('wails:drag'))
+  assert.deepEqual(calls,Array(8).fill('wails:drag'))
 })
 
 test('controls, content and interrupted gestures never move the window', t=>{
   const {runtime,calls,fire} = fixture(t)
   window._wails = runtime
-  for (const path of [['svg','button','.top'],['input','.top'],['.tab','.tabstrip'],['.thread','main'],['.shot-surface'],['.top','[inert]']]) {
+  for (const path of [['svg','button','.top'],['input','.top'],['button','.sidebar-head'],['.tab','.tabstrip'],['.thread','main'],['.shot-surface'],['.top','[inert]']]) {
     assert.equal(fire('mousedown',{target:new Target(...path)}),false)
     fire('mousemove')
   }

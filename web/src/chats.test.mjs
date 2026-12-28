@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {client,listChats,supportsChats} from './api.ts'
+import {canPair,client,listChats,searchScope,supportsChats} from './api.ts'
 
 test('chat clients have immutable paths across delayed reads and writes',async t=>{
   const paths=[]
@@ -37,4 +37,59 @@ test('unavailable catalog and malformed responses fail closed',async t=>{
     body=text
     await assert.rejects(listChats(signal),/^Error: service$/)
   }
+})
+
+test('chat directory validates excerpts and invitation identities',async t=>{
+  const id='1'.repeat(32),device='2'.repeat(64),peer='3'.repeat(64)
+  const chat={id,device,name:'',primary:true,pending:false,grouped:true,icon:'home',author_name:'Desk',
+    last_message:{author:peer,text:'Notes',time_ms:999},members:[peer],pending_devices:[]}
+  const signal=new AbortController().signal
+  let input=chat
+  t.mock.method(globalThis,'fetch',async()=>Response.json({chats:[input]}))
+  assert.deepEqual(await listChats(signal),[chat])
+  for(const key of [{members:['bad']},{pending_devices:'bad'},{author_name:5},{icon:3},
+    {last_message:{author:'bad',time_ms:1}},{last_message:{author:peer,time_ms:1,file:{}}}]){
+    input={...chat,...key}
+    await assert.rejects(listChats(signal),/^Error: service$/)
+  }
+})
+
+test('invitations, aliases and pairing choices address only their intended chat',async t=>{
+  const sent=[]
+  t.mock.method(globalThis,'fetch',async (url,{method,body})=>{
+    sent.push([url,method,JSON.parse(body)])
+    return Response.json({})
+  })
+  const first='1'.repeat(32),second='2'.repeat(32)
+  const a='a'.repeat(64),b='b'.repeat(64)
+  const signal=new AbortController().signal
+  await client(first).action('alias',signal,{device:a,name:''})
+  await client(second).action('invite',signal,{devices:[a,b]})
+  await client(first).action('pair-device',signal,{history:'new'})
+  assert.deepEqual(sent,[
+    ['/api/chats/'+first+'/alias','POST',{device:a,name:''}],
+    ['/api/chats/'+second+'/invite','POST',{devices:[a,b]}],
+    ['/api/chats/'+first+'/pair-device','POST',{history:'new'}],
+  ])
+})
+
+test('only a current device without unfinished pairing can start adding another',()=>{
+  const status={pending:false,rejoin_pending:false,removed:false}
+  assert.equal(canPair(),false)
+  for(const grouped of [false,true]){
+    assert.ok(canPair({...status,grouped}))
+    for(const flag of Object.keys(status)){
+      assert.equal(canPair({...status,grouped,[flag]:true}),false)
+    }
+  }
+})
+
+test('search ownership changes with chat membership or identity, not previews',()=>{
+  const a={id:'a',device:'1',grouped:true}, b={id:'b',device:'2',grouped:true}
+  const scope=searchScope([a,b])
+  assert.equal(searchScope([{...b,author_name:'Phone'},{...a,name:'Desk',last_message:{text:'hello'}}]),scope)
+  assert.equal(searchScope([a,b,{id:'new',device:'3',grouped:false}]),scope)
+  assert.notEqual(searchScope([a,{...b,device:'3'}]),scope)
+  assert.notEqual(searchScope([a,{...b,grouped:false}]),scope)
+  assert.notEqual(searchScope([a,{...b,id:'c'}]),scope)
 })

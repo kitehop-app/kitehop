@@ -24,7 +24,7 @@ button,input,textarea { font:inherit; color:inherit; border:0; background:none; 
 button { cursor:pointer; touch-action:manipulation; transition:background-color .14s, opacity .14s, color .14s }
 button:disabled { cursor:default; opacity:.45 }
 button:focus-visible,.scroll:focus-visible { outline:2px solid var(--accent); outline-offset:2px }
-button,header,footer,.brand,.device,.security,.choices,.search,.recovery { display:flex; align-items:center }
+button,header,footer,.brand,.security,.choices,.search,.recovery { display:flex; align-items:center }
 button { justify-content:center; gap:7px; border-radius:9px; font-weight:550 }
 button:not(:disabled):hover { background-color:var(--hover) }
 svg { flex:none }
@@ -48,21 +48,18 @@ main { position:relative }
 aside,main { display:flex; flex-direction:column; min-width:0; min-height:0 }
 aside { background:var(--bg); border-right:1px solid var(--hair); align-items:center; overflow:auto; scrollbar-width:none; padding:0 0 18px }
 .brand { width:100%; justify-content:center; height:82px; flex:none }
-.brand svg { width:30px }
+.brand img,.illustration img { display:block; width:100%; height:auto }
+.brand picture { width:40px }
 nav { display:grid; gap:13px }
 aside button { width:43px; height:43px; flex:none; color:var(--muted); border-radius:13px }
 nav .selected,nav .selected:not(:disabled):hover { background:var(--active); color:var(--accent) }
-.devices-link { margin-top:auto }
-.devices { overflow:auto; padding-bottom:12px; min-height:66px }
-.device { position:relative; gap:9px; padding:9px 4px 9px 9px; border-radius:10px }
 .avatar { display:grid; place-items:center; width:36px; height:36px; background:var(--surface); border:1px solid var(--hair); color:var(--muted); border-radius:11px; position:relative; flex:none }
 i { display:inline-block; width:7px; height:7px; background:var(--muted); border-radius:50% }
 .online { background:var(--online) }
 .avatar i { position:absolute; bottom:-2px; right:-2px; width:11px; height:11px; border:2px solid var(--panel) }
 .name { font-size:13px; font-weight:580; min-width:0; flex:1 }
-.name bdi,.meta bdi { display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+.name bdi,.name small,.meta bdi { display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
 .name small { display:block; margin-top:1px; font-size:11.5px; font-weight:400 }
-.device .icon { position:absolute; right:4px; top:14px; width:24px; height:26px; background:var(--panel); box-shadow:-5px 0 6px var(--panel) }
 .mobile,.scrim { display:none }
 
 .top { gap:12px; padding:12px clamp(20px,3vw,40px); height:82px; border-bottom:1px solid var(--hair); flex:none }
@@ -100,11 +97,8 @@ time { margin-left:3px; font-size:11px; font-weight:400; font-variant-numeric:ta
 .mine .line { flex-direction:row-reverse }
 .tools { display:flex; gap:1px; transition:opacity .13s }
 .tools .icon { width:29px; height:29px; border-radius:7px }
-@media(hover:none) {
-  .device:has(button) { padding-right:32px }
-}
 @media(hover:hover) {
-  .device:not(:hover):not(:focus-within) .icon,article:not(:hover):not(:focus-within) .tools { opacity:0 }
+  article:not(:hover):not(:focus-within) .tools { opacity:0 }
 }
 .bubble { max-width:min(80%,690px); overflow-wrap:anywhere; min-width:0; padding:10px 14px; border-radius:6px 16px 16px; background:var(--note); font-size:14px; line-height:1.6; white-space:pre-wrap }
 .mine .bubble { background:var(--mine); color:#352611; border-radius:16px 6px 16px 16px }
@@ -169,12 +163,7 @@ dialog input,.addresses,blockquote { margin-top:10px }
 .digits,.code { display:block; color:var(--accent); text-align:center; letter-spacing:.22em; padding:12px 0 12px .22em; margin-top:16px; border-radius:12px; font-size:28px; font-weight:620; font-variant-numeric:tabular-nums; background:var(--wash) }
 .digits:placeholder-shown { letter-spacing:.04em; padding-left:.04em }
 @media(max-width:760px) {
-  .app { display:flex }
   .mobile { display:flex }
-  main { flex:1 }
-  aside { position:fixed; top:0; bottom:0; left:0; width:78px; z-index:4; visibility:hidden; transform:translateX(-105%) }
-  .drawer-open aside { visibility:visible; transform:none }
-  .brand .mobile { display:none }
   .scrim { display:block; position:fixed; inset:0; background:var(--scrim,#071c1966); z-index:3; width:100%; border-radius:0 }
   .scrim:not(:disabled):hover { background:var(--scrim,#071c1966) }
   .top { padding:12px 15px; height:70px; gap:8px }
@@ -215,5 +204,4 @@ dialog input,.addresses,blockquote { margin-top:10px }
   .brand { height:44px }
   nav { gap:1px }
   nav button { padding-block:4px }
-  .devices { min-height:54px; padding-bottom:0 }
 }

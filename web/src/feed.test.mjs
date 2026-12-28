@@ -23,7 +23,7 @@ function fixture(t,archive=false) {
         state.slow = null
         return next.promise
       }
-      return Response.json({id:state.id, grouped:true,preferences:state.preferences,attachments:state.attachments,removed:state.removed})
+      return Response.json({id:state.id, grouped:state.grouped??true,preferences:state.preferences,attachments:state.attachments,removed:state.removed})
     }
     if (url === '/api/files') {
       files.push(signal)
@@ -519,4 +519,25 @@ test('an authenticated browser save creates and removes a download-only link',as
   assert.equal(link.download,'')
   assert.equal(link.referrerPolicy,'no-referrer')
   assert.deepEqual(actions,['appended','clicked','removed'])
+})
+
+test('a completed invitation activates an already open empty chat',async t=>{
+  const {events,messages,state,paint}=fixture(t)
+  state.grouped=false
+  events[0].push(ready)
+  await paint()
+  assert.deepEqual(state.items,[])
+  assert.equal(messages.length,0)
+  state.grouped=true
+  events[0].push({type:'chats'})
+  await paint()
+  assert.equal(messages.length,1)
+  messages[0].push(message('welcome'))
+  messages[0].push(ready)
+  await paint()
+  assert.deepEqual(state.items,['welcome'])
+  events[0].push({type:'chats'})
+  await paint()
+  assert.equal(messages.length,1)
+  assert.deepEqual(state.items,['welcome'])
 })

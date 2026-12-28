@@ -21,12 +21,12 @@
 .mac .brand { padding-top:38px; height:113px }
 :is(.mac,.windows) :is(.top,.brand,.reader-bar,.tabstrip,.tab-row) { -webkit-user-select:none; user-select:none }
 .avatar { box-shadow:var(--shadow) }
-.tone0,.type { color:var(--accent) }
-.tone1,.type.video,.type.image { color:light-dark(#7252cb,#b79efe) }
-.tone2,.type.archive,.type.slides { color:light-dark(#b15e21,#ffb780) }
-.tone3,.type.sheet,.type.table { color:light-dark(#137499,#8bdafe) }
+.type { color:var(--accent) }
+.type.video,.type.image { color:light-dark(#7252cb,#b79efe) }
+.type.archive,.type.slides { color:light-dark(#b15e21,#ffb780) }
+.type.sheet,.type.table { color:light-dark(#137499,#8bdafe) }
 .type.pdf,.type.audio { color:light-dark(#ca4e59,#ffa0ab) }
-.settings-link { margin:12px 0 0 }
+.settings-link { margin:auto 0 0 }
 .settings-link.selected,.settings-link.selected:not(:disabled):hover { color:var(--accent); background:var(--active) }
 .settings-scroll { overflow:auto; flex:1 }
 .settings-inner { max-width:680px; padding:clamp(22px,4vw,48px) clamp(20px,4vw,46px); margin:auto }
@@ -123,8 +123,6 @@ article.grouped { padding-top:2px }
 .paper tr:nth-child(even) { background:var(--bg) }
 .paper th,.table tr:first-child { background:var(--wash); font-weight:600 }
 @media(max-width:760px) {
-  .mac main { padding-top:36px }
-  .mac .settings-page { top:36px }
   .reader-bar { padding:8px 10px; gap:6px }
   .reader-bar .save-as { padding:8px }
   .reader-bar .save-as span,.reader-name small { display:none }

@@ -1,6 +1,8 @@
 export interface Device {
   id: string
   name: string
+  original_name?: string
+  primary_id?: string
   online: boolean
   current: boolean
   removed: boolean
@@ -23,6 +25,10 @@ export interface Status {
   attachments?: boolean
   previews?: boolean
 }
+export function canPair(status?:Status) {
+  return !!status && !status.removed && !status.pending && !status.rejoin_pending
+}
+
 export interface Message {
   id: string
   time_ms: number
@@ -61,7 +67,7 @@ export interface Packet {
   name?: string
   error?: string
 }
-type Input = Record<string, string | number | boolean>
+type Input = Record<string, string | number | boolean | string[]>
 
 const sessionKey = 'kitehop.window'
 let key = ''
@@ -233,12 +239,40 @@ export function client(chat:string) {
 export type Client = ReturnType<typeof client>
 export const {get, action, upload, fileAction, setPreference, remove, stream, readPreview, mediaURL}=client('')
 
-export interface Chat {id:string,name:string,device:string,primary:boolean,grouped:boolean,pending:boolean}
+export interface Chat {
+  id:string
+  name:string
+  device:string
+  primary:boolean
+  grouped:boolean
+  pending:boolean
+  incoming?:boolean
+  icon?:string
+  last_message?:Message
+  author_name?:string
+  members?:string[]
+  pending_devices?:string[]
+}
+function validDevice(id:unknown) {
+  return typeof id==='string'&&/^[a-f0-9]{64}$/.test(id)
+}
+// A changed excerpt or display name should not restart a paginated search.
+export function searchScope(entries:Chat[]){
+  return entries.filter(c=>c.grouped).map(c=>c.id+'/'+c.device).sort().join(',')
+}
 export function isChat(c:unknown):c is Chat{
   if(!c||typeof c!=='object')return false
   const row=c as Partial<Chat>
+  const latest=row.last_message
+  if(latest!==undefined&&(!latest||!validDevice(latest.author)||!Number.isSafeInteger(latest.time_ms)||
+    (latest.file!==undefined&&typeof latest.file!=='string')||(latest.text!==undefined&&typeof latest.text!=='string')))return false
+  for(const ids of [row.members,row.pending_devices]){
+    if(ids!==undefined&&(!Array.isArray(ids)||!ids.every(validDevice)))return false
+  }
+  if(row.incoming!==undefined&&typeof row.incoming!=='boolean')return false
+  if(row.icon!==undefined&&typeof row.icon!=='string'||row.author_name!==undefined&&typeof row.author_name!=='string')return false
   return typeof row.id==='string'&&/^[a-f0-9]{32}$/.test(row.id)&&typeof row.name==='string'&&
-    typeof row.device==='string'&&/^[a-f0-9]{64}$/.test(row.device)&&typeof row.primary==='boolean'&&
+    validDevice(row.device)&&typeof row.primary==='boolean'&&
     typeof row.grouped==='boolean'&&typeof row.pending==='boolean'
 }
 export async function listChats(signal:AbortSignal) {
