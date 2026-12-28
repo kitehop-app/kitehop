@@ -143,7 +143,7 @@ export function FileCard({message,devices,report,actions,readOnly,thumbnails,pre
   const show=!!(preview && file?.complete && !file.cleared && !readOnly)
   const attention = file && ['limit','space','failed'].includes(file.state)
   return <div className="file-card" data-id={id} data-state={file?.state} aria-busy={actions.busy===id}>
-    {show ? <button className="file-open" onClick={()=>preview!(message)} title={t('Preview','预览')+' · '+message.file}>
+    {show ? <button className="file-open" data-photo={id} onClick={()=>preview!(message)} title={t('Preview','预览')+' · '+message.file}>
       {thumbnails && format(message.file!)==='image' && file.size && file.size<=8*1024*1024 ?
         <Thumbnail key={report!.device+id} device={report!.device} id={id} name={message.file!} size={file.size}/> : null}
       <span className="file-head"><FileLabel name={message.file!} size={file.size}/><span className="open-hint"><Icon name="eye" size={15}/>{t('Preview','预览')}</span></span>

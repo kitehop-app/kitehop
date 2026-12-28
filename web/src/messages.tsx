@@ -1,5 +1,6 @@
 import {useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore} from 'react'
 import {useVirtualizer} from '@tanstack/react-virtual'
+import {useImageMenu} from './imageMenu'
 import {Screen} from './Screen'
 import {useChats} from './chats'
 import {useAPI, useLifetime} from './live'
@@ -52,6 +53,17 @@ export function History({active,items,status,archive,query,files,remove,notify,l
   const [details,showDetails]=useState<string>()
   const readOnly=archive || status.removed || !status.attachments
   const compactFiles=!library && !readOnly && !!preview
+  const pictures=useImageMenu({
+    notify,busy:!!actions.busy,
+    lookup:id=>{
+      const file=files?.data?.files.get(id)
+      if(!files||!preview||readOnly||covered||!file?.complete||file.cleared)return
+      const name=filtered.find(m=>m.id===id)?.file
+      if(name)return {device:files.device,id,name,size:file.size??file.saved,signal:files.signal}
+    },
+    save:id=>void actions.run(id,'export'),
+    remove:id=>{const m=filtered.find(m=>m.id===id);if(m)remove(m)}
+  })
   const rows=useMemo(()=>albumRows(filtered,compactFiles&&!query?files?.data?.files:undefined),[filtered,compactFiles,query,files?.data?.files])
   const authors = useMemo(()=>new Map(status.devices.map(d=>[d.id,d])),[status.devices])
   const locale = zh ? 'zh-CN' : 'en'
@@ -90,7 +102,8 @@ export function History({active,items,status,archive,query,files,remove,notify,l
     <p>{query ? t('Try a different word or phrase.', '换个关键词再试。') : library?t('Files you send and receive appear here.','收发的文件会在这里显示。'): archive ? t('After re-pairing, old history is kept here for viewing on this computer only.', '重新配对后，旧历史仅保留在这台电脑上，可在这里查看。') :
       status.devices.filter(d=>d.current).length > 1 ? t('Your devices will pick it up when they come online.', '设备上线后会自动收到这条消息。') : t('Type a note below or add another device to sync your messages.', '在下方写一条消息，或添加另一台设备来同步消息。')}</p>
   </div>
-  return <div className={library?'timeline library':'timeline'}>
+  return <div className={library?'timeline library':'timeline'} {...pictures.events}>
+    {pictures.menu}
     <div className="scroll" tabIndex={0} ref={list} onScroll={e=>{
       const el = e.currentTarget
       setBelow(el.scrollHeight-el.clientHeight-el.scrollTop > bottomThreshold)
@@ -124,7 +137,7 @@ export function History({active,items,status,archive,query,files,remove,notify,l
               <bdi title={sender}>{sender}{own&&t(' · You',' · 本机')}</bdi>{(m.author_removed || d?.removed) && t(' · removed',' · 已移除')}<time dateTime={new Date(m.time_ms).toISOString()}>{times.format(m.time_ms)}</time></div>}
             {view==='image' && <div className={'album count-'+messages.length}>
               {messages.map(item=><div className="file-card" data-id={item.id} data-state="ready" key={item.id}>
-                <button className="file-open" aria-pressed={active===item.id} title={t('Preview','预览')+' · '+item.file}
+                <button className="file-open" data-photo={item.id} aria-pressed={active===item.id} title={t('Preview','预览')+' · '+item.file}
                   onClick={()=>preview?.(item)}>
                   <span className="fallback"><Icon name="image"/><bdi>{item.file}</bdi></span>
                   {thumbnails&&files&&<Thumbnail device={files.device} id={item.id} name={item.file!} size={files.data!.files.get(item.id)!.size!}/>}
@@ -136,7 +149,7 @@ export function History({active,items,status,archive,query,files,remove,notify,l
             {view==='compact' && <div className="line" title={grouped?times.format(m.time_ms):undefined}>
               <div className="compact-file">
                 <div className="file-card" data-id={m.id} data-state="ready">
-                  <button className="file-open" aria-pressed={active===m.id} title={t('Preview','预览')+' · '+m.file} onClick={()=>preview?.(m)}>
+                  <button className="file-open" data-photo={m.id} aria-pressed={active===m.id} title={t('Preview','预览')+' · '+m.file} onClick={()=>preview?.(m)}>
                     <FileLabel name={m.file!} size={file?.size}/><Icon name={active===m.id?'eye':'next'} size={15}/>
                   </button>
                   {detailButton(m)}

@@ -74,7 +74,8 @@ function App({systemZh,setLanguage}:{systemZh:boolean,setLanguage:(value:Prefere
   const [relay,setRelay]=useState(false)
   const split=wide && !!tabs.active && !setting && !expanded
   const covered=setting || (!!tabs.active && !split)
-  const author=tabs.active && items?.find(m=>m.id===tabs.active!.id)?.author
+  const currentMessage=tabs.active && items?.find(m=>m.id===tabs.active!.id)
+  const author=currentMessage?.author
   const source=author && s?.devices.find(d=>d.id===author)?.name
   useEffect(()=>{if(!tabs.active||!wide)setExpanded(false)},[tabs.active,wide])
   usePanelFocus(setting?'settings':tabs.active?.id||'',tabs.pages.length,split)
@@ -228,7 +229,8 @@ function App({systemZh,setLanguage}:{systemZh:boolean,setLanguage:(value:Prefere
           <TabBar tabs={tabs} home={library?t('Files','文件'):t('Messages','消息')} select={select} split={split}/>
           {wide&&tabs.active&&<button className="icon" title={expanded?t('Show conversation','显示聊天'):t('Expand preview','展开预览')} onClick={()=>setExpanded(!expanded)}><Icon name={expanded?'panel':'fit'}/></button>}
         </div>
-        {tabs.active&&<Viewer key={tabs.active.id} file={tabs.active} source={source} notify={setToast}/>}
+        {tabs.active&&currentMessage&&<Viewer key={tabs.active.id} file={tabs.active} source={source} notify={setToast}
+          remove={()=>setConfirm({owner:tabs.active!.device,kind:'delete',message:currentMessage})}/>}
       </div>}
       <Settings open={setting} status={s} systemZh={systemZh} back={()=>setSetting(false)}/>
       {toast && <div className="toast" role="status">{toast}</div>}
