@@ -229,10 +229,12 @@ function Session({mode,attach,close}:{mode:Mode,attach:(image:File)=>void,close:
   async function permission(){
     if(access.current)return
     const ctl=access.current=new AbortController()
-    guideRequested.current=true
     ask(true)
     try{
       const signal=AbortSignal.any([ctl.signal,AbortSignal.timeout(60000)])
+      await restored
+      signal.throwIfAborted()
+      guideRequested.current=true
       const result=await (await screenRequest('permission',signal)).json()
       signal.throwIfAborted()
       // The Settings window can still be in front. Never capture it just

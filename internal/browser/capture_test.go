@@ -240,6 +240,29 @@ func TestCaptureHandoffRetiresBeforeReuse(t *testing.T) {
 	}
 }
 
+func TestCaptureExpiresWhileTakingFrame(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		released := 0
+		server := &Server{expires: time.Now().Add(time.Second), capture: &CaptureBridge{
+			Take: func(context.Context, bool) (*CapturedImage, error) {
+				time.Sleep(2 * time.Second)
+				return &CapturedImage{
+					Image:   image.NewRGBA(image.Rect(0, 0, 2, 2)),
+					Release: func() { released++ },
+					Present: func(context.Context) (func(), error) { t.Fatal("presented expired frame"); return nil, nil },
+				}, nil
+			},
+		}}
+		r := httptest.NewRequest(http.MethodPost, "/capture", strings.NewReader("{}"))
+		r.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		server.captureRequest(w, r, "/capture")
+		if w.Code != 409 || !strings.Contains(w.Body.String(), "capture_expired") || w.Header().Get(captureHeader) != "" || released != 1 || server.shot != nil {
+			t.Fatal("expired capture not retired", w.Code, released)
+		}
+	})
+}
+
 func TestPermissionDismissDuringPrompt(t *testing.T) {
 	started := make(chan struct{})
 	done := make(chan struct{})

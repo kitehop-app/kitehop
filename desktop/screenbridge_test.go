@@ -102,3 +102,57 @@ func TestShotClosesGuideBeforeBothCaptureModes(t *testing.T) {
 		}
 	}
 }
+
+func TestShotPermissionOwnership(t *testing.T) {
+	h, w, _ := shotFixture(t)
+	app, v := &shell{}, &view{}
+	app.current.Store(v)
+	var queued []func()
+	hold := false
+	h.dispatch = func(fn func()) {
+		if hold {
+			queued = append(queued, fn)
+		} else {
+			fn()
+		}
+	}
+	open, closed := 0, 0
+	h.dismissGuide = func(win application.Window) {
+		if win != w {
+			t.Fatal("wrong owner")
+		}
+		closed++
+	}
+	var bridge *browser.CaptureBridge
+	cancelDuringPrompt := true
+	bridge = app.captureBridge(v, func() shotHost { return h }, func() bool {
+		if cancelDuringPrompt {
+			bridge.DismissGuide()
+		}
+		return false
+	}, func(win application.Window) bool { open++; return true })
+	if _, err := bridge.Permission(t.Context()); err == nil || open != 0 || closed != 1 {
+		t.Fatal("canceled guide opened")
+	}
+	cancelDuringPrompt = false
+	if _, err := bridge.Permission(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	bridge.DismissGuide()
+	if open != 1 || closed != 2 {
+		t.Fatal("did not dismiss open guide")
+	}
+	hold = true
+	bridge.DismissGuide()
+	hold = false
+	if _, err := bridge.Permission(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if len(queued) != 1 {
+		t.Fatal("expected a queued dismissal")
+	}
+	queued[0]()
+	if open != 2 || closed != 2 {
+		t.Fatal("late dismissal closed the replacement")
+	}
+}

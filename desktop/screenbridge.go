@@ -53,6 +53,12 @@ func (h shotHost) requestAccess(ctx context.Context, prompt func() bool, guide f
 }
 
 func (w *shell) screenBridge(v *view) *browser.CaptureBridge {
+	return w.captureBridge(v, func() shotHost { return w.shotHost(v) }, capture.RequestPermission, func(win application.Window) bool {
+		return screenguide.Open(win.NativeWindow(), zh.Load())
+	})
+}
+
+func (w *shell) captureBridge(v *view, host func() shotHost, prompt func() bool, open func(application.Window) bool) *browser.CaptureBridge {
 	// Cancel can arrive while macOS is prompting, before the guide has
 	// attached to Settings. Retire the pending request as well as the panel.
 	var generation atomic.Uint64
@@ -62,13 +68,13 @@ func (w *shell) screenBridge(v *view) *browser.CaptureBridge {
 			if ctx.Err() != nil || w.current.Load() != v {
 				return false, context.Canceled
 			}
-			return w.shotHost(v).requestAccess(ctx, capture.RequestPermission, func(win application.Window) bool {
-				return generation.Load() == id && screenguide.Open(win.NativeWindow(), zh.Load())
+			return host().requestAccess(ctx, prompt, func(win application.Window) bool {
+				return generation.Load() == id && open(win)
 			})
 		},
 		DismissGuide: func() {
 			id := generation.Add(1)
-			h := w.shotHost(v)
+			h := host()
 			h.dispatch(func() {
 				if win := h.window(); win != nil && id == generation.Load() {
 					h.dismissGuide(win)
@@ -76,7 +82,7 @@ func (w *shell) screenBridge(v *view) *browser.CaptureBridge {
 			})
 		},
 		Take: func(ctx context.Context, includeApp bool) (*browser.CapturedImage, error) {
-			h := w.shotHost(v)
+			h := host()
 			frame, err := h.snapshot(ctx, includeApp)
 			if err != nil {
 				return nil, screenError(err)

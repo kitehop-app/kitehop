@@ -215,6 +215,9 @@ func (s *Server) writeCapture(w http.ResponseWriter, r *http.Request, c *capture
 	}
 	if c.ctx.Err() != nil || r.Context().Err() != nil {
 		s.mu.Unlock()
+		if r.Context().Err() == nil {
+			fail(w, 409, "capture_expired")
+		}
 		return false
 	}
 	if s.expires.Before(until) {
