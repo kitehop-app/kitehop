@@ -1,45 +1,22 @@
 package app.kitehop.sample
 
 import android.os.Bundle
-import android.view.WindowManager
+import android.view.WindowManager.LayoutParams.FLAG_SECURE
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.lightColorScheme
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.ViewModelProvider
+import kotlinx.coroutines.delay
 
 class MainActivity : ComponentActivity() {
     private val model by lazy { ViewModelProvider(this)[SampleModel::class.java] }
@@ -48,20 +25,23 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            // Protect the comparison digits, but allow capture of the test
-            // results after the one-use prompt has gone away.
-            val comparing = !model.screen.snapshot?.code.isNullOrEmpty()
-            DisposableEffect(comparing) {
-                if (comparing) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-                onDispose { if (comparing) window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE) }
+            val secure = model.screen.snapshot?.step in setOf("code", "confirm", "digits", "matched")
+            DisposableEffect(secure) {
+                if (secure) window.addFlags(FLAG_SECURE)
+                onDispose { if (secure) window.clearFlags(FLAG_SECURE) }
             }
-            val colors = if (isSystemInDarkTheme()) {
-                darkColorScheme(primary = Color(0xffabc7ff), onPrimary = Color(0xff072f66))
-            } else {
-                lightColorScheme(primary = Color(0xff275da7))
+            val dark = when (model.theme) {
+                "dark" -> true
+                "light" -> false
+                else -> isSystemInDarkTheme()
             }
-            MaterialTheme(colorScheme = colors) {
-                Surface(Modifier.fillMaxSize()) { Sample(model) }
+            SideEffect {
+                val controller = WindowCompat.getInsetsController(window, window.decorView)
+                controller.isAppearanceLightStatusBars = !dark
+                controller.isAppearanceLightNavigationBars = !dark
+            }
+            MaterialTheme(colorScheme = colors(dark)) {
+                Surface(Modifier.fillMaxSize()) { KiteHop(model) }
             }
         }
     }
@@ -71,185 +51,155 @@ class MainActivity : ComponentActivity() {
         model.start()
     }
 
+    private var resumed = false
+
+    override fun onResume() {
+        super.onResume()
+        resumed = true
+        model.focusWindow(hasWindowFocus())
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        model.focusWindow(resumed && hasFocus)
+    }
+
+    override fun onPause() {
+        resumed = false
+        model.focusWindow(false)
+        super.onPause()
+    }
+
     override fun onStop() {
         if (!isChangingConfigurations) model.stop()
         super.onStop()
     }
 }
 
+internal sealed interface Page {
+    data class Chat(val id: String) : Page
+    class Search(scope: String?) : Page { var query by mutableStateOf(Query(scope)) }
+    data class Details(val peer: String) : Page
+    data class Members(val room: String) : Page
+    data class Choose(val peer: String? = null) : Page
+    class Compose(val id: String?, initial: String? = null) : Page {
+        var name by mutableStateOf("")
+        var icon by mutableStateOf("home")
+        var selection by mutableStateOf(setOfNotNull(initial))
+    }
+    class Pair : Page {
+        val receipt = MatchReceipt()
+        var started by mutableStateOf(false)
+    }
+    data object Checks : Page
+}
+
+internal class Navigation {
+    var picking: Document? = null
+    var selectedFile by mutableStateOf<Selection?>(null)
+    var tab by mutableStateOf(Tab.Messages)
+    val drafts = mutableStateMapOf<String, String>()
+    private val stack = mutableStateListOf<Page>()
+    val page get() = stack.lastOrNull()
+    fun open(page: Page) { stack.add(page) }
+    fun back() { if (stack.isNotEmpty()) stack.removeAt(stack.lastIndex) }
+    fun chat(id: String) {
+        stack.clear()
+        tab = Tab.Messages
+        open(Page.Chat(id))
+    }
+}
+
 @Composable
-private fun Sample(model: SampleModel) {
+private fun KiteHop(model: SampleModel) {
     val screen = model.screen
+    val library = screen.library
+    val nav = model.nav
+    val page = nav.page
+    val query = when (page) {
+        is Page.Chat -> Query(page.id)
+        is Page.Search -> page.query
+        else -> null
+    }
     val now = screen.snapshot
-    Column(
-        modifier = Modifier.fillMaxSize().safeDrawingPadding().imePadding()
-            .verticalScroll(rememberScrollState()).padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        Text("KiteHop", style = MaterialTheme.typography.headlineLarge)
-        Text(stringResource(R.string.checks), style = MaterialTheme.typography.titleMedium)
-        screen.error?.let { Text(stringResource(it), color = MaterialTheme.colorScheme.error) }
-        if (now == null) {
-            if (screen.error == null) {
-                Text(stringResource(R.string.opening))
-            } else {
-                Button(onClick = model::retry) { Text(stringResource(R.string.retry)) }
+    val leave = {
+        if (!screen.busy) {
+            if (now?.pairing == true) model.cancel() else nav.back()
+        }
+    }
+    BackHandler(enabled = page != null, onBack = leave)
+    LaunchedEffect(query, now?.id) {
+        if (now == null) return@LaunchedEffect
+        if (query?.term?.isNotEmpty() == true) delay(220)
+        model.watch(query)
+    }
+    val documents = manageDocuments(model)
+    Box(Modifier.fillMaxSize().safeDrawingPadding().imePadding(), contentAlignment = Alignment.TopCenter) {
+        Column(Modifier.widthIn(max = 660.dp).fillMaxSize().padding(horizontal = 18.dp)) {
+            if (model.transferring) LinearProgressIndicator(Modifier.fillMaxWidth())
+            screen.error?.let { Text(stringResource(it), color = palette.error, modifier = Modifier.padding(8.dp)) }
+            if (now == null) {
+                if (screen.error == null) Hint(stringResource(R.string.opening))
+                else Primary(R.string.retry, !screen.busy, model::retry)
+                return@Column
             }
-            return@Column
-        }
-        Panel {
-            Text(stringResource(R.string.sqlite_ok), color = MaterialTheme.colorScheme.primary)
-            Text(
-                when {
-                    now.online > 0 -> stringResource(R.string.secure, now.online)
-                    screen.connected -> stringResource(R.string.offline)
-                    else -> stringResource(R.string.wait_secure)
-                }
-            )
-            Text(stringResource(R.string.identity, now.port), style = MaterialTheme.typography.labelLarge)
-            Identifier(now.id)
-        }
-        if (screen.discoveryFailed) Text(stringResource(R.string.no_discovery))
-        if (!now.grouped) {
-            Panel {
-                Text(stringResource(R.string.pair), style = MaterialTheme.typography.titleLarge)
-                when {
-                    now.pairing -> Pairing(now, screen.busy, model)
-                    now.pending -> {
-                        now.queryFailure?.let { failure ->
-                            val hint = when (failure) {
-                                QueryFailure.CANCELED -> R.string.query_canceled
-                                QueryFailure.TIMEOUT -> R.string.query_timeout
-                                QueryFailure.STORAGE -> R.string.error_storage
-                                QueryFailure.UNAVAILABLE -> R.string.query_unavailable
+            if (page is Page.Pair) {
+                PairDevice(model, page, now, leave)
+                return@Column
+            }
+            if (library == null) {
+                Hint(stringResource(if (screen.readFailed) R.string.history_error else R.string.opening))
+                if (screen.readFailed) Primary(R.string.retry, !screen.busy, model::retry)
+                return@Column
+            }
+            when (page) {
+                null -> {
+                    if (now.pending) Primary(R.string.check_pending) { nav.open(Page.Pair()) }
+                    Box(Modifier.weight(1f)) {
+                        Column(Modifier.fillMaxWidth()) {
+                            when (nav.tab) {
+                                Tab.Messages -> Rooms(library, nav)
+                                Tab.Devices -> Devices(library, nav)
+                                Tab.Settings -> Settings(library, model)
                             }
-                            Text(stringResource(hint), color = MaterialTheme.colorScheme.error)
-                        }
-                        Text(stringResource(R.string.pending))
-                        Button(onClick = { model.join("") }, enabled = !screen.busy) {
-                            Text(stringResource(R.string.check_pending))
                         }
                     }
-                    else -> {
-                        if (now.step == "failed") {
-                            Text(stringResource(pairFailure(now.error)), color = MaterialTheme.colorScheme.error)
-                        }
-                        Text(stringResource(R.string.add_first))
-                        Addresses(screen, R.string.join, model::join)
-                    }
+                    Tabs(nav.tab) { nav.tab = it }
                 }
+                is Page.Chat -> Conversation(page.id, model, library, documents)
+                is Page.Search -> Search(page, model, library, documents)
+                is Page.Details -> DeviceDetails(page.peer, library, model)
+                is Page.Members -> Members(page.room, library, nav)
+                is Page.Choose -> Choose(library, nav, page.peer)
+                is Page.Compose -> ComposeRoom(page, model, library)
+                Page.Checks -> Checks(model, now)
+                is Page.Pair -> Unit
             }
-        } else {
-            if (now.online == 0) {
-                Panel {
-                    Text(stringResource(R.string.reconnect))
-                    Addresses(screen, R.string.connect, model::connect)
-                }
+        }
+        model.notice?.let { current ->
+            val room = library?.room(current.room)
+            if (room != null && room.latest?.id == current.id && page !is Page.Pair &&
+                (page as? Page.Chat)?.id != room.id) {
+                NoticeBanner(current, room, model)
             }
-            Panel {
-                Text(stringResource(R.string.receive), style = MaterialTheme.typography.titleLarge)
-                val message = screen.incoming
-                if (message == null) {
-                    Text(stringResource(R.string.receive_hint))
-                } else {
-                    Text(stringResource(R.string.compare))
-                    Evidence(message)
-                    if (screen.checked == message) {
-                        Text(stringResource(R.string.verified), color = MaterialTheme.colorScheme.primary)
-                    } else {
-                        Button(onClick = { model.verify(message) }, enabled = !screen.busy) {
-                            Text(stringResource(R.string.reopen))
-                        }
-                    }
-                }
-            }
-            Panel {
-                Text(stringResource(R.string.send_back), style = MaterialTheme.typography.titleLarge)
-                var text by remember { mutableStateOf("") }
-                OutlinedTextField(
-                    value = text, onValueChange = { if (it.toByteArray().size <= 1024) text = it },
-                    label = { Text(stringResource(R.string.test_message)) }, modifier = Modifier.fillMaxWidth(),
-                )
-                Button(onClick = { model.send(text) }, enabled = !screen.busy && now.online > 0 && text.isNotBlank()) {
-                    Text(stringResource(R.string.send))
-                }
-                screen.sent?.let {
-                    Text(stringResource(R.string.sent_hint))
-                    Evidence(it)
-                }
+            LaunchedEffect(current) {
+                delay(3500)
+                if (model.notice == current) model.dismissNotice()
             }
         }
     }
 }
 
 @Composable
-private fun Panel(content: @Composable ColumnScope.() -> Unit) {
-    Card(Modifier.fillMaxWidth()) {
-        Column(
-            modifier = Modifier.fillMaxWidth().padding(18.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-            content = content,
-        )
+private fun NoticeBanner(notice: Notice, room: Room, model: SampleModel) {
+    val title = if (notice.source == null) stringResource(R.string.new_message)
+        else listOf(room.title(), notice.source).filter { it.isNotBlank() }.joinToString(" · ")
+    Surface(Modifier.padding(12.dp).widthIn(max = 620.dp), shape = MaterialTheme.shapes.large,
+        color = palette.surfaceContainerHigh, shadowElevation = 8.dp) {
+        Entry(title, notice.text.orEmpty(), onClick = {
+            model.dismissNotice()
+            model.nav.chat(room.id)
+        }, leading = { Mark(Glyph.Bell, tint = palette.primary) },
+            end = { Action(Glyph.Close, R.string.dismiss, onClick = model::dismissNotice) })
     }
-}
-
-@Composable
-private fun Addresses(screen: Screen, action: Int, choose: (String) -> Unit) {
-    var address by remember { mutableStateOf("") }
-    screen.addresses.take(8).forEach { candidate ->
-        TextButton(onClick = { address = candidate }) { Text(candidate) }
-    }
-    OutlinedTextField(
-        value = address, onValueChange = { if (it.length <= 512) address = it },
-        singleLine = true, label = { Text(stringResource(R.string.address)) },
-        modifier = Modifier.fillMaxWidth(),
-    )
-    Button(onClick = { choose(address) }, enabled = !screen.busy && address.isNotBlank()) {
-        Text(stringResource(action))
-    }
-}
-
-@Composable
-private fun Pairing(now: Snapshot, busy: Boolean, model: SampleModel) {
-    if (now.code.isNotEmpty()) {
-        Text(stringResource(R.string.enter_digits))
-        Text(now.code, style = MaterialTheme.typography.displayMedium, fontFamily = FontFamily.Monospace)
-    } else {
-        Text(stringResource(R.string.connecting))
-    }
-    if (now.step == "confirm") {
-        Text(stringResource(R.string.compare_digits))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = { model.answer(now.token, false) }, enabled = !busy) {
-                Text(stringResource(R.string.reject))
-            }
-            Button(onClick = { model.answer(now.token, true) }, enabled = !busy) {
-                Text(stringResource(R.string.approve))
-            }
-        }
-    } else {
-        TextButton(onClick = model::cancel, enabled = !busy) { Text(stringResource(R.string.cancel)) }
-    }
-}
-
-@Composable
-private fun Evidence(message: Message) {
-    SelectionContainer { Text(message.text, style = MaterialTheme.typography.bodyLarge) }
-    Text(stringResource(R.string.message_id), style = MaterialTheme.typography.labelLarge)
-    Identifier(message.id)
-}
-
-@Composable
-private fun Identifier(value: String) {
-    SelectionContainer {
-        Text(value, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
-    }
-}
-
-private fun pairFailure(error: String): Int = when (error) {
-    "canceled" -> R.string.canceled
-    "timeout" -> R.string.timeout
-    "not_committed" -> R.string.not_committed
-    "storage" -> R.string.error_storage
-    else -> R.string.unavailable
 }

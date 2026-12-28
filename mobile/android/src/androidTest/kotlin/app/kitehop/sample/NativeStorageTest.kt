@@ -4,14 +4,23 @@ import android.app.Activity
 import android.app.Instrumentation
 import android.content.pm.ApplicationInfo
 import android.os.Bundle
+import android.os.CancellationSignal
 import android.os.SystemClock
 import core.Core
 import core.Device
+import java.io.ByteArrayInputStream
 import java.io.File
+import java.io.InputStream
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.nio.channels.Channels
+import java.nio.channels.Pipe
 import java.security.KeyStore
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import org.json.JSONObject
 
 class NativeStorageTest : Instrumentation() {
     private var desktopPort: Int? = null
@@ -42,7 +51,8 @@ class NativeStorageTest : Instrumentation() {
                 check(targetContext.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0)
             }
             stage = "sample state"
-            SampleStateTest.runAll()
+            SampleStateTest.runAll(targetContext.cacheDir)
+            clipboardPipeCancellation()
             stage = "native storage"
             go.Seq.setContext(targetContext.applicationContext)
             sqliteAndNativeCredentialsSurviveReopening()
@@ -130,6 +140,51 @@ class NativeStorageTest : Instrumentation() {
         check(store.containsAlias(alias))
         check(checkNotNull(credentials.listFiles()).size >= 2)
         check(before.id == reopen().id)
+        chatStorage(fixture)
+    }
+
+    private fun chatStorage(fixture: Fixture) {
+        fun Device.get(path: String) = JSONObject(request("GET", path, ""))
+        val (chat, data) = fixture.withDevice { peer ->
+            val main = peer.get("/chats").rooms().single()
+            // Use an isolated offline peer. Never read or write the system clipboard.
+            check(clipboardItem<Unit> { throw android.os.TransactionTooLargeException() } == null)
+            check(clipboardItem<Unit> { throw RuntimeException(android.os.TransactionTooLargeException()) } == null)
+            check(clipboardItem { "next" } == "next")
+            check(runCatching { clipboardItem<Unit> { throw SecurityException() } }.isFailure)
+            check(!validCopy(peer.takeCopy()))
+            peer.setRelay(true)
+            peer.copyNow("text", "local".toByteArray())
+            peer.copyNow("", ByteArray(0))
+            check(!validCopy(peer.takeCopy()))
+            peer.setRelay(false)
+            check(runCatching { peer.copyNow("text", "off".toByteArray()) }.isFailure)
+            peer.request("POST", main.path + "/preferences", """{"preview":"private"}""")
+            val alias = JSONObject().put("device", main.device).put("name", "Phone")
+            peer.request("POST", main.path + "/alias", alias.toString())
+            val group = JSONObject(peer.request("POST", "/chats",
+                """{"name":"Project","icon":"star","devices":[]}""")).room()
+            check(!group.primary && group.grouped && group.device != main.device)
+            val input = File(fixture.directory, "input.txt").apply { writeText("hello 文件") }
+            val id = peer.sendFile(group.id, input.path, input.name, "")
+            check(runCatching { peer.exportFile(main.id, id, File(fixture.directory, "invalid").path) }.isFailure)
+            group to id
+        }
+        fixture.withDevice { peer ->
+            val rooms = peer.get("/chats").rooms()
+            val library = Library.read(rooms, peer.get(rooms.first().path + "/status"))
+            check(library.self.name == "Phone" && library.main.primary && library.preview == Preview.Hidden)
+            check(library.main.latest == null && library.room(chat.id)?.latest?.id == data)
+            val query = Query(chat.id, "input", Category.File)
+            val batch = readBatch(chat, query, null) { peer.get(it) }
+            val file = batch.records.single()
+            check(file.id == data && file.file == "input.txt" && batch.files[data]?.ready == true)
+            val output = File(fixture.directory, "output.txt")
+            peer.exportFile(chat.id, file.id, output.path)
+            check(output.readText() == "hello 文件")
+            check(runCatching { peer.exportFile(chat.id, file.id, output.path) }.isFailure)
+            check(output.readText() == "hello 文件")
+        }
     }
 
     // Only the optional emulator test communicates with a controller. It
@@ -204,5 +259,44 @@ class NativeStorageTest : Instrumentation() {
             check(restored.step == "joined" && restored.online == 0)
             check(restored.messages.size == 2 && restored.messages.containsAll(offline.messages))
         }
+    }
+}
+
+// Keep the writer open and silent. Only the local cancellation listener can
+// release this read and allow the next image to run on the same executor.
+internal fun clipboardPipeCancellation() {
+    val decoder = Executors.newSingleThreadExecutor()
+    val pipe = Pipe.open()
+    val reading = CountDownLatch(1)
+    val signal = CancellationSignal()
+    val stream = object : InputStream() {
+        private val input = Channels.newInputStream(pipe.source())
+        override fun read(): Int {
+            reading.countDown()
+            return input.read()
+        }
+        override fun close() = input.close()
+    }
+    try {
+        val first = decoder.submit<Boolean> { runCatching { stream.readClipboardImage(signal) }.isFailure }
+        check(reading.await(5, TimeUnit.SECONDS))
+        signal.cancel()
+        check(first.get(5, TimeUnit.SECONDS) && !pipe.source().isOpen)
+        val next = decoder.submit<Boolean> {
+            val done = CancellationSignal()
+            val input = object : ByteArrayInputStream(byteArrayOf(42)) {
+                var closed = false
+                override fun close() { closed = true }
+            }
+            check(input.readClipboardImage(done).contentEquals(byteArrayOf(42)))
+            done.cancel()
+            check(!input.closed)
+            runCatching { input.readClipboardImage(done) }.isFailure && input.closed
+        }
+        check(next.get(5, TimeUnit.SECONDS))
+    } finally {
+        pipe.sink().close()
+        stream.close()
+        decoder.shutdownNow()
     }
 }

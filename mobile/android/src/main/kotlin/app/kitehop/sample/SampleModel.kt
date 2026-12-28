@@ -12,13 +12,22 @@ import androidx.lifecycle.AndroidViewModel
 import core.Core
 import core.Device
 import java.io.File
+import java.util.concurrent.Callable
+import java.util.concurrent.Executors
+import org.json.JSONArray
+import org.json.JSONObject
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 
 internal data class Screen(
     val snapshot: Snapshot? = null,
+    val library: Library? = null,
+    val results: Results? = null,
+    val reading: Boolean = false,
+    val readFailed: Boolean = false,
     val addresses: List<String> = emptyList(),
+    val localAddresses: List<String> = emptyList(),
     val discoveryFailed: Boolean = false,
     val connected: Boolean = false,
     val incoming: Message? = null,
@@ -32,6 +41,64 @@ internal class SampleModel(private val app: Application) : AndroidViewModel(app)
     var screen by mutableStateOf(Screen())
         private set
 
+    val nav = Navigation()
+    private val prefs = app.getSharedPreferences("appearance", Application.MODE_PRIVATE)
+    var theme by mutableStateOf(prefs.getString("theme", "system").orEmpty())
+        private set
+    fun changeTheme(value: String) {
+        prefs.edit().putString("theme", value).apply()
+        theme = value
+    }
+    private val notices = Notices()
+    var notice by mutableStateOf<Notice?>(null)
+        private set
+    var focused by mutableStateOf(false)
+        private set
+    private var documents: Documents? = null
+    var transferring by mutableStateOf(false)
+        private set
+
+    private fun attach(peer: Device?) {
+        documents?.close()
+        transferring = false
+        documents = peer?.let { Documents(app, it) }
+        refreshRelay()
+    }
+    var sharing by mutableStateOf(prefs.getBoolean("relay", false))
+        private set
+    var relayPaused by mutableStateOf(false)
+        private set
+    private val relay = ClipboardRelay(app) { relayPaused = true }
+
+    fun clipboard(enabled: Boolean) {
+        sharing = enabled
+        prefs.edit().putBoolean("relay", enabled).apply()
+        if (!enabled) RelayImageProvider.clear(app)
+        refreshRelay()
+    }
+
+    private fun refreshRelay() {
+        relayPaused = false
+        relay.bind(documents?.peer.takeIf { sharing && active && focused })
+    }
+
+    fun focusWindow(hasFocus: Boolean) {
+        if (focused == hasFocus) return
+        focused = hasFocus
+        notice = null
+        notices.reset(System.currentTimeMillis())
+        if (focused) screen.library?.let { notices.accept(it, null) }
+        refreshRelay()
+    }
+
+    fun dismissNotice() { notice = null }
+
+    fun selectPreview(level: Preview) = action { peer, _ ->
+        val room = requireNotNull(current.library).main
+        peer.post(room.path + "/preferences", JSONObject().put("preview", level.value))
+    }
+
+    private val readers = Executors.newFixedThreadPool(3)
     private val main = Handler(Looper.getMainLooper())
     private val worker = ScheduledThreadPoolExecutor(1)
     private val directory = File(app.noBackupFilesDir, "device").absolutePath
@@ -48,6 +115,8 @@ internal class SampleModel(private val app: Application) : AndroidViewModel(app)
     private var manual = ""
     private var baseline = emptySet<String>()
     private var current = Screen()
+    private var focus: Query? = null
+    private var updateFilesAt = 0L
 
     private var pollTask: ScheduledFuture<*>? = null
 
@@ -64,12 +133,18 @@ internal class SampleModel(private val app: Application) : AndroidViewModel(app)
     fun stop() {
         if (!active) return
         active = false
+        focusWindow(false)
+        attach(null)
         acting = false
         generation++
         screen = Screen()
+        // A reopened, already grouped primary reports "joined" even when
+        // a previous add attempt was canceled while leaving the app.
+        (nav.page as? Page.Pair)?.started = false
         worker.execute {
             runCatching { closeDevice() }
             current = Screen()
+            focus = null
             baseline = emptySet()
             manual = ""
         }
@@ -77,6 +152,8 @@ internal class SampleModel(private val app: Application) : AndroidViewModel(app)
 
     override fun onCleared() {
         stop()
+        relay.shutdown()
+        worker.execute { readers.shutdown() }
         worker.shutdown()
     }
 
@@ -84,7 +161,20 @@ internal class SampleModel(private val app: Application) : AndroidViewModel(app)
         current = next
         val expected = session
         main.post {
-            if (active && generation == expected) screen = next.copy(busy = acting)
+            if (active && generation == expected) {
+                if (focused && next.library != null) {
+                    val visible = when (val page = nav.page) {
+                        is Page.Chat -> page.id
+                        is Page.Members -> page.room
+                        is Page.Search -> page.query.scope
+                        else -> null
+                    }
+                    val update = notices.accept(next.library, visible)
+                    if (update != null && nav.page !is Page.Pair) notice = update
+                }
+                if (next.library == null || next.library.preview != screen.library?.preview) notice = null
+                screen = next.copy(busy = acting)
+            }
         }
     }
 
@@ -95,6 +185,9 @@ internal class SampleModel(private val app: Application) : AndroidViewModel(app)
         nearby = null
         val previous = device
         device = null
+        if (previous != null) main.post {
+            if (documents?.peer === previous) attach(null)
+        }
         previous?.close()
     }
 
@@ -107,6 +200,7 @@ internal class SampleModel(private val app: Application) : AndroidViewModel(app)
         try {
             val previous = current.snapshot
             closeDevice()
+            TransferFiles.clean(app.cacheDir)
             if (previous == null) {
                 go.Seq.setContext(app)
                 device = Core.open(directory, keys)
@@ -120,6 +214,7 @@ internal class SampleModel(private val app: Application) : AndroidViewModel(app)
             device = next
             val restored = Snapshot.parse(next.snapshot())
             check(restored.id == before.id)
+            onSuccess { attach(next) }
             val checked = target?.takeIf { before.matchesAfterReopen(restored, it) }
             val failure = if (target != null && checked == null) R.string.error_verify else null
             publish(
@@ -172,18 +267,39 @@ internal class SampleModel(private val app: Application) : AndroidViewModel(app)
         if (!complete) publish(current.copy(discoveryFailed = true))
     }
 
-    private fun poll() {
+    private fun poll(force: Boolean = false) {
         val now = Snapshot.parse(requireNotNull(device).snapshot())
         val authenticated = current.connected || now.online > 0
         val paired = now.grouped && current.snapshot?.grouped != true
         // A short authenticated session can end between two snapshots.
         val incoming = now.receivedSince(baseline)
+        val previous = current.library
         val next = current.copy(
             snapshot = now, connected = authenticated, incoming = incoming,
+            localAddresses = if (now.step == "waiting_join") LocalSubnet.current().mapNotNull {
+                val ip = it.host.hostAddress ?: return@mapNotNull null
+                if (':' in ip) "[$ip]:${now.port}" else "$ip:${now.port}"
+            }.distinct() else emptyList(),
             checked = current.checked?.takeIf { it == incoming }, busy = false,
         )
         if (next != current) publish(next)
         if (paired) refreshPeers()
+        try {
+            val peer = requireNotNull(device)
+            val rooms = peer.get("/chats").rooms()
+            val library = Library.read(rooms, peer.get(rooms.first().path + "/status"))
+            if (previous != library) publish(current.copy(library = library, readFailed = false))
+            val refreshFiles = current.results?.batches?.values?.any { batch ->
+                batch.transferring
+            } == true && android.os.SystemClock.elapsedRealtime() >= updateFilesAt
+            if (force || previous != library) focus?.let { load(it) }
+            else if (refreshFiles) focus?.let { load(it, filesOnly = true) }
+        } catch (_: Exception) {
+            // Pairing can temporarily make status unavailable. Never replace
+            // the credential or discard a pending confirmation on a read error.
+            if (current.library != null || !current.readFailed)
+                publish(current.copy(library = null, results = null, readFailed = true))
+        }
     }
 
     private fun perform(block: () -> Unit) {
@@ -210,13 +326,148 @@ internal class SampleModel(private val app: Application) : AndroidViewModel(app)
         try {
             publish(current.copy(error = null))
             block(peer, Snapshot.parse(peer.snapshot()))
-            poll()
         } catch (_: Exception) {
             publish(current.copy(error = R.string.error_action))
+        }
+        // A rejected operation may have consumed a one-use prompt.
+        refreshAfterAction()
+    }
+
+    private fun refreshAfterAction() {
+        try {
+            poll(force = true)
+        } catch (_: Exception) {
+            failClosed()
         }
     }
 
     fun retry() = perform { open() }
+
+    private fun Device.get(path: String) = JSONObject(request("GET", path, ""))
+    private fun Device.post(path: String, body: JSONObject) = JSONObject(request("POST", path, body.toString()))
+
+    fun watch(query: Query?) {
+        worker.execute {
+            focus = query
+            if (query != null) load(query)
+            else publish(current.copy(results = null, readFailed = false))
+        }
+    }
+
+    fun more(query: Query) {
+        worker.execute {
+            if (query == focus && current.results?.query == query) load(query, older = true)
+        }
+    }
+
+    private fun load(query: Query, older: Boolean = false, filesOnly: Boolean = false) {
+        val peer = device ?: return
+        val library = current.library ?: return
+        val previous = current.results?.takeIf { it.query == query }
+        if (!filesOnly) publish(current.copy(results = previous, reading = true, readFailed = false))
+        try {
+            val rooms = library.rooms.filter { it.available && (query.scope == null || it.id == query.scope) }
+            val requests = rooms.map { room ->
+                Callable {
+                    val old = previous?.batches?.get(room.id)
+                    val batch = when {
+                        filesOnly && old != null && !old.transferring -> old
+                        filesOnly && old != null -> old.copy(files = readFiles(room, old.records) { peer.get(it) })
+                        older -> readBatch(room, query, old) { peer.get(it) }
+                        else -> readBatch(room, query, null, old?.pages ?: 1) { peer.get(it) }
+                    }
+                    room.id to batch
+                }
+            }
+            val batches = readers.invokeAll(requests).associate { it.get() }
+            updateFilesAt = android.os.SystemClock.elapsedRealtime() + 2500
+            publish(current.copy(results = Results(query, batches), reading = false, readFailed = false))
+        } catch (_: Exception) {
+            updateFilesAt = android.os.SystemClock.elapsedRealtime() + 2500
+            publish(current.copy(reading = false, readFailed = true))
+        }
+    }
+
+    private fun onSuccess(done: () -> Unit) {
+        val expected = session
+        main.post { if (active && generation == expected) done() }
+    }
+
+    fun submit(room: Room?, name: String, icon: String, ids: Set<String>, done: (String) -> Unit) =
+        action { peer, _ ->
+            val body = JSONObject().put("devices", JSONArray(ids.toList()))
+            val result = if (room == null)
+                peer.post("/chats", body.put("name", name.trim()).put("icon", icon))
+            else peer.post(room.path + "/invite", body)
+            val id = result.room().id
+            onSuccess { done(id) }
+        }
+
+    fun rename(peerID: String, name: String, done: () -> Unit) = action { peer, _ ->
+        val library = requireNotNull(current.library)
+        require(name.isEmpty() || library.validAlias(peerID, name))
+        peer.post(library.main.path + "/alias", JSONObject().put("device", peerID).put("name", name.trim()))
+        onSuccess(done)
+    }
+
+    fun post(room: Room, text: String) = action { peer, _ ->
+        require(text.isNotBlank() && text.toByteArray().size <= (1 shl 20))
+        peer.post(room.path + "/messages", JSONObject().put("text", text))
+        onSuccess { if (nav.drafts[room.id] == text) nav.drafts.remove(room.id) }
+    }
+
+    fun transfer(selection: Selection) {
+        if (!active || acting || transferring) return
+        nav.selectedFile = null
+        val request = selection.document
+        val files = documents ?: return
+        val room = screen.library?.room(request.room) ?: return
+        if (room.device != request.device || !room.available) return
+        transferring = true
+        files.transfer(selection) { success ->
+            if (active && documents === files) {
+                transferring = false
+                if (success && request.record != null) {
+                    android.widget.Toast.makeText(app, R.string.saved, android.widget.Toast.LENGTH_SHORT).show()
+                }
+                worker.execute {
+                    if (device === files.peer) {
+                        publish(current.copy(error = if (success) null else R.string.error_action))
+                        refreshAfterAction()
+                    }
+                }
+            }
+        }
+    }
+
+    fun preview(record: Record, pixels: Int, show: (androidx.compose.ui.graphics.ImageBitmap?) -> Unit) =
+        documents?.preview(record, pixels, show) ?: Runnable {}
+
+    fun fetch(room: Room, record: Record) = action { peer, _ ->
+        check(room.id == record.room)
+        peer.post(room.path + "/files/" + record.id + "/fetch", JSONObject().put("device", room.device))
+    }
+
+    fun acknowledgeMatch(page: Page.Pair, token: String) {
+        if (!active || acting || nav.page !== page || screen.snapshot?.token != token ||
+            !page.receipt.claim(token, focused)) return
+        action { peer, snapshot ->
+            check(snapshot.step == "matched" && token == snapshot.token)
+            peer.acknowledgeMatch(token)
+        }
+    }
+
+    fun add(history: String) = action { peer, snapshot ->
+        require(history == "all" || history == "new")
+        check(!snapshot.pending && !snapshot.pairing)
+        peer.startAdd("KiteHop Android", history)
+    }
+
+    fun submitDigits(token: String, digits: String) = action { peer, snapshot ->
+        check(snapshot.step == "digits" && token.isNotBlank() && token == snapshot.token)
+        require(digits.matches(Regex("[0-9]{6}")))
+        peer.submitDigits(token, digits)
+    }
 
     fun join(address: String) = action { peer, snapshot ->
         val target = snapshot.joinTarget(address)

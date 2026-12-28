@@ -6,6 +6,17 @@ internal data class Message(val id: String, val author: String, val text: String
 
 internal enum class QueryFailure { CANCELED, TIMEOUT, STORAGE, UNAVAILABLE }
 
+// Retain the claim across recomposition and configuration changes. A failed
+// acknowledgment is still a submission and must not be replayed.
+internal class MatchReceipt {
+    private var claimed = ""
+    fun claim(token: String, focused: Boolean): Boolean {
+        if (!focused || token.isBlank() || token == claimed) return false
+        claimed = token
+        return true
+    }
+}
+
 internal data class Snapshot(
     val id: String,
     val port: Int,
@@ -18,7 +29,7 @@ internal data class Snapshot(
     val error: String,
     val messages: List<Message>,
 ) {
-    val pairing get() = step in listOf("connecting", "code", "confirm")
+    val pairing get() = step in listOf("connecting", "code", "confirm", "waiting_join", "digits", "matched")
     val queryFailure: QueryFailure?
         get() = if (!pending || error.isBlank()) null else when (error) {
             "canceled" -> QueryFailure.CANCELED
@@ -53,9 +64,12 @@ internal data class Snapshot(
             val step = obj.getString("step")
             require(id.matches(hexID) && port in 1..65535)
             val code = if (step == "code" || step == "confirm") obj.getString("code") else ""
-            val token = if (step == "confirm") obj.getString("token") else ""
+            val token = when (step) {
+                "confirm", "digits", "matched" -> (obj.opt("token") as? String).orEmpty()
+                else -> ""
+            }
             if (step == "code" || step == "confirm") require(code.matches(Regex("[0-9]{6}")))
-            if (step == "confirm") require(token.isNotBlank())
+            if (step == "confirm" || step == "digits") require(token.isNotBlank())
             val rows = obj.optJSONArray("messages")
             val messages = List(rows?.length() ?: 0) { i ->
                 val row = requireNotNull(rows).getJSONObject(i)
