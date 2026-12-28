@@ -72,29 +72,29 @@ func TestTrayDelivery(t *testing.T) {
 		}
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"language":"zh","preview":"source","source":"书房","text":"never show this"}`))}
 	})
-	f.notify(ctx, request, device, id) // not enabled
+	f.notifyChat(ctx, request, "", device, id) // not enabled
 	f.sender.Store(sender)
-	f.notify(ctx, request, "", id)
-	f.notify(ctx, request, device, "../status")
+	f.notifyChat(ctx, request, "", "", id)
+	f.notifyChat(ctx, request, "", device, "../status")
 	f.window.current.Store(new(view))
-	f.notify(ctx, request, device, id)
+	f.notifyChat(ctx, request, "", device, id)
 	f.window.current.Store(nil)
 	if calls != 0 {
 		t.Fatal("unnecessary notification lookup")
 	}
 	during = func() { f.sender.Store(nil) }
-	f.notify(ctx, request, device, id)
+	f.notifyChat(ctx, request, "", device, id)
 	f.sender.Store(sender)
 	during = func() { f.window.opened.Add(1) }
-	f.notify(ctx, request, device, id)
+	f.notifyChat(ctx, request, "", device, id)
 	during = func() { f.sender.Store(&delivery{calls: sender.calls, send: sender.send}) }
-	f.notify(ctx, request, device, id)
+	f.notifyChat(ctx, request, "", device, id)
 	if calls != 3 || sent != 0 {
 		t.Fatal("late notification after disabling or opening a window")
 	}
 	during = nil
-	f.notify(ctx, request, device, id)
-	f.notify(ctx, request, device, id)
+	f.notifyChat(ctx, request, "", device, id)
+	f.notifyChat(ctx, request, "", device, id)
 	if calls != 4 || sent != 1 {
 		t.Fatal("expected one notification with burst suppression", calls, sent)
 	}
@@ -112,7 +112,7 @@ func TestTrayRejectsUnavailablePayload(t *testing.T) {
 		transport := localRequest(func(r *http.Request) *http.Response {
 			return &http.Response{StatusCode: tc.code, Body: io.NopCloser(strings.NewReader(tc.body))}
 		})
-		f.notify(t.Context(), transport, strings.Repeat("1", 64), strings.Repeat("2", 64))
+		f.notifyChat(t.Context(), transport, "", strings.Repeat("1", 64), strings.Repeat("2", 64))
 	}
 }
 

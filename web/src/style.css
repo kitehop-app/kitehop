@@ -77,7 +77,7 @@ i { display:inline-block; width:7px; height:7px; background:var(--muted); border
 .center .button { margin-top:24px; padding:12px 18px; font-size:14px; border-radius:11px }
 .center[role=alert] h2 { margin-top:18px; color:var(--ink) }
 .choices { gap:10px }
-.security,.keyhint { font-size:12px; color:var(--muted); text-align:center; justify-content:center; gap:6px }
+.security { font-size:12px; color:var(--muted); text-align:center; justify-content:center; gap:6px }
 .security { padding:18px 8px 28px }
 .boot { max-width:none; height:100dvh; gap:16px; font-size:21px; color:var(--accent) }
 .search { gap:6px; padding:12px clamp(20px,3vw,40px) }
@@ -117,7 +117,6 @@ time { margin-left:3px; font-size:11px; font-weight:400; font-variant-numeric:ta
 .composer textarea { order:-1; width:100%; padding:2px 5px; font-size:14px; line-height:23px; min-height:27px; outline:none; resize:none }
 .composer .send { width:33px; height:33px; border-radius:50%; flex:none; margin-left:auto; background:var(--send); color:var(--send-ink) }
 .composer .send svg { stroke-width:2.3 }
-.keyhint { display:none }
 .composer input[hidden] { display:none }
 
 .attach { align-self:flex-end; height:36px }
@@ -210,7 +209,6 @@ dialog input,.addresses,blockquote { margin-top:10px }
   .center .choices { flex-direction:row; margin-top:12px; width:auto }
   .center .choices .button { margin-top:0; padding:8px 12px; font-size:12px }
   .security { display:none }
-  .keyhint { display:none }
 }
 @media(max-height:390px) {
   .brand { height:44px }

@@ -292,6 +292,5 @@ export function Composer({sent,hidden,status,suspended}: {sent:()=>void,hidden:b
       <button type={file?'button':'submit'} onClick={file?()=>void send():undefined}
         className="send" title={file?t('Send attachment','发送附件'):t('Send message','发送消息')} disabled={!(file || text.trim()) || sending}><Icon name="up" size={20}/></button>
     </form>
-    <div className="keyhint">{file?t('Click Send to share this file','点击发送按钮分享文件'):t('Enter to send · Shift + Enter for a new line','Enter 发送 · Shift + Enter 换行')}</div>
   </div>
 }
