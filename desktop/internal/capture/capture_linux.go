@@ -9,7 +9,9 @@ import (
 	"os/exec"
 )
 
-func take(ctx context.Context, screens []Display) (*Frame, error) {
+// X11 enumerates only mapped windows. The caller controls whether the
+// main window stays mapped. Wayland has no window selection API.
+func take(ctx context.Context, screens []Display, _ bool) (*Frame, error) {
 	// XWayland cannot see native Wayland applications. Never fall through to
 	// the X server in this case, even when it also advertises DISPLAY.
 	if waylandSession() {

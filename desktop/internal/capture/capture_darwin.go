@@ -29,7 +29,7 @@ func Preflight() error {
 	return nil
 }
 
-func take(ctx context.Context, screens []Display) (*Frame, error) {
+func take(ctx context.Context, screens []Display, includeApp bool) (*Frame, error) {
 	var x, y C.int
 	switch C.kh_pointer(&x, &y) {
 	case -1:
@@ -54,7 +54,7 @@ func take(ctx context.Context, screens []Display) (*Frame, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	request := C.kh_begin(C.uint32_t(id), rect, C.int(w), C.int(h))
+	request := C.kh_begin(C.uint32_t(id), rect, C.int(w), C.int(h), C.bool(includeApp))
 	if request == nil {
 		return nil, ErrUnavailable
 	}
@@ -79,7 +79,7 @@ func take(ctx context.Context, screens []Display) (*Frame, error) {
 		return nil, ErrUnavailable
 	}
 	var windows [maxWindows]C.KHRect
-	n := C.kh_windows(&windows[0], maxWindows)
+	n := C.kh_windows(&windows[0], maxWindows, C.bool(includeApp))
 	for _, r := range windows[:int(n)] {
 		x, y := int(r.x), int(r.y)
 		f.addWindow(image.Rect(x, y, x+int(r.w), y+int(r.h)), b)

@@ -18,16 +18,18 @@ import (
 var errFullscreen = errors.New("exit fullscreen before capture")
 
 type shotHost struct {
-	dispatch  func(func())
-	window    func() application.Window
-	matches   func(application.Window, bool) bool
-	worker    *sync.Mutex
-	preflight func() error
-	screens   func() []*application.Screen
-	closed    <-chan struct{}
-	settle    time.Duration
-	take      func(context.Context, []capture.Display) (*capture.Frame, error)
-	present   func(application.Window, capture.Display) (func(), error)
+	dispatch    func(func())
+	window      func() application.Window
+	matches     func(application.Window, bool) bool
+	worker      *sync.Mutex
+	preflight   func() error
+	screens     func() []*application.Screen
+	closed      <-chan struct{}
+	settle      time.Duration
+	take        func(context.Context, []capture.Display, bool) (*capture.Frame, error)
+	prepareHide func(application.Window) (func(), error)
+	holdHidden  bool
+	present     func(application.Window, capture.Display) (func(), error)
 }
 
 func (w *shell) shotHost(v *view) shotHost {
@@ -40,25 +42,24 @@ func (w *shell) shotHost(v *view) shotHost {
 			}
 			return win
 		},
-		screens:   w.app.Screen.GetAll,
-		matches:   shotWindowMatches,
-		worker:    &w.shotWorker,
-		preflight: capture.Preflight,
-		closed:    v.closed,
-		settle:    90 * time.Millisecond,
-		take:      capture.Take,
-		present:   presentOnDisplay,
+		screens:     w.app.Screen.GetAll,
+		matches:     shotWindowMatches,
+		worker:      &w.shotWorker,
+		preflight:   capture.Preflight,
+		closed:      v.closed,
+		settle:      90 * time.Millisecond,
+		take:        capture.Take,
+		prepareHide: prepareCaptureHide,
+		holdHidden:  runtime.GOOS == "windows",
+		present:     presentOnDisplay,
 	}
 }
 
-func (w *shell) screenshot(ctx context.Context, v *view) (*capture.Frame, error) {
-	return w.shotHost(v).snapshot(ctx)
-}
-
-// After a successful handoff the editor, not the HTTP request, owns restore.
-// Call it on every editor exit, including navigation and transport failure.
-func (w *shell) presentCapture(ctx context.Context, v *view, screen capture.Display) (restore func(), err error) {
-	return w.shotHost(v).enter(ctx, screen)
+// On Windows the hidden window is handed to the editor without flashing
+// the conversation between the screen grab and fullscreen presentation.
+type snapshot struct {
+	*capture.Frame
+	hidden *shotLease
 }
 
 func shotDisplays(all []*application.Screen, current *application.Screen) []capture.Display {
@@ -190,7 +191,7 @@ func (h shotHost) native(ctx context.Context, call func() (*capture.Frame, error
 	}
 }
 
-func (h shotHost) snapshot(ctx context.Context) (*capture.Frame, error) {
+func (h shotHost) snapshot(ctx context.Context, includeApp bool) (*snapshot, error) {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	if _, err := h.native(ctx, func() (*capture.Frame, error) {
@@ -199,7 +200,12 @@ func (h shotHost) snapshot(ctx context.Context) (*capture.Frame, error) {
 		return nil, err
 	}
 	l := &shotLease{shotHost: h}
-	defer l.release()
+	transfer := false
+	defer func() {
+		if !transfer {
+			l.release()
+		}
+	}()
 	var displays []capture.Display
 	err := l.onWindow(ctx, func(win application.Window) error {
 		if !h.matches(win, true) || win.IsMinimised() {
@@ -215,8 +221,18 @@ func (h shotHost) snapshot(ctx context.Context) (*capture.Frame, error) {
 		if len(displays) == 0 {
 			return capture.ErrNoDisplay
 		}
+		if includeApp {
+			return nil
+		}
+		restoreEffects, err := h.prepareHide(win)
+		if err != nil {
+			return err
+		}
 		focused := win.IsFocused()
 		l.undo = func() {
+			if restoreEffects != nil {
+				defer restoreEffects()
+			}
 			if !h.matches(win, false) || win.IsMinimised() {
 				return
 			}
@@ -231,43 +247,56 @@ func (h shotHost) snapshot(ctx context.Context) (*capture.Frame, error) {
 	if err != nil {
 		return nil, err
 	}
-	// Let the compositor remove the surface without blocking the UI loop.
-	select {
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	case <-h.closed:
-		return nil, context.Canceled
-	case <-time.After(h.settle):
+	// DWM synchronizes the Windows read in capture.Take. Other compositors
+	// need time to unmap the hidden surface off the UI thread.
+	if !includeApp && !h.holdHidden && h.settle > 0 {
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-h.closed:
+			return nil, context.Canceled
+		case <-time.After(h.settle):
+		}
 	}
-	hidden := func(win application.Window) error {
-		if !h.matches(win, false) || win.IsMinimised() {
+	validate := func(win application.Window) error {
+		if !h.matches(win, includeApp) || win.IsMinimised() {
 			return capture.ErrUnavailable
 		}
 		return nil
 	}
-	if err := l.onWindow(ctx, hidden); err != nil {
+	if err := l.onWindow(ctx, validate); err != nil {
 		return nil, err
 	}
 	f, err := h.native(ctx, func() (*capture.Frame, error) {
-		return h.take(ctx, displays)
+		return h.take(ctx, displays, includeApp)
 	})
 	if err != nil {
 		return nil, err
 	}
 	// A tray reopen or a close/reopen during capture invalidates the frame.
-	if err := l.onWindow(ctx, func(win application.Window) error {
-		err := hidden(win)
-		l.restore()
-		return err
-	}); err != nil {
+	if err := l.onWindow(ctx, validate); err != nil {
 		return nil, err
 	}
-	return f, nil
+	if f == nil {
+		return nil, capture.ErrUnavailable
+	}
+	shot := &snapshot{Frame: f}
+	if !includeApp && h.holdHidden {
+		shot.hidden = l
+		transfer = true
+	}
+	return shot, nil
 }
 
-func (h shotHost) enter(ctx context.Context, screen capture.Display) (func(), error) {
+func (h shotHost) enter(ctx context.Context, screen capture.Display, hidden *shotLease) (func(), error) {
 	l := &shotLease{shotHost: h}
 	err := l.onWindow(ctx, func(win application.Window) error {
+		if hidden != nil {
+			if hidden.released || hidden.owner != win || !h.matches(win, false) || win.IsMinimised() {
+				return capture.ErrUnavailable
+			}
+			hidden.restore()
+		}
 		if !h.matches(win, true) || win.IsMinimised() {
 			return capture.ErrUnavailable
 		}

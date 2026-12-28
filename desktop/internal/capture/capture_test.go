@@ -9,13 +9,15 @@ import (
 )
 
 func TestNoCaptureWithNoDisplayOrCanceledRequest(t *testing.T) {
-	if _, err := Take(t.Context(), nil); !errors.Is(err, ErrNoDisplay) {
-		t.Fatal(err)
-	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if _, err := Take(ctx, []Display{{ID: "mock"}}); !errors.Is(err, context.Canceled) {
-		t.Fatal(err)
+	for _, includeApp := range []bool{false, true} {
+		if _, err := Take(t.Context(), nil, includeApp); !errors.Is(err, ErrNoDisplay) {
+			t.Fatal(err)
+		}
+		if _, err := Take(ctx, []Display{{ID: "mock"}}, includeApp); !errors.Is(err, context.Canceled) {
+			t.Fatal(err)
+		}
 	}
 }
 

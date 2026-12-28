@@ -117,7 +117,6 @@ time { margin-left:3px; font-size:11px; font-weight:400; font-variant-numeric:ta
 .composer textarea { order:-1; width:100%; padding:2px 5px; font-size:14px; line-height:23px; min-height:27px; outline:none; resize:none }
 .composer .send { width:33px; height:33px; border-radius:50%; flex:none; margin-left:auto; background:var(--send); color:var(--send-ink) }
 .composer .send svg { stroke-width:2.3 }
-.composer .screenshot { width:auto; font-size:13px; padding:0 8px }
 .keyhint { display:none }
 .composer input[hidden] { display:none }
 
@@ -153,9 +152,9 @@ time { margin-left:3px; font-size:11px; font-weight:400; font-variant-numeric:ta
 .toast { position:absolute; top:88px; width:max-content; text-align:center; left:50%; transform:translateX(-50%); border-radius:12px; background:var(--ink); color:var(--bg); padding:11px 18px; box-shadow:var(--shadow); max-width:min(480px,90%); max-height:15vh; overflow:hidden; overflow-wrap:anywhere; pointer-events:none; z-index:5 }
 
 dialog { margin:auto; color:var(--ink); background:var(--surface); border:1px solid var(--hair); width:min(420px,calc(100vw - 30px)); border-radius:20px; padding:24px; box-shadow:0 20px 80px var(--dialog-shadow,#071b1650) }
-dialog::backdrop { background:var(--scrim); backdrop-filter:blur(3px) }
+dialog:not(.staging)::backdrop { background:var(--scrim); backdrop-filter:blur(3px) }
 @media(prefers-color-scheme:dark) {
-  dialog::backdrop { background:#090a0e80 }
+  dialog:not(.staging)::backdrop { background:#090a0e80 }
 }
 dialog header,dialog footer { gap:10px }
 dialog header { justify-content:space-between }

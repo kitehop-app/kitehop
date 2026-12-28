@@ -53,12 +53,13 @@ func shotFixture(t *testing.T) (shotHost, *shotWindow, capture.Display) {
 		matches: func(win application.Window, shown bool) bool {
 			return win.(interface{ ordered() bool }).ordered() == shown
 		},
-		worker:    &sync.Mutex{},
-		preflight: func() error { return nil },
-		window:    func() application.Window { return w },
-		screens:   func() []*application.Screen { return []*application.Screen{nil, main, {}, other} },
-		take: func(_ context.Context, displays []capture.Display) (*capture.Frame, error) {
-			if w.visible || len(displays) != 2 || displays[0] != want || displays[1].ID != "main" {
+		worker:      &sync.Mutex{},
+		preflight:   func() error { return nil },
+		window:      func() application.Window { return w },
+		screens:     func() []*application.Screen { return []*application.Screen{nil, main, {}, other} },
+		prepareHide: func(application.Window) (func(), error) { return nil, nil },
+		take: func(_ context.Context, displays []capture.Display, include bool) (*capture.Frame, error) {
+			if w.visible != include || len(displays) != 2 || displays[0] != want || displays[1].ID != "main" {
 				t.Error("wrong screen selection or window not hidden", displays)
 				return nil, capture.ErrNoDisplay
 			}
@@ -79,9 +80,9 @@ func TestShotLifecycle(t *testing.T) {
 			h.window = func() application.Window { return current }
 			called := false
 			take := h.take
-			h.take = func(ctx context.Context, displays []capture.Display) (*capture.Frame, error) {
+			h.take = func(ctx context.Context, displays []capture.Display, include bool) (*capture.Frame, error) {
 				called = true
-				f, err := take(ctx, displays)
+				f, err := take(ctx, displays, include)
 				switch result {
 				case "permission":
 					return nil, capture.ErrPermission
@@ -108,7 +109,7 @@ func TestShotLifecycle(t *testing.T) {
 				h.screens = func() []*application.Screen { return nil }
 				errWant = capture.ErrNoDisplay
 			}
-			f, err := h.snapshot(ctx)
+			f, err := h.snapshot(ctx, false)
 			if !errors.Is(err, errWant) || (errWant == nil) != (f != nil) || (f != nil && f.Display != want) {
 				t.Fatal(f, err)
 			}
@@ -136,7 +137,7 @@ func TestShotCloseCancelsCapture(t *testing.T) {
 	h, w, _ := shotFixture(t)
 	closed := make(chan struct{})
 	h.closed = closed
-	h.take = func(ctx context.Context, _ []capture.Display) (*capture.Frame, error) {
+	h.take = func(ctx context.Context, _ []capture.Display, _ bool) (*capture.Frame, error) {
 		close(closed)
 		select {
 		case <-ctx.Done():
@@ -154,7 +155,7 @@ func TestShotCloseCancelsCapture(t *testing.T) {
 			return w
 		}
 	}
-	if f, err := h.snapshot(t.Context()); f != nil || !errors.Is(err, context.Canceled) || w.shows != 0 {
+	if f, err := h.snapshot(t.Context(), false); f != nil || !errors.Is(err, context.Canceled) || w.shows != 0 {
 		t.Fatal(f, err, w.shows)
 	}
 }
@@ -166,7 +167,7 @@ func TestShotLateDispatch(t *testing.T) {
 	queue := make(chan func(), 3)
 	h.dispatch = func(fn func()) { queue <- fn }
 	result := make(chan error, 1)
-	go func() { _, err := h.snapshot(ctx); result <- err }()
+	go func() { _, err := h.snapshot(ctx, false); result <- err }()
 	first := <-queue
 	cancel()
 	if err := <-result; !errors.Is(err, context.Canceled) {
@@ -205,7 +206,7 @@ func TestShotEnterAndRestore(t *testing.T) {
 			if mode == "detached" {
 				display.ID = "gone"
 			}
-			restore, err := h.enter(ctx, display)
+			restore, err := h.enter(ctx, display, nil)
 			cancel()
 			switch mode {
 			case "detached":
@@ -241,10 +242,10 @@ func TestFullscreenCaptureLeavesWindowIntact(t *testing.T) {
 	}
 	h, w, screen := shotFixture(t)
 	w.fullscreen = true
-	if _, err := h.snapshot(t.Context()); !errors.Is(err, errFullscreen) || w.hides != 0 || w.shows != 0 || !w.visible {
+	if _, err := h.snapshot(t.Context(), false); !errors.Is(err, errFullscreen) || w.hides != 0 || w.shows != 0 || !w.visible {
 		t.Fatal("fullscreen window changed", err)
 	}
-	if _, err := h.enter(t.Context(), screen); !errors.Is(err, errFullscreen) {
+	if _, err := h.enter(t.Context(), screen, nil); !errors.Is(err, errFullscreen) {
 		t.Fatal("fullscreen state changed after capturing", err)
 	}
 }
@@ -261,28 +262,28 @@ func TestShotWindowOrder(t *testing.T) {
 	h, w, display := shotFixture(t)
 	win := &occludedShotWindow{shotWindow: w}
 	h.window = func() application.Window { return win }
-	if f, err := h.snapshot(t.Context()); err != nil || f == nil || !w.visible || w.shows != 1 || !w.focused {
+	if f, err := h.snapshot(t.Context(), false); err != nil || f == nil || !w.visible || w.shows != 1 || !w.focused {
 		t.Fatal("stale visible state prevented capture or restoration", err, w)
 	}
 	win.occluded = true
 	h.present = func(application.Window, capture.Display) (func(), error) { return func() {}, nil }
-	restore, err := h.enter(t.Context(), display)
+	restore, err := h.enter(t.Context(), display, nil)
 	if err != nil {
 		t.Fatal("stale hidden state prevented presentation", err)
 	}
 	restore()
-	h.take = func(context.Context, []capture.Display) (*capture.Frame, error) {
+	h.take = func(context.Context, []capture.Display, bool) (*capture.Frame, error) {
 		w.Show() // Reopened manually while occlusion still reports hidden.
 		return &capture.Frame{}, nil
 	}
-	if f, err := h.snapshot(t.Context()); !errors.Is(err, capture.ErrUnavailable) || f != nil || w.hides != 2 || w.shows != 2 || w.focuses != 1 {
+	if f, err := h.snapshot(t.Context(), false); !errors.Is(err, capture.ErrUnavailable) || f != nil || w.hides != 2 || w.shows != 2 || w.focuses != 1 {
 		t.Fatal("reopened window was shown or focused again", err, w)
 	}
-	h.take = func(context.Context, []capture.Display) (*capture.Frame, error) {
+	h.take = func(context.Context, []capture.Display, bool) (*capture.Frame, error) {
 		w.minimised = true
 		return &capture.Frame{}, nil
 	}
-	if f, err := h.snapshot(t.Context()); !errors.Is(err, capture.ErrUnavailable) || f != nil || w.hides != 3 || w.shows != 2 {
+	if f, err := h.snapshot(t.Context(), false); !errors.Is(err, capture.ErrUnavailable) || f != nil || w.hides != 3 || w.shows != 2 {
 		t.Fatal("minimised window was restored", err, w)
 	}
 }
@@ -290,7 +291,7 @@ func TestShotWindowOrder(t *testing.T) {
 func TestShotPermissionBeforeHide(t *testing.T) {
 	h, w, _ := shotFixture(t)
 	h.preflight = func() error { return capture.ErrPermission }
-	if f, err := h.snapshot(t.Context()); !errors.Is(err, capture.ErrPermission) || f != nil || w.hides != 0 || w.shows != 0 {
+	if f, err := h.snapshot(t.Context(), false); !errors.Is(err, capture.ErrPermission) || f != nil || w.hides != 0 || w.shows != 0 {
 		t.Fatal("window changed before permission was granted", err, w)
 	}
 }
@@ -314,17 +315,17 @@ func TestShotStoppedBeforePreflight(t *testing.T) {
 			}
 			// Cancellation must take precedence even while another call is busy.
 			h.worker.Lock()
-			_, err := h.snapshot(ctx)
+			_, err := h.snapshot(ctx, false)
 			h.worker.Unlock()
 			if !errors.Is(err, context.Canceled) {
 				t.Fatal("reported a busy worker instead of cancellation", err)
 			}
-			if f, err := h.snapshot(ctx); f != nil || !errors.Is(err, context.Canceled) || w.hides != 0 {
+			if f, err := h.snapshot(ctx, false); f != nil || !errors.Is(err, context.Canceled) || w.hides != 0 {
 				t.Fatal("stopped request changed window", err, w)
 			}
 			next, _, _ := shotFixture(t)
 			next.worker = h.worker
-			if f, err := next.snapshot(t.Context()); err != nil || f == nil {
+			if f, err := next.snapshot(t.Context(), false); err != nil || f == nil {
 				t.Fatal("stopped request blocked an immediate retry", err)
 			}
 		})
@@ -391,7 +392,7 @@ func TestShotBlockedNativeCall(t *testing.T) {
 				if preflight {
 					h.preflight = func() error { block(); return nil }
 				} else {
-					h.take = func(context.Context, []capture.Display) (*capture.Frame, error) {
+					h.take = func(context.Context, []capture.Display, bool) (*capture.Frame, error) {
 						block()
 						return &capture.Frame{}, nil
 					}
@@ -400,7 +401,7 @@ func TestShotBlockedNativeCall(t *testing.T) {
 				if timeout {
 					want = context.DeadlineExceeded
 				}
-				if f, err := h.snapshot(ctx); f != nil || !errors.Is(err, want) {
+				if f, err := h.snapshot(ctx, false); f != nil || !errors.Is(err, want) {
 					t.Fatal("capture did not stop", err)
 				}
 				if mode == "closed" {
@@ -417,15 +418,135 @@ func TestShotBlockedNativeCall(t *testing.T) {
 				} else if !w.visible || preflight && w.hides != 0 || !preflight && w.shows != 1 {
 					t.Fatal("incorrect window restoration", w)
 				}
-				if f, err := next.snapshot(t.Context()); f != nil || !errors.Is(err, capture.ErrUnavailable) || fresh.hides != 0 {
+				if f, err := next.snapshot(t.Context(), false); f != nil || !errors.Is(err, capture.ErrUnavailable) || fresh.hides != 0 {
 					t.Fatal("retried during a blocked call", err)
 				}
 				unblock()
 				synctest.Wait()
-				if f, err := next.snapshot(t.Context()); err != nil || f == nil || fresh.shows != 1 {
+				if f, err := next.snapshot(t.Context(), false); err != nil || f == nil || fresh.shows != 1 {
 					t.Fatal("retry failed after native return", err)
 				}
 			})
+		})
+	}
+}
+
+func TestCaptureVisibilityIsPerRequest(t *testing.T) {
+	h, w, display := shotFixture(t)
+	h.holdHidden = true
+	preparations, restores := 0, 0
+	h.prepareHide = func(application.Window) (func(), error) {
+		if !w.visible {
+			t.Fatal("effects suppressed after hide")
+		}
+		preparations++
+		return func() { restores++ }, nil
+	}
+	h.present = func(win application.Window, d capture.Display) (func(), error) {
+		if win != w || !w.visible || d != display {
+			t.Fatal("wrong editor target")
+		}
+		return func() {}, nil
+	}
+	for _, include := range []bool{false, true, false} {
+		start := w.hides
+		s, err := h.snapshot(t.Context(), include)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if w.visible != include || (s.hidden == nil) != include || w.shows != start {
+			t.Fatalf("unexpected intermediate window, include=%v: %+v", include, w)
+		}
+		if include && preparations != start {
+			t.Fatal("changed the visible window")
+		}
+		if !include && (w.hides != start+1 || preparations != start+1 || restores != start) {
+			t.Fatal("did not hold hidden window")
+		}
+		end, err := h.enter(t.Context(), display, s.hidden)
+		if err != nil {
+			t.Fatal(err)
+		}
+		end()
+		if s.hidden != nil {
+			s.hidden.release()
+		}
+		if !w.visible || w.shows != w.hides || restores != preparations {
+			t.Fatal("unbalanced window state")
+		}
+	}
+	if w.hides != 2 || w.shows != 2 || w.focuses != 2 {
+		t.Fatal("unexpected animation or focus changes")
+	}
+}
+
+func TestCaptureAbandonedBeforePresentation(t *testing.T) {
+	for _, mode := range []string{"effects", "failed", "abandon", "reopen", "replacement", "minimise", "hidden-include"} {
+		t.Run(mode, func(t *testing.T) {
+			h, w, d := shotFixture(t)
+			h.holdHidden = true
+			restores := 0
+			h.prepareHide = func(application.Window) (func(), error) {
+				if mode == "effects" {
+					return nil, capture.ErrUnavailable
+				}
+				return func() { restores++ }, nil
+			}
+			h.present = func(application.Window, capture.Display) (func(), error) {
+				t.Fatal("entered editor after invalidation")
+				return nil, nil
+			}
+			if mode == "failed" || mode == "hidden-include" {
+				h.take = func(context.Context, []capture.Display, bool) (*capture.Frame, error) {
+					if mode == "failed" {
+						return nil, capture.ErrUnavailable
+					}
+					w.Hide()
+					return &capture.Frame{Display: d}, nil
+				}
+			}
+			var current application.Window = w
+			h.window = func() application.Window { return current }
+			s, err := h.snapshot(t.Context(), mode == "hidden-include")
+			switch mode {
+			case "effects", "failed", "hidden-include":
+				if !errors.Is(err, capture.ErrUnavailable) || s != nil {
+					t.Fatal(err)
+				}
+				if mode == "failed" {
+					if !w.visible || restores != 1 || w.shows != 1 {
+						t.Fatal("not restored after native failure")
+					}
+				} else if w.shows != 0 || restores != 0 {
+					t.Fatal("unexpected restoration")
+				}
+				return
+			}
+			if err != nil || s.hidden == nil || w.visible {
+				t.Fatal("missing handoff", err)
+			}
+			fresh := &shotWindow{}
+			switch mode {
+			case "abandon":
+				s.hidden.release()
+			case "reopen":
+				w.Show()
+			case "replacement":
+				current = fresh
+			case "minimise":
+				w.minimised = true
+			}
+			if _, err := h.enter(t.Context(), d, s.hidden); err == nil {
+				t.Fatal("accepted a stale screenshot")
+			}
+			s.hidden.release()
+			if mode == "replacement" {
+				if fresh.shows != 0 || w.shows != 0 || restores != 0 {
+					t.Fatal("touched a replacement")
+				}
+			} else if restores != 1 || mode == "minimise" && w.shows != 0 || mode != "minimise" && w.shows != 1 {
+				t.Fatal("wrong restoration", w, restores)
+			}
 		})
 	}
 }

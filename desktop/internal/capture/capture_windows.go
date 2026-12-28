@@ -22,7 +22,9 @@ var (
 	windowStyle     = user32.NewProc("GetWindowLongW")
 	layerAttributes = user32.NewProc("GetLayeredWindowAttributes")
 	iconic          = user32.NewProc("IsIconic")
-	attributes      = windows.NewLazySystemDLL("dwmapi.dll").NewProc("DwmGetWindowAttribute")
+	dwm             = windows.NewLazySystemDLL("dwmapi.dll")
+	attributes      = dwm.NewProc("DwmGetWindowAttribute")
+	flush           = dwm.NewProc("DwmFlush")
 	getDC           = user32.NewProc("GetDC")
 	releaseDC       = user32.NewProc("ReleaseDC")
 	compatibleDC    = gdi32.NewProc("CreateCompatibleDC")
@@ -42,7 +44,7 @@ type monitor struct {
 	flags      uint32
 }
 
-func take(ctx context.Context, screens []Display) (*Frame, error) {
+func take(ctx context.Context, screens []Display, includeApp bool) (*Frame, error) {
 	// GetDC / ReleaseDC must run on the same thread. Use physical virtual
 	// desktop coordinates even when displays have different DPI.
 	runtime.LockOSThread()
@@ -76,29 +78,46 @@ func take(ctx context.Context, screens []Display) (*Frame, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	// Wait for the compositor to present queued changes (including Hide or
+	// closing the menu) before reading the desktop. This call can block.
+	if flush.Find() != nil {
+		return nil, ErrUnavailable
+	}
+	if hr, _, _ := flush.Call(); hr != 0 {
+		return nil, ErrUnavailable
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	img, err := readDisplay(b)
 	if err != nil {
 		return nil, err
 	}
 	f := &Frame{Display: d, Image: img}
 	// The callback is synchronous and only appends clipped rectangles.
-	_ = windows.EnumWindows(enumCallback, unsafe.Pointer(f))
+	collector := windowCollector{f, includeApp}
+	_ = windows.EnumWindows(enumCallback, unsafe.Pointer(&collector))
 	return f, nil
 }
 
+type windowCollector struct {
+	*Frame
+	includeApp bool
+}
+
 func collectWindow(h windows.HWND, param unsafe.Pointer) uintptr {
-	f := (*Frame)(param)
+	f := (*windowCollector)(param)
 	if len(f.Windows) >= maxWindows {
 		return 0
 	}
-	if !windows.IsWindowVisible(h) || ignoreWindow(h) {
+	if !windows.IsWindowVisible(h) {
 		return 1
 	}
 	if hidden, _, _ := iconic.Call(uintptr(h)); hidden != 0 {
 		return 1
 	}
 	var pid uint32
-	if _, err := windows.GetWindowThreadProcessId(h, &pid); err != nil || pid == windows.GetCurrentProcessId() {
+	if _, err := windows.GetWindowThreadProcessId(h, &pid); err != nil || ignoreWindow(h, pid == windows.GetCurrentProcessId(), f.includeApp) {
 		return 1
 	}
 	var r winRect
@@ -124,18 +143,28 @@ func collectWindow(h windows.HWND, param unsafe.Pointer) uintptr {
 	return 1
 }
 
-func ignoreWindow(h windows.HWND) bool {
+func selectableWindow(class string, style uintptr, own, includeApp bool) bool {
+	switch class {
+	case "Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd":
+		return false
+	}
+	// Wails gives the main window WS_EX_APPWINDOW. Do not include the
+	// process's auxiliary windows when the user opts in to the main one.
+	const appWindow, toolWindow = 0x40000, 0x80
+	return !own || (includeApp && style&(appWindow|toolWindow) == appWindow)
+}
+
+func ignoreWindow(h windows.HWND, own, includeApp bool) bool {
 	if desktop, _, _ := shellWindow.Call(); desktop == uintptr(h) {
 		return true
 	}
 	var name [64]uint16
 	n, _, _ := windowClass.Call(uintptr(h), uintptr(unsafe.Pointer(&name[0])), uintptr(len(name)))
-	switch windows.UTF16ToString(name[:n]) {
-	case "Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd":
+	style, _, _ := windowStyle.Call(uintptr(h), ^uintptr(19)) // GWL_EXSTYLE
+	if !selectableWindow(windows.UTF16ToString(name[:n]), style, own, includeApp) {
 		return true
 	}
 	const layered, transparent, alphaFlag = 0x80000, 0x20, 2
-	style, _, _ := windowStyle.Call(uintptr(h), ^uintptr(19)) // GWL_EXSTYLE
 	if style&layered == 0 {
 		return false
 	}

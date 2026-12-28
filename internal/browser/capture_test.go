@@ -34,7 +34,7 @@ func newCaptureFixture(t *testing.T, choose SaveDialog, change func(*CaptureBrid
 	f := &captureFixture{restore: make(chan struct{}, 4)}
 	bridge := &CaptureBridge{
 		Permission: func(context.Context) bool { f.permissions.Add(1); return true },
-		Take: func(context.Context) (*CapturedImage, error) {
+		Take: func(context.Context, bool) (*CapturedImage, error) {
 			f.takes.Add(1)
 			img := image.NewRGBA(image.Rect(0, 0, 32, 24))
 			img.SetRGBA(31, 23, color.RGBA{10, 20, 30, 255})
@@ -119,6 +119,42 @@ func (f *captureFixture) waitRestore(t *testing.T) {
 	}
 }
 
+func TestCaptureIncludeAppIsExplicitAndOneShot(t *testing.T) {
+	modes := make(chan bool, 4)
+	released := make(chan struct{}, 4)
+	f := newCaptureFixture(t, nil, func(b *CaptureBridge) {
+		take := b.Take
+		b.Take = func(ctx context.Context, includeApp bool) (*CapturedImage, error) {
+			modes <- includeApp
+			frame, err := take(ctx, includeApp)
+			frame.Release = func() { released <- struct{}{} }
+			return frame, err
+		}
+	})
+	perform(t, request(t, f.Server, "POST", shotPath+"/with-app", "{}", nil), 403)
+	f.post(t, "/with-app", `{"token":"other"}`, 400)
+	f.post(t, "", `{"includeApp":true}`, 400)
+	f.post(t, "/with-app?repeat=true", "{}", 404)
+	for _, path := range []string{"", "/with-app", ""} {
+		res := f.post(t, path, "{}", 200)
+		token := res.Header.Get(captureHeader)
+		res.Body.Close()
+		if got := <-modes; got != (path == "/with-app") {
+			t.Fatalf("capture %q included app: %v", path, got)
+		}
+		f.post(t, "/with-app", "{}", 409)
+		f.post(t, "/close", tokenBody(token), 200)
+		select {
+		case <-released:
+		case <-time.After(2 * time.Second):
+			t.Fatal("undelivered editor left the window hidden")
+		}
+	}
+	if f.takes.Load() != 3 {
+		t.Fatal("capture started without an explicit request")
+	}
+}
+
 func TestCaptureAuthorizationAndIsolation(t *testing.T) {
 	f := newCaptureFixture(t, nil, nil)
 	ordinary := window(t, t.Context(), t.TempDir())
@@ -136,7 +172,7 @@ func TestCaptureAuthorizationAndIsolation(t *testing.T) {
 	forged.Header.Set("Origin", "http://127.0.0.1:1")
 	perform(t, forged, 403)
 	// Capture belongs to a native window, never to a single chat.
-	for _, suffix := range []string{"", "/permission", "/present", "/save", "/close"} {
+	for _, suffix := range []string{"", "/with-app", "/permission", "/present", "/save", "/close"} {
 		path := "/api/chats/" + strings.Repeat("c", 32) + "/capture" + suffix
 		perform(t, request(t, f.Server, "POST", path, "{}", f.auth), 404)
 	}
@@ -216,7 +252,9 @@ func TestCaptureErrors(t *testing.T) {
 		{ErrCaptureSize, 413, "capture_size"}, {errors.New("do not disclose internal errors"), 503, "capture_unavailable"},
 	} {
 		t.Run(tc.code, func(t *testing.T) {
-			f := newCaptureFixture(t, nil, func(b *CaptureBridge) { b.Take = func(context.Context) (*CapturedImage, error) { return nil, tc.err } })
+			f := newCaptureFixture(t, nil, func(b *CaptureBridge) {
+				b.Take = func(context.Context, bool) (*CapturedImage, error) { return nil, tc.err }
+			})
 			res := f.post(t, "", "{}", tc.status)
 			data, _ := io.ReadAll(res.Body)
 			if strings.TrimSpace(string(data)) != fmt.Sprintf(`{"error":%q}`, tc.code) || f.permissions.Load() != 0 {
@@ -228,8 +266,8 @@ func TestCaptureErrors(t *testing.T) {
 	var restored atomic.Bool
 	f := newCaptureFixture(t, nil, func(b *CaptureBridge) {
 		capture := b.Take
-		b.Take = func(ctx context.Context) (*CapturedImage, error) {
-			frame, err := capture(ctx)
+		b.Take = func(ctx context.Context, includeApp bool) (*CapturedImage, error) {
+			frame, err := capture(ctx, includeApp)
 			frame.Present = func(context.Context) (func(), error) { return func() { restored.Store(true) }, ErrCaptureDisplay }
 			return frame, err
 		}

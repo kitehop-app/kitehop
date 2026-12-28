@@ -20,11 +20,14 @@ import (
 // CaptureBridge is available only in a native window. Raw images are not
 // routed to the device API, staged as files, or retained for later downloads.
 type CaptureBridge struct {
-	Take       func(context.Context) (*CapturedImage, error)
+	Take       func(ctx context.Context, includeApp bool) (*CapturedImage, error)
 	Permission func(context.Context) bool
 }
 
 type CapturedImage struct {
+	// Release a pending hide even if encoding, delivery or presentation fails.
+	// This callback must be idempotent and may race with Present.
+	Release func()
 	Image   *image.RGBA
 	Windows []image.Rectangle
 	Present func(context.Context) (func(), error)
@@ -129,7 +132,7 @@ func (s *Server) captureRequest(w http.ResponseWriter, r *http.Request, path str
 		return
 	}
 	tokenRequest := path == "/capture/present" || path == "/capture/close"
-	if path != "/capture" && path != "/capture/permission" && !tokenRequest {
+	if path != "/capture" && path != "/capture/with-app" && path != "/capture/permission" && !tokenRequest {
 		fail(w, 404, "not_found")
 		return
 	}
@@ -170,14 +173,19 @@ func (s *Server) captureRequest(w http.ResponseWriter, r *http.Request, path str
 			json.NewEncoder(w).Encode(map[string]bool{"granted": granted})
 			return
 		}
-		if !s.writeCapture(w, r, c) {
+		if !s.writeCapture(w, r, c, path == "/capture/with-app") {
 			s.releaseCapture(c)
 		}
 	}
 }
 
-func (s *Server) writeCapture(w http.ResponseWriter, r *http.Request, c *captureSession) bool {
-	f, err := s.capture.Take(r.Context())
+func (s *Server) writeCapture(w http.ResponseWriter, r *http.Request, c *captureSession, includeApp bool) bool {
+	f, err := s.capture.Take(r.Context(), includeApp)
+	if f != nil && f.Release != nil {
+		// A session spans multiple HTTP requests. A cancellation, shutdown or
+		// presentation timeout releases the window, never the PNG request alone.
+		context.AfterFunc(c.ctx, f.Release)
+	}
 	if err != nil || f == nil || f.Image == nil || f.Present == nil {
 		captureError(w, err)
 		return false
