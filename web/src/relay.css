@@ -1,25 +1,13 @@
-.relay-link>span { position:absolute; top:-3px; right:-3px; padding:1px 5px; font-size:12px; border-radius:20px; color:var(--send-ink); background:var(--primary) }
-.relay { max-height:72dvh; overflow:auto; padding:2px }
-.relay h3 { font-size:13px; color:var(--muted); margin-bottom:5px }
-.relay section { padding-bottom:14px; border-bottom:1px solid var(--hair) }
-.relay .offer,.relay-targets button { display:flex; align-items:center; gap:12px; padding:10px; text-align:left; width:100% }
-.relay-targets { margin:6px 0 12px; overflow:auto; max-height:28dvh }
-.relay .offer span,.relay-targets span { flex:1; min-width:0 }
-.relay bdi,.relay small { display:block; text-overflow:ellipsis; white-space:nowrap; overflow:hidden }
-.relay small { font-weight:400 }
-.relay-targets button[aria-pressed=true] { background:var(--wash); color:var(--accent) }
-.relay .clip-text { font-size:13px; max-height:150px; overflow:auto; white-space:pre-wrap }
-.relay .clip-image { max-width:100%; max-height:180px; object-fit:contain; display:block; margin:12px auto; border-radius:10px }
-.relay>.button { width:100%; margin-top:14px }
-.relay footer { margin-top:14px; justify-content:space-between; flex-wrap:nowrap }
-.relay footer .button { flex:none }
-.relay-source { margin:14px 0 18px; border-radius:12px; border:1px solid var(--hair); background:var(--bg); padding:8px 12px }
-.relay-source:focus-within { border-color:var(--accent) }
-.relay-source-bar { display:flex; gap:6px; align-items:center; justify-content:space-between; font-size:13px }
-.relay-source-bar button { padding:6px; color:var(--accent); gap:5px; font-size:12px }
-.relay-source textarea { display:block; width:100%; resize:vertical; min-height:64px; max-height:20dvh; padding:6px 0; outline:none; font-size:14px }
-.relay-source small { margin-bottom:4px }
-.relay p[role=alert] { font-size:13px; color:var(--warn); margin:6px 0 12px }
-@media(max-width:390px) { .relay footer { flex-wrap:wrap } .relay footer .button { width:100% } }
-
-.relay-link { position:relative }
+dialog .relay { margin-top:20px }
+.relay button[role=switch] { width:100%; gap:12px; padding:14px 18px; text-align:left; font-weight:530; border:1px solid var(--hair); border-radius:15px; background:var(--surface); box-shadow:var(--shadow) }
+dialog .relay button[role=switch] { background:var(--panel) }
+.relay button[role=switch]:hover { background:var(--hover) }
+.relay button[aria-disabled=true] { cursor:progress }
+.relay button small { margin-left:auto; white-space:nowrap; font-weight:500 }
+.relay button[aria-checked=true] small { color:var(--accent) }
+.relay-track { display:block; flex:none; background:var(--muted); width:40px; height:24px; border-radius:12px; padding:3px }
+.relay-track::after { content:''; display:block; background:var(--surface); width:18px; height:18px; border-radius:50% }
+.relay [aria-checked=true] .relay-track { background:var(--primary) }
+.relay [aria-checked=true] .relay-track::after { transform:translateX(16px) }
+.relay kbd { color:var(--ink); font:inherit; font-weight:600; white-space:nowrap }
+.relay p.relay-privacy { color:var(--ink) }

@@ -71,6 +71,7 @@ function App({systemZh,setLanguage}:{systemZh:boolean,setLanguage:(value:Prefere
   const wide=useSyncExternalStore(watchWidth,()=>wideScreen.matches)
   const [expanded,setExpanded]=useState(false)
   const [devices,setDevices]=useState(false)
+  const [relay,setRelay]=useState(false)
   const split=wide && !!tabs.active && !setting && !expanded
   const covered=setting || (!!tabs.active && !split)
   const author=tabs.active && items?.find(m=>m.id===tabs.active!.id)?.author
@@ -144,6 +145,7 @@ function App({systemZh,setLanguage}:{systemZh:boolean,setLanguage:(value:Prefere
   const addLabel = t('Add a device','添加设备')
   const joinLabel = t('Join from this computer','从这台电脑加入')
   const archiveLabel = t('Local archive','本机存档')
+  const relayLabel = t('Clipboard relay','剪贴板接力')
   const activity = archive ? t('Read-only · Only on this computer','只读 · 仅本机可见')
     : !s ? t('Connecting…','连接中…')
     : s.removed ? t('Removed','已移除')
@@ -162,12 +164,13 @@ function App({systemZh,setLanguage}:{systemZh:boolean,setLanguage:(value:Prefere
       <nav>
         <button title={t('Messages','消息')} className={!archive&&!library&&!covered?'selected':''} onClick={()=>navigate(false)}><Icon name="inbox" size={21}/></button>
         {canBrowse && <button title={t('Files','文件')} className={library&&!covered?'selected':''} onClick={()=>navigate(false,true)}><Icon name="folder" size={21}/></button>}
-        {s?.relay&&<Relay notify={setToast}/>}
+        <button className="relay-link" title={relayLabel} aria-label={relayLabel} aria-haspopup="dialog" onClick={()=>{setDrawer(false);setRelay(true)}}><Icon name="relay" size={21}/></button>
         {s && typeof s.removed==='boolean' && <button title={archiveLabel} className={archive&&!covered?'selected':''} onClick={()=>navigate(true)}><Icon name="archive" size={21}/></button>}
       </nav>
       <button className="devices-link" title={t('Devices','设备')} disabled={!s} onClick={()=>{setDrawer(false);setDevices(true)}}><Icon name="devices" size={21}/></button>
       <button disabled={!s} title={t('Settings','设置')} className={'settings-link'+(setting?' selected':'')} onClick={()=>{setSetting(true);setDrawer(false)}}><Icon name="gear" size={21}/></button>
     </aside>
+    {relay&&<Modal title={relayLabel} close={()=>setRelay(false)}><Relay/></Modal>}
     {devices && s && <Modal title={t('Devices','设备')+' · '+(others.length+1)} close={()=>setDevices(false)}>
       <div className="devices">
         {local && [local,...others].map((d,i)=>{

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/kitehop-app/kitehop/internal/browser"
+	"github.com/kitehop-app/kitehop/internal/clipboard"
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
 )
@@ -32,6 +33,7 @@ func (v *view) close() {
 }
 
 type shell struct {
+	clipboard  *clipboard.Controller
 	app        *application.App
 	dir        string
 	assets     fs.FS
@@ -150,13 +152,13 @@ func (w *shell) reveal(ctx context.Context) error {
 		}
 	}
 	v := &view{closed: make(chan struct{})}
-	s, err := browser.StartWithCapture(ctx, w.dir, w.assets, func(name string) (string, error) {
+	s, err := browser.StartDesktop(ctx, w.dir, w.assets, func(name string) (string, error) {
 		win, ok := w.app.Window.GetByName(mainWindow)
 		if !ok || w.current.Load() != v {
 			return "", nil
 		}
 		return w.app.Dialog.SaveFile().AttachToWindow(win).SetFilename(name).CanCreateDirectories(true).PromptForSingleSelection()
-	}, w.screenBridge(v))
+	}, w.screenBridge(v), w.clipboard)
 	if err != nil {
 		return err
 	}

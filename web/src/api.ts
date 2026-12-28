@@ -21,7 +21,6 @@ export interface Status {
   rejoin_token?: string
   preferences?: Preferences
   attachments?: boolean
-  relay?:boolean
   previews?: boolean
 }
 export interface Message {
@@ -228,10 +227,7 @@ export function client(chat:string) {
     return url as string
   }
 
-  async function relay<T>(verb:'send'|'take'|'dismiss',input:Input,signal:AbortSignal):Promise<T>{
-    return (await request('relay/'+verb,signal,input)).json()
-  }
-  return {relay,get, action, upload, fileAction, setPreference, remove, stream, readPreview, mediaURL, StreamEnded}
+  return {get, action, upload, fileAction, setPreference, remove, stream, readPreview, mediaURL, StreamEnded}
 }
 export type Client = ReturnType<typeof client>
 export const {get, action, upload, fileAction, setPreference, remove, stream, readPreview, mediaURL}=client('')

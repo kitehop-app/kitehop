@@ -42,9 +42,11 @@ On the command line, use `kitehop chat create Work` and `kitehop chats` to find 
 
 Open **Settings** for language and notification previews. Select a downloaded file in Messages or Files to open a preview. In a wide window, the conversation stays on the left while you preview files on the right. Click another file to open it in a new tab. In a narrow window, use the Messages or Files tab to return to the list. Office previews focus on text and tables. Media playback depends on the system.
 
-## Pass a clipboard item to one device
+## Copy on one computer, paste on another
 
-Open **Clipboard relay**. Click **Read clipboard** or paste text or a PNG image into the box (⌘V on Mac, Ctrl+V on Windows and Linux). If reading stalls, paste directly. Check the preview, select one connected device from any chat and click **Send once**. On the other device, choose **Receive**, then **Copy to clipboard**. Items expire after one minute and stay out of chat history.
+In the desktop app, turn on **Settings → Clipboard relay** on each computer you want to use. It's off by default. Copy text or an image, then paste as usual (⌘V on Mac or Ctrl+V on Windows and Linux). You can paste it again until the next copy replaces it. The tray keeps relay running when you close the window.
+
+**All directly connected computers with relay on share new copies immediately**, including passwords and verification codes, regardless of which chat is open. KiteHop keeps no clipboard history and never sends earlier copies when you enable relay or reconnect. Your own clipboard manager may keep a separate history. Relay supports up to 1 MiB of text or a 4 MiB PNG. On Wayland, background clipboard access depends on the desktop environment.
 
 ## Take a screenshot
 
@@ -107,9 +109,11 @@ KiteHop 用来在你自己的多台设备之间互传文件、文字和图片。
 
 在**设置**里选择语言和通知预览。点消息或文件列表中已下载的文件即可预览。窗口较宽时，左边保留聊天，右边显示预览。点其他文件可在新页签打开。窗口较窄时，点「消息」或「文件」页签返回列表。Office 文档主要显示文字和表格，音视频播放能力取决于系统。
 
-## 把剪贴板内容传给一台设备
+## 在一台电脑复制，在另一台粘贴
 
-打开**剪贴板接力**，点**读取剪贴板**，或在输入框里粘贴文字、PNG 图片（Mac 按 ⌘V，Windows 和 Linux 按 Ctrl+V）。读取时也可以直接粘贴。核对内容，从所有聊天中选一台已连接的设备，点**发送一次**。在另一台设备上点**接收**，再点**复制到剪贴板**。内容一分钟后过期，不写入聊天记录。
+在需要接力的每台电脑上，打开桌面版的**设置 → 剪贴板接力**。默认关闭。复制文字或图片后，在另一台电脑上直接按 ⌘V（Mac）或 Ctrl+V（Windows 和 Linux）。可以重复粘贴，直到下一次复制覆盖。关掉窗口后，只要托盘还在，接力就会继续。
+
+**所有已开启接力且直接连接的电脑都会立即同步新复制的内容**，包括密码和验证码，不受当前聊天限制。KiteHop 不保存剪贴板历史，开启或重连时不补发之前的内容。系统或其他剪贴板工具可能另有历史记录。接力支持最多 1 MiB 的文字或 4 MiB 的 PNG 图片。Wayland 下能否在后台接力取决于桌面环境。
 
 ## 截图和标注
 

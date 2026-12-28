@@ -1,6 +1,7 @@
 import {useState} from 'react'
 import {setPreference, type Preferences, type Status} from './api'
 import {Icon} from './art'
+import {Relay} from './relay'
 import {describe, useT} from './language'
 import {useLifetime} from './live'
 import pdfLicense from 'pdfjs-dist/LICENSE?raw'
@@ -75,6 +76,10 @@ export function Settings({open,status,systemZh,back}: {open:boolean,status?:Stat
             t('Turn notifications on in the tray. Full previews can appear on your lock screen.','从托盘菜单开启通知。完整预览可能在锁屏时显示消息正文。')}</p>
         </section>)}
       {!!error&&<p role="alert">{describe(error,t)}</p>}
+      <section>
+        <h2><Icon name="relay" size={18}/>{t('Clipboard relay','剪贴板接力')}</h2>
+        <Relay/>
+      </section>
       <details className="licenses"><summary>PDF.js · Apache License 2.0</summary><pre>{pdfLicense}</pre></details>
     </div></div>
   </section>

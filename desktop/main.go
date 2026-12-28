@@ -16,6 +16,8 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/kitehop-app/kitehop/internal/browser"
+	"github.com/kitehop-app/kitehop/internal/clipboard"
 	"github.com/kitehop-app/kitehop/internal/home"
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
@@ -133,6 +135,11 @@ func run(assets string, smoke bool) error {
 		app.Event.OnApplicationEvent(events.Mac.ApplicationShouldHandleReopen, func(*application.ApplicationEvent) { w.show() })
 	}
 	start := sync.OnceFunc(func() {
+		if !smoke {
+			transport := browser.LocalTransport(dir)
+			context.AfterFunc(ctx, transport.CloseIdleConnections)
+			w.clipboard = clipboard.New(ctx, dir, transport, boardFactory)
+		}
 		go w.run(ctx)
 		if !smoke {
 			go watchTray()
