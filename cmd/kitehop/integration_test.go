@@ -203,6 +203,20 @@ func TestPairingHint(t *testing.T) {
 	}
 }
 
+func TestFullIDFlag(t *testing.T) {
+	cmd, ok := parse([]string{"--chat", "abcde123", "log", "-n", "2", "--full-id", "-f"})
+	if !ok || !cmd.fullID || cmd.chat != "abcde123" || cmd.n != 2 || !cmd.follow {
+		t.Fatalf("full ID log flags: %+v", cmd)
+	}
+	for _, args := range [][]string{
+		{"log", "--archived", "--full-id"}, {"log", "--full-id", "--archived"}, {"copy", "--full-id"},
+	} {
+		if _, ok := parse(args); ok {
+			t.Fatalf("accepted %q", args)
+		}
+	}
+}
+
 func TestRejoinCommands(t *testing.T) {
 	for _, args := range [][]string{
 		{"rejoin", "--unknown"}, {"rejoin", "--abandon", "desk.local"},
@@ -305,7 +319,7 @@ func TestCLI(t *testing.T) {
 		if strings.Contains(help, "init") || strings.Contains(help, "组") || strings.Contains(help, "group") || !strings.Contains(help, "kitehop add") {
 			t.Fatal(help)
 		}
-		if !strings.Contains(help, "kitehop rejoin") || !strings.Contains(help, "kitehop log --archived") {
+		if !strings.Contains(help, "kitehop rejoin") || !strings.Contains(help, "kitehop log --archived") || !strings.Contains(help, "--full-id") {
 			t.Fatal(help)
 		}
 	}
@@ -454,6 +468,21 @@ func TestCLI(t *testing.T) {
 	history := b.call(t, "", "log", "-n", "2")
 	if strings.Count(history, "\n") != 2 || strings.Contains(history, "\x1b") || !strings.Contains(strings.Split(history, "\n")[0], "second") {
 		t.Fatalf("history: %q", history)
+	}
+	// Compare the receiver's full ID with the sender's original record.
+	// Timestamps and escaped text must be byte-identical in both modes.
+	var sent api.Event
+	if err := ctl.json(t.Context(), "GET", "/messages?limit=1", nil, &sent); err != nil || sent.Message == nil || sent.Message.Text != text {
+		t.Fatalf("sender's latest message: %v", err)
+	}
+	_, last, _ := strings.Cut(history, "\n")
+	prefix, rest, ok := strings.Cut(last, "  ")
+	id := sent.Message.ID
+	if !ok || len(prefix) != 12 || !fullID(id) || !strings.HasPrefix(id, prefix) {
+		t.Fatal("unexpected short ID")
+	}
+	if got := b.call(t, "", "log", "--full-id", "-n", "1"); got != id+"  "+rest {
+		t.Fatalf("full ID log: %q", got)
 	}
 	b.call(t, "", "delete", strings.Fields(history)[0])
 	eventually(t, "deletion", func() bool {

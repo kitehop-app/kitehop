@@ -22,7 +22,7 @@ Run `npm ci --prefix web` and `npm run build --prefix web` from the project root
 - On macOS, run `mobile/bind.sh ios`, then `cd mobile/ios && xcodegen generate`. Open `KiteHopSample.xcodeproj` in Xcode and select a development team to run on an iPhone or iPad.
 - With the Android SDK and NDK installed, run `mobile/bind.sh android`, then `gradle -p mobile/android assembleDebug`. The debug APK is under `mobile/android/build/outputs/apk/debug/`.
 
-Keep the sample open on the same network. Run `kitehop add` on a test computer, choose its address on the phone and compare the digits. Send a short message from the computer. Check its text and ID against `kitehop log` and use the sample to reopen the local database.
+Keep the sample open on the same network. Run `kitehop add` on a test computer, choose its address on the phone and compare the digits. On the computer, run `kitehop send "Phone check"` and then `kitehop log --full-id -n 1`. Compare the full 64-character ID in the first column and the message text with the phone. Use the sample to reopen the database and verify the same message again.
 
 ## Connect two computers
 
@@ -87,7 +87,7 @@ KiteHop 用来在你自己的多台设备之间互传文件、文字和图片。
 - iOS 和 iPadOS 在 Mac 上先运行 `mobile/bind.sh ios`，再运行 `cd mobile/ios && xcodegen generate`。用 Xcode 打开 `KiteHopSample.xcodeproj`，选择开发团队后在真机运行。
 - Android 需要 SDK 和 NDK。先运行 `mobile/bind.sh android`，再运行 `gradle -p mobile/android assembleDebug`。调试 APK 在 `mobile/android/build/outputs/apk/debug/`。
 
-手机和电脑连接同一网络，让样例保持在前台。在测试电脑上运行 `kitehop add`，手机选择电脑地址，核对配对数字。电脑发一条短消息，在手机核对正文和 `kitehop log` 显示的编号，再用样例重开本机数据库。
+手机和电脑连接同一网络，让样例保持在前台。在测试电脑上运行 `kitehop add`，手机选择电脑地址，核对配对数字。在电脑上运行 `kitehop send "手机测试"`，再运行 `kitehop log --full-id -n 1`。将第一列完整的 64 位消息编号和正文与手机上的消息核对，再用样例重开本机数据库，确认同一条消息仍然一致。
 
 ## 连接两台电脑
 
