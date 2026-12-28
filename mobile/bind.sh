@@ -28,6 +28,6 @@ case "$target" in
   android)
     out="$root/mobile/android/libs"
     mkdir -p "$out"
-    gomobile bind -trimpath -target=android/arm64,android/amd64 -androidapi=26 -o "$out/kitehop.aar" ./mobile/core
+    gomobile bind -trimpath -tags=sqlite_omit_load_extension -target=android/arm64,android/amd64 -androidapi=26 -o "$out/kitehop.aar" ./mobile/core
     ;;
 esac

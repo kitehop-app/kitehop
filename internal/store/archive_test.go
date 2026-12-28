@@ -61,6 +61,17 @@ func TestOpenArchiveReadsFinishedHistory(t *testing.T) {
 	before := readFile(t, path)
 	archiveKeys := &recordedArchiveKeys{testKeys: keys}
 	a := openArchiveTest(t, dir, archiveKeys)
+	a.store.db.SetMaxIdleConns(0)
+	var trusted, queryOnly int
+	if err := a.store.db.QueryRow("PRAGMA trusted_schema").Scan(&trusted); err != nil || trusted != 0 {
+		t.Fatalf("archive trusted_schema = %d, %v", trusted, err)
+	}
+	if err := a.store.db.QueryRow("PRAGMA query_only").Scan(&queryOnly); err != nil || queryOnly != 1 {
+		t.Fatalf("archive query_only = %d, %v", queryOnly, err)
+	}
+	if _, err := a.store.db.Exec("CREATE TABLE unexpected (n INTEGER)"); err == nil {
+		t.Fatal("archive accepted a write")
+	}
 	var tempStore int
 	if err := a.store.db.QueryRowContext(t.Context(), "PRAGMA temp_store").Scan(&tempStore); err != nil || tempStore != 2 {
 		t.Fatalf("expected in-memory temporary storage, got %d: %v", tempStore, err)

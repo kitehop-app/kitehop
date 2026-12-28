@@ -3,6 +3,7 @@ name: Android sample
 on:
   pull_request:
     paths:
+      - 'internal/store/**'
       - 'mobile/android/**'
       - 'mobile/core/**'
       - 'mobile/bind.sh'
@@ -30,6 +31,8 @@ jobs:
           test -d "$ANDROID_HOME/build-tools/36.0.0"
           test -s "$ANDROID_NDK_HOME/source.properties"
           gradle --version
+      - name: Test the Android SQLite driver on the host
+        run: go test -count=1 -tags kitehop_native_sqlite,sqlite_omit_load_extension ./internal/store ./internal/home ./mobile/core
       - name: Bind the Go core
         run: mobile/bind.sh android
       - name: Verify the Android app and instrumentation package
@@ -39,6 +42,7 @@ jobs:
           test -s "$apk"
           unzip -Z1 "$apk" > "$RUNNER_TEMP/contents.txt"
           grep -Fx 'lib/arm64-v8a/libgojni.so' "$RUNNER_TEMP/contents.txt"
+          grep -Fx 'assets/go-sqlite3-LICENSE.txt' "$RUNNER_TEMP/contents.txt"
           grep -Fx 'lib/x86_64/libgojni.so' "$RUNNER_TEMP/contents.txt"
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify "$apk"
           cp "$apk" "$RUNNER_TEMP/KiteHopSample.apk"
@@ -71,30 +75,7 @@ jobs:
           adb emu avd name | tr -d '\r' | grep -Fx KiteHopCheck
           adb install "$RUNNER_TEMP/KiteHopSample.apk"
           adb install mobile/android/build/outputs/apk/androidTest/debug/*.apk
-          if ! go test -tags kitehop_emulator -count=1 -timeout 3m -run '^TestAndroidEmulator' -v ./mobile/core; then
-            # Native crashes can terminate the process before the test can
-            # report a line number. Never print raw logs or stack arguments.
-            adb logcat -d -b crash -b main -v brief -s Go GoLog libc DEBUG AndroidRuntime | awk '
-              /SIGSYS|SYS_SECCOMP|disallowed system call/ { policy = 1 }
-              /libc[.]X(l?stat|open|access|unlink|readlink|fstat|fcntl)/ { fileOp = 1 }
-              /SIGSEGV/ { memory = 1 }
-              /SIGABRT/ { abortSignal = 1 }
-              /panic:|fatal error:/ { panicSeen = 1 }
-              /JNI DETECTED ERROR|UnsatisfiedLinkError/ { binding = 1 }
-              /modernc[.]org\/libc|modernc[.]org\/sqlite/ { sqlite = 1 }
-              /internal\/store/ { storage = 1 }
-              END {
-                if (policy) print "Android rejected a system call"
-                if (fileOp) print "File operation in stack trace"
-                if (memory) print "Native memory fault"
-                if (abortSignal) print "Native abort"
-                if (panicSeen) print "Runtime failure"
-                if (binding) print "Native binding error"
-                if (sqlite) print "SQLite library in stack trace"
-                if (storage) print "Store initialization in stack trace"
-              }'
-            exit 1
-          fi
+          go test -tags kitehop_emulator -count=1 -timeout 3m -run '^TestAndroidEmulator' -v ./mobile/core
       - name: Keep a short-lived debug APK for device testing
         if: github.event.repository.private && (github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository)
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

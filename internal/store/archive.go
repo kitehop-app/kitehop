@@ -77,11 +77,6 @@ func OpenArchive(ctx context.Context, dir string, keys keystore.Store) (*Archive
 	return a, nil
 }
 
-func connectArchive(path string) (*sql.DB, error) {
-	return sql.Open("sqlite", sqliteURL(path, "mode=ro&immutable=1&_pragma=temp_store(MEMORY)"+
-		"&_pragma=query_only(1)&_pragma=trusted_schema(OFF)"))
-}
-
 func (a *Archive) unlockArchive(ctx context.Context, keys keystore.Store) error {
 	s := a.store
 	var version int

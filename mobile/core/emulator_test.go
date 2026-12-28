@@ -44,13 +44,14 @@ func TestAndroidEmulator(t *testing.T) {
 			}
 		}
 	}()
+	finished := false
 	defer func() {
-		if t.Failed() {
+		if !finished {
 			cancel()
 		}
 		for range lines {
 		}
-		if err := cmd.Wait(); err != nil && !t.Failed() {
+		if err := cmd.Wait(); err != nil && finished {
 			t.Error("Android runner failed")
 		}
 	}()
@@ -103,6 +104,7 @@ func TestAndroidEmulator(t *testing.T) {
 				if scanner.Err() != nil || stage != "complete" || ctx.Err() != nil {
 					t.Fatalf("Android runner ended during %s (Android phase: %s)", stage, deviceStage)
 				}
+				finished = true
 				return
 			}
 			line = next
