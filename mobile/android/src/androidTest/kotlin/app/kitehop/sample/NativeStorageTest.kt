@@ -14,6 +14,10 @@ import java.util.UUID
 class NativeStorageTest : Instrumentation() {
     private var desktopPort: Int? = null
     private var stage = "configuration"
+        set(value) {
+            field = value
+            if (desktopPort != null) sendStatus(0, Bundle().apply { putString("khStage", value) })
+        }
 
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
@@ -43,6 +47,12 @@ class NativeStorageTest : Instrumentation() {
             }
         } catch (failure: Throwable) {
             // Never include exception messages, identifiers, prompts or payloads.
+            val site = failure.stackTrace.firstOrNull {
+                it.fileName == "NativeStorageTest.kt" || it.fileName == "SampleStateTest.kt"
+            }
+            if (site != null && site.lineNumber > 0) {
+                sendStatus(0, Bundle().apply { putInt("khFailureLine", site.lineNumber) })
+            }
             results.putString(REPORT_KEY_STREAMRESULT, "Device checks failed at $stage (${failure.javaClass.simpleName}).\n")
             finish(Activity.RESULT_CANCELED, results)
             return
@@ -108,6 +118,7 @@ class NativeStorageTest : Instrumentation() {
         check(vault.remove("second") == 1L)
         check(checkNotNull(credentials.listFiles()).isEmpty())
 
+        stage = "native reopen"
         fun reopen() = fixture.withDevice { Snapshot.parse(it.snapshot()) }
         val before = reopen()
         check(File(fixture.directory, "local/store.db").isFile)

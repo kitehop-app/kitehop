@@ -44,6 +44,7 @@ func TestAndroidEmulator(t *testing.T) {
 	const status = "INSTRUMENTATION_STATUS: "
 	var sent string
 	stage := "pair"
+	deviceStage := "launch"
 	lines := bufio.NewScanner(out)
 	for lines.Scan() {
 		line := strings.TrimSpace(lines.Text())
@@ -56,6 +57,8 @@ func TestAndroidEmulator(t *testing.T) {
 			peer.digits <- value
 			select {
 			case <-added:
+			case <-ctx.Done():
+				t.Fatal("pairing canceled or timed out")
 			case <-time.After(35 * time.Second):
 				t.Fatal("pairing did not finish")
 			}
@@ -98,7 +101,11 @@ func TestAndroidEmulator(t *testing.T) {
 				if time.Now().After(deadline) {
 					t.Fatal("Android reply did not match desktop history")
 				}
-				time.Sleep(50 * time.Millisecond)
+				select {
+				case <-ctx.Done():
+					t.Fatal("sync canceled or timed out")
+				case <-time.After(50 * time.Millisecond):
+				}
 			}
 			check(t, peer.Stop())
 			stage = "reopen"
@@ -107,16 +114,31 @@ func TestAndroidEmulator(t *testing.T) {
 				t.Fatal("unexpected offline verification")
 			}
 			stage = "finish"
+		case status + "khStage":
+			// Only report known test phases, never arbitrary device output.
+			switch value {
+			case "configuration", "sample state", "native storage", "native reopen",
+				"opening test device", "starting pairing", "pairing code", "desktop confirmation",
+				"authenticated desktop message", "sending reply", "desktop shutdown", "offline reopen":
+				deviceStage = value
+			default:
+				t.Fatal("unexpected Android phase")
+			}
+		case status + "khFailureLine":
+			if regexp.MustCompile(`^[1-9][0-9]{0,3}$`).MatchString(value) {
+				t.Fatalf("Android failed during %s at test line %s", deviceStage, value)
+			}
+			t.Fatal("Android reported a test failure")
 		default:
 			if strings.HasPrefix(line, "INSTRUMENTATION_CODE:") {
 				if stage != "finish" || line != "INSTRUMENTATION_CODE: -1" {
-					t.Fatalf("instrumentation failed during %s", stage)
+					t.Fatalf("instrumentation failed during %s (Android phase: %s)", stage, deviceStage)
 				}
 				stage = "complete"
 			}
 		}
 	}
 	if lines.Err() != nil || cmd.Wait() != nil || stage != "complete" {
-		t.Fatalf("Android runner ended during %s", stage)
+		t.Fatalf("Android runner ended during %s (Android phase: %s)", stage, deviceStage)
 	}
 }
