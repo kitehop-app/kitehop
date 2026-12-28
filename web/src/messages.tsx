@@ -6,7 +6,7 @@ import {useAPI, useLifetime} from './live'
 import {content, holderNames, type Status, type Message} from './api'
 import type {FileReport} from './feed'
 import {Modal} from './dialog'
-import {albumRows,nearby,format} from './formats'
+import {albumRows,nearby,attachmentView} from './formats'
 import {FileCard, FileLabel, fileError, Thumbnail, useFileActions} from './files'
 import {Language, useT, describe} from './language'
 import {Icon, Illustration} from './art'
@@ -106,19 +106,23 @@ export function History({active,items,status,archive,query,files,remove,notify,l
           const dateStart=!previous || day(m.time_ms)!==day(previous.time_ms)
           const grouped=!library&&previous&&nearby(previous,m)
           const file=files?.data?.files.get(m.id)
-          const ready=compactFiles&&!m.text&&m.file&&file?.complete&&!file.cleared
-          const album=ready && format(m.file!)==='image' && !!file?.size && file.size<=8*1024*1024
+          const view=compactFiles?attachmentView(m,file):'details'
+          const attachment=view==='details' && !!m.file
           const phone=/iphone|pixel|android|手机/i.test(sender)
           const detailButton=(item:Message)=><button className="icon details" title={t('File details','文件详情')+' · '+item.file} onClick={()=>showDetails(item.id)}><Icon name="more" size={17}/></button>
           const text = m.text || ''
           const long = text.length > 4096
           const open = expanded === row.key
+          const tools=!archive && <div className="tools">
+            {text && <button className="icon" title={t('Copy text','复制文字')} onClick={()=>void copy(text)}><Icon name="copy" size={16}/></button>}
+            {!status.removed && <button className="icon danger" title={t('Delete message','删除消息')} onClick={()=>remove(m)}><Icon name="trash" size={16}/></button>}
+          </div>
           return <article key={row.key} data-index={row.index} ref={virtual.measureElement} className={(own?'mine ':'')+(grouped?'grouped':'')} style={{transform:'translateY('+row.start+'px)'}}>
             {dateStart && <div className="day">{day(m.time_ms)===day(Date.now())?t('Today','今天'):dates.format(m.time_ms)}</div>}
             {!grouped&&<div className="meta">
               <span className={'sender '+(own?'self':phone?'phone':'remote')}><Icon name={own?'laptop':phone?'phone':'desktop'} size={15}/></span>
               <bdi title={sender}>{sender}{own&&t(' · You',' · 本机')}</bdi>{(m.author_removed || d?.removed) && t(' · removed',' · 已移除')}<time dateTime={new Date(m.time_ms).toISOString()}>{times.format(m.time_ms)}</time></div>}
-            {album ? <div className={'album count-'+messages.length}>
+            {view==='image' && <div className={'album count-'+messages.length}>
               {messages.map(item=><div className="file-card" data-id={item.id} data-state="ready" key={item.id}>
                 <button className="file-open" aria-pressed={active===item.id} title={t('Preview','预览')+' · '+item.file}
                   onClick={()=>preview?.(item)}>
@@ -128,21 +132,25 @@ export function History({active,items,status,archive,query,files,remove,notify,l
                 </button>
                 {detailButton(item)}
               </div>)}
-            </div> : <div className="line" title={grouped?times.format(m.time_ms):undefined}>
-              <div className={ready?'compact-file':m.file?'bubble attachment':'bubble'}>
-                {ready?<div className="file-card" data-id={m.id} data-state="ready">
+            </div>}
+            {view==='compact' && <div className="line" title={grouped?times.format(m.time_ms):undefined}>
+              <div className="compact-file">
+                <div className="file-card" data-id={m.id} data-state="ready">
                   <button className="file-open" aria-pressed={active===m.id} title={t('Preview','预览')+' · '+m.file} onClick={()=>preview?.(m)}>
                     <FileLabel name={m.file!} size={file?.size}/><Icon name={active===m.id?'eye':'next'} size={15}/>
                   </button>
                   {detailButton(m)}
-                </div>:m.file && <FileCard thumbnails={thumbnails} preview={preview} message={m} devices={names} report={files} actions={actions} readOnly={readOnly}/>}
+                </div>
+              </div>
+              {!text && tools}
+            </div>}
+            {(view==='details' || text) && <div className="line" title={grouped?times.format(m.time_ms):undefined}>
+              <div className={attachment?'bubble attachment':'bubble'}>
+                {attachment && <FileCard thumbnails={thumbnails} preview={preview} message={m} devices={names} report={files} actions={actions} readOnly={readOnly}/>}
                 {text && <span dir="auto">{long && !open ? text.slice(0,4096)+'…' : text}</span>}
                 {long && <button className="expand" onClick={()=>setExpanded(open?undefined:String(row.key))}>{open?t('Show less','收起'):t('Read more','展开全文')}</button>}
               </div>
-              {!archive && <div className="tools">
-                {text && <button className="icon" title={t('Copy text','复制文字')} onClick={()=>void copy(text)}><Icon name="copy" size={16}/></button>}
-                {!status.removed && <button className="icon danger" title={t('Delete message','删除消息')} onClick={()=>remove(m)}><Icon name="trash" size={16}/></button>}
-              </div>}
+              {tools}
             </div>}
           </article>
         })}

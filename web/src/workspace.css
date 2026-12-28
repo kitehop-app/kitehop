@@ -148,6 +148,7 @@ article.grouped { padding-top:2px }
 .album { width:min(88%,292px); height:146px; display:grid; gap:4px; grid-template-columns:1fr 1fr; grid-auto-rows:1fr; border-radius:14px; overflow:hidden }
 .mine .album { margin-left:auto }
 .album.count-1 { grid-template-columns:1fr; height:176px }
+.album + .line,.line + .line { margin-top:6px }
 .album.count-3 { grid-template-columns:2fr 1fr }
 .album.count-3 .file-card:first-child { grid-row:span 2 }
 .album .file-card { border-radius:6px; grid-template-rows:minmax(0,1fr) }
@@ -162,6 +163,10 @@ article.grouped { padding-top:2px }
 .file-card .details:not(:disabled):hover { color:white; background:#272832 }
 .file-card .file-open:is([aria-pressed=true],:focus-visible)::after { content:""; position:absolute; inset:0; box-shadow:inset 0 0 0 2px var(--accent); border-radius:inherit; pointer-events:none }
 .album .file-open:has(img) .fallback { visibility:hidden }
+.album.count-1:has(img) { width:fit-content; min-width:64px; max-width:min(88%,292px); height:auto; min-height:64px; grid-template-columns:minmax(0,1fr) }
+.album.count-1 .file-open:has(img) { display:flex; align-items:center; justify-content:center }
+.album.count-1 .file-open:has(img) .fallback { display:none }
+.album.count-1 .file-open img { position:static; display:block; width:auto; height:auto; max-width:100%; max-height:280px; object-fit:contain }
 .album .file-open:focus-visible { outline:none }
 .album .file-card:first-child { border-top-left-radius:14px }
 .album.count-1 .file-card { border-radius:14px }

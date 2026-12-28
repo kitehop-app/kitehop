@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import {albumRows,addPage,closePage,decode,extension,format,hexDump,imageMime,markdownLines,table} from './formats.ts'
+import {albumRows,attachmentView,addPage,closePage,decode,extension,format,hexDump,imageMime,markdownLines,table} from './formats.ts'
 
 test('tabs are distinct by file, retain per-file state and select a neighbour on close',()=>{
   const open=id=>({device:'d',id,name:'notes.pdf',size:128})
@@ -70,4 +70,20 @@ test('local consecutive photos keep message identity, order and history boundari
   assert.ok(albumRows(source,files).flat().every((item,index)=>item===source[index]))
   const midnight=new Date(2026,0,6).getTime()
   assert.deepEqual(groups([{...source[0],time_ms:midnight-1},{...source[1],time_ms:midnight}]),['0','1'])
+})
+
+test('captions keep images separate without adding file controls underneath',()=>{
+  const photo={id:'b',author:'a',time_ms:1000,file:'image.png',text:'Keep this caption'}
+  const local={complete:true,cleared:false,size:2200000}
+  const before={...photo,id:'a',text:''}, after={...before,id:'c'}
+  const items=[before,photo,after]
+  const files=new Map(items.map(m=>[m.id,local]))
+  assert.deepEqual(albumRows(items,files),[[before],[photo],[after]])
+  assert.deepEqual(items.map(m=>attachmentView(m,local)),['image','image','image'])
+  for(const size of [0,undefined,8388609]) assert.equal(attachmentView(photo,{...local,size}),'compact')
+  assert.equal(attachmentView(photo,{...local,complete:false}),'details')
+  assert.equal(attachmentView(photo,{...local,cleared:true}),'details')
+  assert.equal(attachmentView(photo,undefined),'details')
+  assert.equal(attachmentView({...photo,file:'note.pdf'},local),'details')
+  assert.equal(attachmentView({...before,file:'note.pdf'},local),'compact')
 })
