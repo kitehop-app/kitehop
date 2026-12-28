@@ -28,6 +28,7 @@ const (
 )
 
 var (
+	ErrOwnWrite    = errors.New("relay: clipboard change belongs to this receiver")
 	ErrUnavailable = errors.New("relay: no live route")
 	ErrBusy        = errors.New("relay: busy")
 	ErrInvalid     = errors.New("relay: invalid content")

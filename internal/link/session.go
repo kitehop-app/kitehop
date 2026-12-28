@@ -280,7 +280,12 @@ func (c *connection) serve() error {
 			m.mu.Unlock()
 			return wire.Membership
 		}
-		if c.conn.ConnectionState().NegotiatedProtocol == string(wire.SyncRelay) {
+		version := wire.Purpose(c.conn.ConnectionState().NegotiatedProtocol)
+		if version == wire.SyncClipboard {
+			c.clipboard = m.cfg.Clipboard.Attach(c.ctx)
+			defer c.clipboard.Close()
+		}
+		if version == wire.SyncRelay || version == wire.SyncClipboard {
 			c.relay = m.cfg.Relay.Attach(c.ctx, c.peer, s.sendClipboard)
 			defer c.relay.Close()
 		}
@@ -308,6 +313,7 @@ func (c *connection) serve() error {
 		if x.writing == nil && len(x.control) > 0 {
 			x.writeControl()
 		}
+		var ready <-chan struct{}
 		var send chan request
 		if x.stage == running && x.writing == nil {
 			if len(x.reports) > 0 {
@@ -318,6 +324,9 @@ func (c *connection) serve() error {
 				x.receipt = nil
 			} else {
 				send = s.send
+				if c.clipboard != nil {
+					ready = c.clipboard.Ready()
+				}
 			}
 		}
 		var out chan Event
@@ -351,6 +360,14 @@ func (c *connection) serve() error {
 			}
 			x.events[0] = Event{}
 			x.events = x.events[1:]
+		case <-ready:
+			// Take only when the writer is free and membership is current.
+			x.write(request{load: func() (*pb.Packet, error) {
+				if clip := c.clipboard.Next(); clip != nil {
+					return &pb.Packet{Body: &pb.Packet_Clipboard{Clipboard: clip}}, nil
+				}
+				return nil, nil
+			}})
 		case r := <-send:
 			if in != nil && r.packet != nil {
 				x.sent(r.packet)

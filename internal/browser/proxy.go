@@ -90,6 +90,10 @@ func splitScope(method, path string) (prefix, local string, catalog bool) {
 
 func (s *Server) proxy(w http.ResponseWriter, r *http.Request) {
 	scope, path, catalog := splitScope(r.Method, strings.TrimPrefix(r.URL.Path, "/api"))
+	if scope == "" && path == "/clipboard" && r.URL.RawQuery == "" && (r.Method == "GET" || r.Method == "POST") {
+		s.clipboardSetting(w, r)
+		return
+	}
 	if scope == "" && r.Method == "DELETE" && strings.HasPrefix(path, "/media/") && r.URL.RawQuery == "" {
 		s.revokeMedia(w, strings.TrimPrefix(path, "/media/"))
 		return
@@ -213,4 +217,27 @@ func (d immediate) Write(b []byte) (int, error) {
 		err = http.NewResponseController(d.w).Flush()
 	}
 	return n, err
+}
+
+// This window can change its own device's switch, never open a clipboard
+// stream or supply a payload. Reject duplicate fields and null values.
+func (s *Server) clipboardSetting(w http.ResponseWriter, r *http.Request) {
+	if r.Method == "POST" {
+		d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64))
+		start, _ := d.Token()
+		key, _ := d.Token()
+		value, _ := d.Token()
+		end, _ := d.Token()
+		on, ok := value.(bool)
+		if start != json.Delim('{') || key != "enabled" || !ok || end != json.Delim('}') || d.Decode(new(any)) != io.EOF {
+			fail(w, 400, "input")
+			return
+		}
+		if r.Context().Err() != nil || s.lifetime.Err() != nil || s.clipboard.Set(on) != nil {
+			fail(w, 503, "service")
+			return
+		}
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(s.clipboard.Status())
 }

@@ -18,6 +18,7 @@ import (
 	"github.com/kitehop-app/kitehop/internal/link"
 	"github.com/kitehop-app/kitehop/internal/node"
 	"github.com/kitehop-app/kitehop/internal/record"
+	"github.com/kitehop-app/kitehop/internal/relay"
 	"github.com/kitehop-app/kitehop/internal/wire"
 )
 
@@ -29,6 +30,7 @@ type Server struct {
 	done              <-chan struct{}
 	stop              func()
 	events            events
+	clipboard         *relay.Exchange
 	prefs             *preferences
 	old               oldUI
 	answers           sync.Map // one-use prompt ID -> chan string
@@ -56,6 +58,14 @@ func StartShared(ctx context.Context, cfg node.Config, version string, primary *
 	}
 	s.fallback = cfg.Keys != nil && cfg.Keys.IsFallback()
 	cfg.PairUI = &s.old
+	if primary == nil {
+		s.clipboard = new(relay.Exchange)
+		s.mux.HandleFunc("GET /clipboard-stream", s.streamClipboard)
+		s.mux.HandleFunc("POST /clipboard-copy", s.copyClipboard)
+	} else {
+		s.clipboard = primary.clipboard
+	}
+	cfg.Clipboard = s.clipboard
 	n, err := node.Start(ctx, cfg)
 	if err != nil {
 		stop()

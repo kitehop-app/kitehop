@@ -12,17 +12,18 @@ import (
 type Purpose string
 
 const (
-	Sync      Purpose = "kitehop/1.0/sync"
-	SyncRelay Purpose = "kitehop/1.1/sync"
-	File      Purpose = "kitehop/1.0/file"
-	Pair      Purpose = "kitehop/1.0/pair"
-	Result    Purpose = "kitehop/1.0/result"
+	Sync          Purpose = "kitehop/1.0/sync"
+	SyncClipboard Purpose = "kitehop/1.2/sync"
+	SyncRelay     Purpose = "kitehop/1.1/sync"
+	File          Purpose = "kitehop/1.0/file"
+	Pair          Purpose = "kitehop/1.0/pair"
+	Result        Purpose = "kitehop/1.0/result"
 )
 
 // Base is the connection slot. Versions of the same purpose compete
 // for one live session, while the stream retains the negotiated version.
 func (k Purpose) Base() Purpose {
-	if k == SyncRelay {
+	if k == SyncRelay || k == SyncClipboard {
 		return Sync
 	}
 	return k
@@ -63,16 +64,27 @@ func Validate(k Purpose, p *pb.Packet) error {
 		return Protocol
 	}
 	if clip, ok := p.GetBody().(*pb.Packet_Clipboard); ok {
-		if k != SyncRelay || clip.Clipboard.GetSequence() == 0 {
+		if (k != SyncRelay && k != SyncClipboard) || clip.Clipboard.GetSequence() == 0 {
 			return Protocol
 		}
 		c := clip.Clipboard
+		if c.Kind == pb.Clipboard_COPY_TEXT || c.Kind == pb.Clipboard_COPY_PNG {
+			if k != SyncClipboard || c.Target == 0 || c.Event == 0 {
+				return Protocol
+			}
+		} else if c.Target != 0 || c.Event != 0 {
+			return Protocol
+		}
 		switch c.Kind {
-		case pb.Clipboard_TEXT, pb.Clipboard_PNG:
+		case pb.Clipboard_ENABLE, pb.Clipboard_DISABLE:
+			if k != SyncClipboard || len(c.Data) != 0 {
+				return Protocol
+			}
+		case pb.Clipboard_TEXT, pb.Clipboard_PNG, pb.Clipboard_COPY_TEXT, pb.Clipboard_COPY_PNG:
 			if len(c.Data) == 0 {
 				return Protocol
 			}
-			if len(c.Data) > MaxClipboardPNG || c.Kind == pb.Clipboard_TEXT && len(c.Data) > MaxClipboardText {
+			if len(c.Data) > MaxClipboardPNG || (c.Kind == pb.Clipboard_TEXT || c.Kind == pb.Clipboard_COPY_TEXT) && len(c.Data) > MaxClipboardText {
 				return Limit
 			}
 		case pb.Clipboard_STORED, pb.Clipboard_BUSY, pb.Clipboard_INVALID:
