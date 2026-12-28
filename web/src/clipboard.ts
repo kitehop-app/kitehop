@@ -23,10 +23,13 @@ export function packText(text:string){
   if(text.length>maxText)throw Error('relay_large')
   return pack('text',new TextEncoder().encode(text))
 }
-export async function packImage(image:Blob){
+export async function packImage(image:Blob,signal?:AbortSignal){
+  signal?.throwIfAborted()
   if(image.size>maxPng)throw Error('relay_large')
   if(image.type!=='image/png')throw Error('relay_invalid')
-  return pack('png',new Uint8Array(await image.arrayBuffer()))
+  const bytes=await image.arrayBuffer()
+  signal?.throwIfAborted()
+  return pack('png',new Uint8Array(bytes))
 }
 
 // Called only by a click in the send dialog. Neither polling nor a paste
@@ -37,23 +40,37 @@ export async function readClipboard(signal?:AbortSignal){
     const items=await navigator.clipboard.read()
     signal?.throwIfAborted()
     for(const item of items){
-      if(item.types.includes('image/png'))return packImage(await item.getType('image/png'))
+      if(item.types.includes('image/png'))return packImage(await item.getType('image/png'),signal)
       if(item.types.includes('text/plain')){
         const blob=await item.getType('text/plain')
+        signal?.throwIfAborted()
         if(blob.size>maxText)throw Error('relay_large')
-        return packText(await blob.text())
+        const text=await blob.text()
+        signal?.throwIfAborted()
+        return packText(text)
       }
     }
     throw Error('relay_invalid')
   }
-  if(navigator.clipboard?.readText)return packText(await navigator.clipboard.readText())
+  if(navigator.clipboard?.readText){
+    const text=await navigator.clipboard.readText()
+    signal?.throwIfAborted()
+    return packText(text)
+  }
   throw Error('relay_clipboard')
 }
 
 // The paste event's DataTransfer is only readable during dispatch.
-export async function fromPaste(data:DataTransfer):Promise<Clip>{
-  const file=data.files[0]??Array.from(data.items).find(i=>i.kind==='file')?.getAsFile()
-  if(file)return packImage(file)
+export async function fromPaste(data:DataTransfer,signal?:AbortSignal):Promise<Clip>{
+  if(data.files.length>1)throw Error('relay_invalid')
+  if(data.files.length===1)return packImage(data.files[0],signal)
+  // Some WebViews expose several representations but no FileList.
+  const files=Array.from(data.items).filter(i=>i.kind==='file')
+  if(files.length){
+    const png=files.map(i=>i.getAsFile()).filter(f=>f?.type==='image/png')
+    if(png.length!==1||!png[0])throw Error('relay_invalid')
+    return packImage(png[0],signal)
+  }
   return packText(data.getData('text/plain'))
 }
 

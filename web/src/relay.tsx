@@ -50,7 +50,7 @@ export function Relay({notify}:{notify:(s:string)=>void}){
   const [version,refresh]=useState(0)
   const [selection,select]=useState('')
   const [outgoing,stage]=useState<string|{clip:Clip,value:Blob}>('')
-  const [reading,setReading]=useState(false)
+  const [reading,setReading]=useState<'read'|'paste'>()
   const read=useRef<AbortController|null>(null)
   const input=useRef<HTMLTextAreaElement>(null)
   const [incoming,take]=useState<{value:Value,expires:number}>()
@@ -60,7 +60,11 @@ export function Relay({notify}:{notify:(s:string)=>void}){
   const [error,setError]=useState<unknown>()
   const life=useLifetime()
   const imageDraft=typeof outgoing!=='string'
-  useEffect(()=>{if(open&&!incoming&&!imageDraft)input.current?.focus()},[open,incoming,imageDraft])
+  useEffect(()=>{
+    if(!open||busy)return
+    const focus=incoming||imageDraft?panel.current:input.current
+    focus?.focus({preventScroll:true})
+  },[open,busy,incoming,imageDraft])
   useLayoutEffect(()=>()=>read.current?.abort(),[])
   useEffect(()=>{
     const ctl=new AbortController()
@@ -122,7 +126,7 @@ export function Relay({notify}:{notify:(s:string)=>void}){
   function cancelRead(){
     read.current?.abort()
     read.current=null
-    setReading(false)
+    setReading(undefined)
   }
   function clear(){
     cancelRead()
@@ -130,27 +134,28 @@ export function Relay({notify}:{notify:(s:string)=>void}){
     setError(undefined)
     input.current?.focus()
   }
-  async function prepare(get:(signal:AbortSignal)=>Promise<Clip>){
+  async function prepare(data?:DataTransfer){
     if(pending.current||life.current?.aborted)return
     cancelRead()
     const ctl=read.current=new AbortController()
     const {signal}=ctl
-    setReading(true)
+    setReading(data?'paste':'read')
+    const failure=data?'relay_invalid':'relay_clipboard'
     setError(undefined)
     const timeout=window.setTimeout(()=>{
       cancelRead()
-      setError(Error('relay_clipboard'))
+      setError(Error(failure))
       input.current?.focus()
     },8000)
     signal.addEventListener('abort',()=>clearTimeout(timeout),{once:true})
     try{
-      const clip=await get(signal)
+      const clip=await (data?fromPaste(data,signal):readClipboard(signal))
       if(signal.aborted)return
       const value=await contents(clip).catch(()=>{throw Error('relay_invalid')})
       if(!signal.aborted)stage(typeof value==='string'?value:{clip,value})
     }catch(err){
       if(!signal.aborted){
-        setError(err instanceof Error&&['relay_large','relay_invalid'].includes(err.message)?err:Error('relay_clipboard'))
+        setError(err instanceof Error&&['relay_large','relay_invalid'].includes(err.message)?err:Error(failure))
         input.current?.focus()
       }
     }finally{
@@ -214,7 +219,7 @@ export function Relay({notify}:{notify:(s:string)=>void}){
         return
       }
       e.preventDefault()
-      void prepare(()=>fromPaste(data))
+      void prepare(data)
     }
     document.addEventListener('paste',paste)
     return ()=>document.removeEventListener('paste',paste)
@@ -242,14 +247,14 @@ export function Relay({notify}:{notify:(s:string)=>void}){
             <div className="relay-source-bar">
               <strong>{t('Content','接力内容')}</strong>
               {outgoing?<button type="button" disabled={busy} onClick={clear}>{t('Clear','清空')}</button>:
-                <button type="button" className="relay-read" disabled={busy||reading} onClick={()=>{input.current?.focus();void prepare(readClipboard)}}>
-                  <Icon name="copy" size={16}/>{reading?t('Reading…','正在读取…'):t('Read clipboard','读取剪贴板')}
+                <button type="button" className="relay-read" disabled={busy||!!reading} onClick={()=>{input.current?.focus();void prepare()}}>
+                  <Icon name="copy" size={16}/>{reading==='paste'?t('Preparing…','正在准备…'):reading?t('Reading…','正在读取…'):t('Read clipboard','读取剪贴板')}
                 </button>}
             </div>
             {typeof outgoing==='string'?<textarea aria-label={hint} placeholder={hint+'  '+shortcut}
               ref={input} disabled={busy} rows={3} value={outgoing} dir="auto" spellCheck={false} autoComplete="off"
               onChange={e=>edit(e.target.value)}/>:<ClipPreview value={outgoing.value}/>}
-            {reading&&<small role="status">{t('You can also paste now with ','也可以直接按 ')+shortcut+t('.',' 粘贴。')}</small>}
+            {reading==='read'&&<small role="status">{t('You can also paste now with ','也可以直接按 ')+shortcut+t('.',' 粘贴。')}</small>}
           </div>
           {warning}
           <h3>{t('Send to','发送到')}</h3>
@@ -261,7 +266,7 @@ export function Relay({notify}:{notify:(s:string)=>void}){
           </div>
           {!options.length&&<p>{t('No compatible devices connected.','暂时没有已连接且支持接力的设备。')}</p>}
           <footer><small>{t('Expires in 1 minute · No chat history','1 分钟后过期 · 不写入聊天记录')}</small>
-            <button className="button primary" disabled={!selected||!outgoing||busy||reading} onClick={send}>{t('Send once','发送一次')}</button></footer>
+            <button className="button primary" disabled={!selected||!outgoing||busy||!!reading} onClick={send}>{t('Send once','发送一次')}</button></footer>
         </>}
         {incoming&&warning}
       </div>

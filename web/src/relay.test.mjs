@@ -33,7 +33,11 @@ test('pasting snapshots the event without reading the system clipboard',async()=
   text=''
   assert.equal(await contents(await staged),'来自另一台电脑')
   const file=new Blob([Uint8Array.of(1,2,3)],{type:'image/png'})
-  const image=await fromPaste({files:[],items:[{kind:'file',getAsFile:()=>file}]})
+  const png={kind:'file',getAsFile:()=>file}
+  const image=await fromPaste({files:[],items:[{kind:'file',getAsFile:()=>null},
+    {kind:'file',getAsFile:()=>new Blob([],{type:'image/tiff'})},png]})
+  await assert.rejects(fromPaste({files:[],items:[png,png]}),/relay_invalid/)
+  await assert.rejects(fromPaste({files:[file,file]}),/relay_invalid/)
   assert.deepEqual(image,{kind:'png',data:'AQID'})
   await assert.rejects(fromPaste({files:[new Blob([],{type:'application/pdf'})]}),/relay_invalid/)
 })
@@ -50,4 +54,22 @@ test('a late permission reply cannot read an abandoned clipboard item',async t=>
   resolve([{types:['text/plain'],getType:async()=>{accessed=true;return new Blob(['late'])}}])
   await assert.rejects(read,{name:'AbortError'})
   assert.equal(accessed,false)
+})
+
+test('cancellation stops processing late text and image representations',async t=>{
+  const old=Object.getOwnPropertyDescriptor(navigator,'clipboard')
+  t.after(()=>{if(old)Object.defineProperty(navigator,'clipboard',old);else delete navigator.clipboard})
+  for(const type of ['fallback','text/plain','image/png']){
+    const ctl=new AbortController()
+    let decoded=false
+    const clipboard=type==='fallback'?{readText:async()=>{ctl.abort();return 'late'}}:{
+      read:async()=>[{types:[type],getType:async()=>{
+        ctl.abort()
+        return {type,size:1,text:async()=>{decoded=true;return 'late'},arrayBuffer:async()=>{decoded=true;return new ArrayBuffer(1)}}
+      }}],
+    }
+    Object.defineProperty(navigator,'clipboard',{configurable:true,value:clipboard})
+    await assert.rejects(readClipboard(ctl.signal),{name:'AbortError'})
+    assert.equal(decoded,false)
+  }
 })
