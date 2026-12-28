@@ -300,6 +300,13 @@ func (x *exchange) receive(p *pb.Packet, size int) error {
 			x.reportPackets++
 			x.reportBytes += size
 		}
+		if clip.Kind >= pb.Clipboard_ENABLE {
+			if x.clipboard == nil {
+				return wire.Protocol
+			}
+			x.clipboard.Receive(clip)
+			return nil
+		}
 		reply, err := x.relay.Receive(clip)
 		if reply != nil {
 			// One outstanding offer per direction. A newer offer can

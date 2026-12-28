@@ -88,7 +88,7 @@ message Packet {
   }
 }
 
-// Only on a negotiated 1.1 sync stream. Offers use strictly increasing
+// On sync 1.1 or later, manual offers use strictly increasing
 // sequence numbers per direction. A receipt refers to the other direction.
 message Clipboard {
   enum Kind {
@@ -98,10 +98,19 @@ message Clipboard {
     STORED = 3; // in memory only, not copied to the system clipboard
     BUSY = 4;
     INVALID = 5;
+    // Sync 1.2 only. A new enablement grants a fresh per-route nonce.
+    ENABLE = 6;
+    DISABLE = 7;
+    COPY_TEXT = 8;
+    COPY_PNG = 9;
   }
   uint64 sequence = 1;
   Kind kind = 2;
   bytes data = 3;
+  // Live copies use sequence as a logical timestamp. The random event
+  // breaks ties and identifies a single copy across multiple paths.
+  fixed64 target = 4;
+  fixed64 event = 5;
 }
 
 // The existing device signals a code match before the new device may confirm.

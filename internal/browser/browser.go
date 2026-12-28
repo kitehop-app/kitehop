@@ -19,6 +19,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/kitehop-app/kitehop/internal/clipboard"
 	"github.com/kitehop-app/kitehop/internal/home"
 )
 
@@ -40,6 +41,7 @@ type Server struct {
 	documents    chan struct{}
 	choose       SaveDialog
 	saving       atomic.Bool
+	clipboard    *clipboard.Controller
 	capture      *CaptureBridge
 	shot         *captureSession
 }
@@ -64,6 +66,10 @@ func StartWithSave(ctx context.Context, dir string, assets fs.FS, choose SaveDia
 }
 
 func StartWithCapture(ctx context.Context, dir string, assets fs.FS, choose SaveDialog, capture *CaptureBridge) (*Server, error) {
+	return StartDesktop(ctx, dir, assets, choose, capture, nil)
+}
+
+func StartDesktop(ctx context.Context, dir string, assets fs.FS, choose SaveDialog, capture *CaptureBridge, controller *clipboard.Controller) (*Server, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -83,8 +89,8 @@ func StartWithCapture(ctx context.Context, dir string, assets fs.FS, choose Save
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	s := &Server{
-		capture: capture,
-		choose:  choose, tickets: make(map[string]download),
+		capture: capture, clipboard: controller,
+		choose: choose, tickets: make(map[string]download),
 		media: make(map[string]*mediaTicket), lifetime: ctx, documents: make(chan struct{}, 2), host: ln.Addr().String(), token: rand.Text(), cookie: "kitehop-" + rand.Text(),
 		expires: time.Now().Add(time.Minute), assets: assets, transport: LocalTransport(dir),
 		stop: cancel, done: make(chan struct{}),

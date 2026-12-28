@@ -45,7 +45,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if rest, ok := strings.CutPrefix(p, "/chats/"); ok {
 		var suffix string
 		id, suffix, _ = strings.Cut(rest, "/")
-		if !validID(id) || suffix == "stop" || suffix == "chats" || strings.HasPrefix(suffix, "chats/") {
+		if !validID(id) || suffix == "stop" || strings.HasPrefix(suffix, "clipboard-") || suffix == "chats" || strings.HasPrefix(suffix, "chats/") {
 			fail(w, "not_found")
 			return
 		}
@@ -105,7 +105,7 @@ func (s *Server) acquire(id, p string, write bool) (*service, [][32]byte, string
 		return nil, nil, "busy"
 	}
 	if id == "" {
-		if write && len(s.active) > 1 && p != "/preferences" && p != "/stop" {
+		if write && len(s.active) > 1 && p != "/preferences" && p != "/clipboard-copy" && p != "/stop" {
 			return nil, nil, "chat_required"
 		}
 		id = s.catalog.Entries[0].ID

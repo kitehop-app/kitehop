@@ -62,6 +62,9 @@ func (m *Manager) tlsConfig(purpose wire.Purpose) *tls.Config {
 		cfg.NextProtos = []string{string(purpose)}
 		if purpose == wire.Sync && m.cfg.Relay != nil {
 			cfg.NextProtos = []string{string(wire.SyncRelay), string(wire.Sync)}
+			if m.cfg.Clipboard != nil {
+				cfg.NextProtos = append([]string{string(wire.SyncClipboard)}, cfg.NextProtos...)
+			}
 		}
 	} else {
 		cfg.ClientAuth = tls.RequireAnyClientCert
@@ -70,6 +73,9 @@ func (m *Manager) tlsConfig(purpose wire.Purpose) *tls.Config {
 		cfg.NextProtos = []string{string(wire.Sync), string(wire.File), string(wire.Pair), string(wire.Result)}
 		if m.cfg.Relay != nil {
 			cfg.NextProtos = append([]string{string(wire.SyncRelay)}, cfg.NextProtos...)
+			if m.cfg.Clipboard != nil {
+				cfg.NextProtos = append([]string{string(wire.SyncClipboard)}, cfg.NextProtos...)
+			}
 		}
 		cfg.GetConfigForClient = func(hello *tls.ClientHelloInfo) (*tls.Config, error) {
 			var purpose string
