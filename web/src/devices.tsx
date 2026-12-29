@@ -1,4 +1,4 @@
-import {useState} from 'react'
+import {useState,type ReactNode} from 'react'
 import {canPair,holderNames,type Device,type Status} from './api'
 import {Icon} from './art'
 import {ChatIcon,chatName,useChats} from './chats'
@@ -12,8 +12,8 @@ export function directory(status?:Status,selected?:string){
 }
 
 type Book = ReturnType<typeof directory>
-export function DeviceSidebar({book,status,choose,pair,drawer,error,retry}:{
-  drawer:boolean,error:unknown,retry:()=>void,
+export function DeviceSidebar({book,status,choose,pair,drawer,error,retry,restores}:{
+  drawer:boolean,error:unknown,retry:()=>void,restores:ReactNode,
   book:Book,status?:Status,choose:(id:string)=>void,pair:()=>void
 }){
   const t=useT()
@@ -38,6 +38,7 @@ export function DeviceSidebar({book,status,choose,pair,drawer,error,retry}:{
       <p>{describe(error,t)}</p><button className="button" onClick={retry}>{t('Retry','重试')}</button>
     </div>:!status&&<p className="center" role="status">{t('Loading…','加载中…')}</p>)}
     <div className="chat-list device-entries">
+      {restores}
       {available.map(d=>{
         const name=book.names.get(d.id)||d.name
         const state=d.removed?t('Removed','已移除'):d.id===status?.id?t('This computer','这台电脑'):d.online?t('Online','在线'):t('Offline','离线')

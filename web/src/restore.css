@@ -1,0 +1,28 @@
+.device-entries .restore-link { background:var(--wash); color:var(--accent); flex:none }
+.restore-link .restore-id { font-size:12px; color:var(--ink) }
+.restore-link .restore-id bdi { white-space:nowrap; text-overflow:ellipsis; overflow:hidden }
+dialog:has(.restore-panel) { width:min(490px,calc(100vw - 26px)); max-height:92dvh }
+.restore-panel p { margin-top:8px; font-size:13px; line-height:1.55 }
+.restore-panel footer { margin-top:20px }
+.restore-panel h3,.restore-panel legend { padding:0; margin:0; font-size:14px; font-weight:600; line-height:1.45 }
+.restore-panel h3 { margin-top:18px; color:var(--accent) }
+.restore-new,.restore-old,.restore-id,.restore-panel label { display:flex; gap:9px; align-items:center; min-width:0 }
+.restore-new,.restore-old { font-size:13px; color:var(--muted); margin-top:13px; flex-wrap:wrap }
+.restore-new { padding-bottom:13px; border-bottom:1px solid var(--hair) }
+.restore-new svg { color:var(--accent) }
+.restore-id { flex:1; flex-wrap:wrap; row-gap:2px }
+.restore-panel bdi { color:var(--ink); overflow-wrap:anywhere; font-weight:530 }
+.restore-id code,.restore-panel code { font-size:12px; color:var(--muted); overflow-wrap:anywhere; direction:ltr; unicode-bidi:isolate }
+.restore-panel fieldset { margin:18px 0 0; padding:0; border:0; min-width:0 }
+.restore-panel label { padding:10px 12px; margin-top:7px; color:var(--ink); font-size:14px; background:var(--panel); border:1px solid transparent; border-radius:11px; cursor:pointer }
+.restore-panel label:has(:checked) { border-color:var(--accent) }
+.restore-panel label:has(:disabled) { cursor:default; opacity:.62 }
+.restore-panel label:has(:focus-visible) { outline:2px solid var(--accent); outline-offset:2px }
+.restore-panel label input { width:16px; height:16px; flex:none; margin:0; padding:0; accent-color:var(--accent) }
+.restore-state { margin-top:9px; display:grid; grid-template-columns:1fr auto; align-items:center; padding:9px 12px; background:var(--panel); border-radius:10px; gap:3px 9px }
+.restore-state span { font-size:13px; color:var(--muted) }
+.restore-state small { grid-column:1 / -1; color:var(--warn) }
+@media(max-width:430px) {
+  .restore-panel footer .button { flex:1; padding-inline:8px }
+  .restore-new .restore-id,.restore-old .restore-id { flex-basis:100% }
+}

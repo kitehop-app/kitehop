@@ -131,7 +131,11 @@ func (s *Server) notices(owner, peer string, sent map[string]string) ([]*pb.Chat
 		if !grouped || !current(app.Node(), deviceString(app.DeviceID())) {
 			continue
 		}
-		if slices.Contains(c.Invites, peer) {
+		restoring, blocked := s.restoreOffer(c, peer)
+		if blocked != "" {
+			continue
+		}
+		if restoring || slices.Contains(c.Invites, peer) {
 			if canceled(c, app.Node().Devices(), peer) {
 				continue
 			}
@@ -167,6 +171,10 @@ func (s *Server) lookupBinding(binding node.ID) int {
 func (s *Server) handleInvitation(ctx context.Context, owner, peer, host string, p *pb.ChatControl) *pb.ChatControl {
 	// Never wait behind shutdown, a user pairing prompt, or retirement on a
 	// connection worker. Each outstanding offer retries independently.
+	if !s.beginControl() {
+		return nil
+	}
+	defer s.endControl()
 	if !s.joining.TryLock() {
 		return nil
 	}
@@ -200,7 +208,7 @@ func (s *Server) handleInvitation(ctx context.Context, owner, peer, host string,
 	if closed {
 		// An ACCEPT may still be in flight. Release only the exact
 		// uncommitted candidate on the original authenticated connection.
-		if p.Step == pb.ChatControl_ACCEPT && d.Owner == owner && slices.Contains(d.Targets, peer) {
+		if p.Step == pb.ChatControl_ACCEPT && d.Owner == owner && (slices.Contains(d.Targets, peer) || slices.Contains(d.Withdrawals, peer)) {
 			old, _ := hex.DecodeString(d.Local)
 			return &pb.ChatControl{Step: pb.ChatControl_WITHDRAWN, Binding: p.Binding, Sender: old, Port: 1, Candidate: p.Sender}
 		}
@@ -258,7 +266,16 @@ func (s *Server) handleInvitation(ctx context.Context, owner, peer, host string,
 		if c.Incoming != nil {
 			return nil
 		}
-		if canceled(c, n.Devices(), peer) || withdrawn(n, deviceString(n.ID())) || (!slices.Contains(c.Invites, peer) && c.Peers[sender] != peer) {
+		restoring, blocked := s.restoreOffer(c, peer)
+		if blocked == oldOnline || blocked == newOffline {
+			return nil
+		}
+		// Definitive revocation must release an uncommitted recipient slot.
+		// An in-flight grant which is already current must not be retracted.
+		if blocked != "" && current(n, sender) {
+			return nil
+		}
+		if blocked != "" || canceled(c, n.Devices(), peer) || withdrawn(n, deviceString(n.ID())) || (!restoring && !slices.Contains(c.Invites, peer) && (c.Peers[sender] != peer || !current(n, sender))) {
 			reply := signalFor(n, binding, pb.ChatControl_WITHDRAWN)
 			reply.Candidate = p.Sender
 			return reply
@@ -285,6 +302,11 @@ func (s *Server) handleInvitation(ctx context.Context, owner, peer, host string,
 		for _, d := range s.primary.Node().Devices() {
 			if deviceString(d.ID) == peer {
 				name = d.Name
+			}
+		}
+		if restoring {
+			if _, blocked := s.restoreOffer(c, peer); blocked != "" {
+				return nil
 			}
 		}
 		g, rows, err := n.Grant(ctx, binding, p.Spki, name)
@@ -329,6 +351,7 @@ func (s *Server) handleInvitation(ctx context.Context, owner, peer, host string,
 			return nil
 		}
 		updated := false
+		ordinary := slices.Contains(c.Invites, peer)
 		if pos := slices.Index(c.Invites, peer); pos >= 0 {
 			c.Invites = slices.Delete(slices.Clone(c.Invites), pos, pos+1)
 			updated = true
@@ -342,6 +365,9 @@ func (s *Server) handleInvitation(ctx context.Context, owner, peer, host string,
 			if _, err := s.update(ctx, i, c); err != nil {
 				return nil
 			}
+		}
+		if !ordinary {
+			s.restoreReady(ctx, c, peer, sender)
 		}
 		service.remember(sender, address)
 	}

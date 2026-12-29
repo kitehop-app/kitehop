@@ -1,10 +1,15 @@
 package chats
 
 import (
+	"context"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/kitehop-app/kitehop/internal/api"
 	"github.com/kitehop-app/kitehop/internal/node"
@@ -145,5 +150,84 @@ func TestDepartureReceiptScopeAndWire(t *testing.T) {
 		if s.catalog.Departures[deviceString(b)].Signer != group.Device || s.lookupBinding(b) >= 0 {
 			t.Fatal("lost durable receipt")
 		}
+	}
+}
+
+// Hold the first cancellation check inside a real address update. The
+// directory already contains the final members, but this frame is still live.
+type heldAddress struct {
+	context.Context
+	hold func()
+}
+
+func (h heldAddress) Err() error {
+	h.hold()
+	return h.Context.Err()
+}
+
+type observedRequest struct {
+	context.Context
+	observe func()
+}
+
+func (r observedRequest) Done() <-chan struct{} {
+	r.observe()
+	return r.Context.Done()
+}
+
+func TestLeaveDuringAddressUpdate(t *testing.T) {
+	cfg := config(t)
+	h, peer := start(t, cfg), start(t, config(t))
+	request(t, h, "POST", "/init", "{}", "")
+	pairForRestore(t, h, peer, "all")
+	owner, other := deviceString(h.primary.DeviceID()), deviceString(peer.primary.DeviceID())
+	chat := call[Chat](t, h, "POST", "/chats", `{"name":"Address","devices":["`+other+`"]}`)
+	waitRestore(t, "room joined", func() bool { return slices.Contains(list(t, h)[1].Members, other) })
+	binding, _, _ := h.active[chat.ID].app.PairContext()
+	packet := signalFor(peer.active[list(t, peer)[1].ID].app.Node(), binding, pb.ChatControl_ADDRESS)
+	// Isolate delivery from other network callbacks for this interleaving.
+	if err := peer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.Close(); err != nil {
+		t.Fatal(err)
+	}
+	h = start(t, cfg)
+	entered, release, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	resume := sync.OnceFunc(func() { close(release) })
+	defer resume()
+	held := heldAddress{t.Context(), sync.OnceFunc(func() { close(entered); <-release })}
+	go func() { defer close(done); h.handleInvitation(held, owner, other, "127.0.0.1", packet) }()
+	select {
+	case <-entered:
+	case <-done:
+		t.Fatal("address update failed to enter")
+	case <-time.After(5 * time.Second):
+		t.Fatal("address update stalled")
+	}
+	if !slices.Contains(list(t, h)[1].Members, other) {
+		t.Fatal("member not visible")
+	}
+	blocked := make(chan struct{})
+	ctx := observedRequest{t.Context(), sync.OnceFunc(func() { close(blocked) })}
+	req := httptest.NewRequestWithContext(ctx, "POST", "/chats/"+chat.ID+"/leave", strings.NewReader(confirm(chat)))
+	result := httptest.NewRecorder()
+	finished := make(chan struct{})
+	go func() { defer close(finished); h.ServeHTTP(result, req) }()
+	select {
+	case <-blocked:
+	case <-finished:
+		t.Fatalf("background address update rejected leave: %d %s", result.Code, result.Body.String())
+	case <-time.After(5 * time.Second):
+		t.Fatal("leave did not wait on its request context")
+	}
+	resume()
+	select {
+	case <-finished:
+	case <-time.After(5 * time.Second):
+		t.Fatal("leave did not resume after address update")
+	}
+	if result.Code != 200 || len(list(t, h)) != 1 {
+		t.Fatal("leave failed", result.Code)
 	}
 }

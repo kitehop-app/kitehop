@@ -93,6 +93,8 @@ message Packet {
     Clipboard clipboard = 19;
     ChatControl chat = 20;
   }
+  // Only valid alongside pair_confirm after the inviter advertises support.
+  bool request_restore = 21;
 }
 
 // Only on a negotiated primary sync connection. Invitations are direct.
@@ -160,7 +162,9 @@ message Clipboard {
 }
 
 // The existing device signals a code match before the new device may confirm.
-message PairMatched {}
+message PairMatched {
+  bool can_restore = 1;
+}
 
 enum ErrorCode {
   ERROR_NONE = 0;

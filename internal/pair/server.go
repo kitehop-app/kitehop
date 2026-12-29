@@ -182,7 +182,10 @@ func (o *Server) Pair(parent context.Context, s *link.Session) error {
 	if displayErr != nil {
 		return wire.PairFailed
 	}
-	if err := s.Send(&pb.Packet{Body: &pb.Packet_PairMatched{PairMatched: &pb.PairMatched{}}}); err != nil {
+	handler, supports := o.ui.(interface{ CanRestore() bool })
+	canRestore := supports && handler.CanRestore()
+	matched := &pb.PairMatched{CanRestore: canRestore}
+	if err := s.Send(&pb.Packet{Body: &pb.Packet_PairMatched{PairMatched: matched}}); err != nil {
 		return err
 	}
 	p, err = receive(ctx, s)
@@ -190,7 +193,7 @@ func (o *Server) Pair(parent context.Context, s *link.Session) error {
 		return err
 	}
 	name := p.GetPairConfirm()
-	if name == "" {
+	if name == "" || (p.GetRequestRestore() && !canRestore) {
 		return wire.Protocol
 	}
 	if err := o.h.Commit(ctx, s, a.key, name, a.future); err != nil {
@@ -203,7 +206,11 @@ func (o *Server) Pair(parent context.Context, s *link.Session) error {
 	a.committed = true
 	o.until = time.Time{}
 	o.mu.Unlock()
-	o.ui.Result(Outcome{Status: Added, Name: name})
+	out := Outcome{Status: Added, Name: name}
+	if p.GetRequestRestore() {
+		out.Restore, out.Inviter, out.AddedID = true, a.key.OldID, a.key.NewID
+	}
+	o.ui.Result(out)
 	return o.answer(parent, s, a.key)
 }
 

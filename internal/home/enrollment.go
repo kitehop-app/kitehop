@@ -21,6 +21,7 @@ type Pending struct {
 	Attempt
 	Address string
 	Context [32]byte
+	Restore bool `json:",omitempty"`
 }
 
 func (h *Home) Pending() (Pending, bool) {

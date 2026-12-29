@@ -61,6 +61,7 @@ export interface FileListResponse {
 export interface Packet {
   type: string
   id?: string
+  restore?: boolean
   message?: Message
   prompt?: string
   code?: string
@@ -273,6 +274,86 @@ export async function endChat(chat:Chat, action:ChatAction, signal:AbortSignal) 
 function validDevice(id:unknown) {
   return typeof id==='string'&&/^[a-f0-9]{64}$/.test(id)
 }
+
+export function restoreNotice(packet:Packet) {
+  if(packet.type!=='added'||packet.restore!==true)return
+  return !packet.error&&packet.id&&validDevice(packet.id)?{replacement:packet.id}:{replacement:'',error:packet.error||'service'}
+}
+
+interface RestoreChat {id:string,name?:string}
+type Progress='waiting'|'complete'|'attention'
+export interface RestoreRequest {
+  replacement:string
+  state:'choose'|Progress
+  previous?:string
+  reason?:string
+  options?:{device:string,chats?:RestoreChat[]}[]
+  chats?:(RestoreChat&{state:Progress,reason?:string})[]
+}
+
+export async function listRestores(base:Chat,signal:AbortSignal){
+  if(!isChat(base)||!base.primary)throw Error('input')
+  const result=await client(base.id).get<{requests?:RestoreRequest[]}>('restore',signal)
+  const other=(id:string)=>validDevice(id)&&id!==base.device
+  const progress=(state:Progress)=>['waiting','complete','attention'].includes(state)
+  const unique=(ids:string[])=>new Set(ids).size===ids.length
+  function rooms(list:RestoreChat[]=[]){
+    return Array.isArray(list)&&list.every(c=>c&&typeof c.id==='string'&&/^[a-f0-9]{32}$/.test(c.id)&&
+      c.id!==base.id&&(c.name===undefined||typeof c.name==='string'))&&unique(list.map(c=>c.id))
+  }
+  function valid(r:RestoreRequest){
+    if(!r||!other(r.replacement)||!rooms(r.chats)||r.chats?.some(c=>!progress(c.state)))return false
+    if(r.state!=='choose')return progress(r.state)&&!!r.previous&&other(r.previous)&&r.previous!==r.replacement
+    const {options=[]}=r
+    return r.previous===undefined&&Array.isArray(options)&&unique(options.map(o=>o?.device))&&
+      options.every(o=>o&&other(o.device)&&o.device!==r.replacement&&rooms(o.chats))
+  }
+  if(!result||typeof result!=='object'||Array.isArray(result))throw Error('service')
+  const {requests=[]}=result
+  if(!Array.isArray(requests)||!requests.every(valid)||!unique(requests.map(r=>r.replacement)))throw Error('service')
+  return requests
+}
+
+export type RestoreChoice={previous:string,chats:string[]}|{previous:string,stop:true}
+
+// A refresh may shrink a choice, but never select another device or add
+// a chat. Returning nothing preserves a still-valid selection and focus.
+export function reviseRestore(status:Status,request:RestoreRequest,previous:string,selected:string[]){
+  if(!previous)return
+  const old=status.devices.find(d=>d.id===previous&&d.current&&!d.removed)
+  const option=request.options?.find(o=>o.device===previous)
+  if(!option||old?.online!==false)return {previous:'',chats:[]}
+  const chats=selected.filter(id=>option.chats?.some(c=>c.id===id))
+  if(chats.length!==selected.length)return {previous,chats}
+}
+
+export async function submitRestore(base:Chat,status:Status,request:RestoreRequest,choice:RestoreChoice|undefined,signal:AbortSignal){
+  const {replacement,state}=request
+  if(!isChat(base)||!base.primary||status.removed||base.device!==status.id||!validDevice(replacement)||replacement===base.device)throw Error('rejoin_state')
+  const body:Input={device:base.device,replacement}
+  if(choice&&'stop' in choice){
+    const {previous}=choice
+    if(choice.stop!==true||'chats' in choice||!['waiting','attention'].includes(state)||request.previous!==previous||
+       !validDevice(previous)||previous===replacement||previous===base.device)throw Error('rejoin_state')
+    body.previous=previous
+    body.stop=true
+  }else if(choice){
+    const {previous,chats}=choice
+    const option=request.options?.find(o=>o.device===previous)
+    const live=(id:string)=>status.devices.find(d=>d.id===id&&d.current&&!d.removed)
+    if(!canPair(status)||state!=='choose'||!option||!validDevice(previous)||previous===replacement||previous===base.device||
+      !live(replacement)?.online||live(previous)?.online!==false||new Set(chats).size!==chats.length||
+      !chats.every(id=>id!==base.id&&option.chats?.some(c=>c.id===id)))throw Error('rejoin_state')
+    body.previous=previous
+    body.chats=chats
+  }else{
+    if(state!=='choose'&&state!=='complete')throw Error('rejoin_state')
+    body.dismiss=true
+  }
+  const result=await client(base.id).action('restore',signal,body)
+  if(!result||typeof result!=='object'||Array.isArray(result)||'error' in result)throw Error('service')
+}
+
 // A changed excerpt or display name should not restart a paginated search.
 export function searchScope(entries:Chat[]){
   return entries.filter(c=>c.grouped).map(c=>c.id+'/'+c.device).sort().join(',')

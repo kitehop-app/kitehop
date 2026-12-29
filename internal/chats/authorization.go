@@ -131,6 +131,10 @@ func pendingInvites(c location, owner, local string, primary, members []link.Dev
 }
 
 func (s *Server) reconcile() {
+	if !s.beginControl() {
+		return
+	}
+	defer s.endControl()
 	if !s.edit.TryLock() {
 		return
 	}

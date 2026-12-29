@@ -83,7 +83,7 @@ func checkRecord(r *pb.Record, device bool) error {
 // Validate checks the envelope. Authentication and request-specific checks
 // belong to the consumer of the packet.
 func Validate(k Purpose, p *pb.Packet) error {
-	if !k.Valid() {
+	if !k.Valid() || (p.GetRequestRestore() && p.GetPairConfirm() == "") {
 		return Protocol
 	}
 	if c := p.GetChat(); c != nil {

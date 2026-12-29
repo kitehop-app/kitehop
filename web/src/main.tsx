@@ -9,6 +9,7 @@ import {SearchBox,SearchAll} from './search'
 import type {Search} from './formats'
 import {useAPI,useLive, useLifetime} from './live'
 import {Modal, Pair, type Mode, type PairResult} from './dialog'
+import {RestoreDialog,RestoreLinks} from './restore'
 import {Composer, History} from './messages'
 import {StorageNotice} from './files'
 import {Icon, Logo, Illustration} from './art'
@@ -69,6 +70,8 @@ function App({systemZh,setLanguage}:{systemZh:boolean,setLanguage:(value:Prefere
   const [searchAll,findAll]=useState(false)
   const [panel,show]=useState<Panel>()
   const [pair,setPair] = useState<Pairing>()
+  const [restore,setRestore]=useState<{chat:string,owner:string,replacement:string,error?:string}>()
+  const [restoreRevision,refreshRestores]=useState(0)
   const [confirm,setConfirm] = useState<(Confirm & {owner:string})>()
   const [setting,setSetting] = useState(false)
   const [selectedDevice,selectDevice]=useState<string>()
@@ -86,6 +89,8 @@ function App({systemZh,setLanguage}:{systemZh:boolean,setLanguage:(value:Prefere
     return ()=>window.removeEventListener('resize',collapse)
   },[drawer])
   const base=chats.entries.find(c=>c.primary)
+  const restoring=base&&restore?.owner===base.device&&restore.chat===base.id?restore:undefined
+  useEffect(()=>{if(restore&&!restoring)setRestore(undefined)},[restore,restoring])
   const [snapshot,update]=useState<Status>()
   const [baseError,fail]=useState<unknown>()
   const needsPrimary=!!base&&!chats.current?.primary&&!!(devices||panel||pair?.scope||confirm?.kind==='remove'&&confirm.scope)
@@ -240,6 +245,10 @@ function App({systemZh,setLanguage}:{systemZh:boolean,setLanguage:(value:Prefere
     if (result.kind === 'abandoned') {
       setToast(t('Pairing abandoned. Check the other device for an unused entry.','已放弃配对，请检查另一台设备上是否有多余的记录。'))
     } else {
+      if(result.restore&&base&&pair?.status.id===base.device&&(!pair.scope||pair.scope===base.id)){
+        setRestore({chat:base.id,owner:base.device,...result.restore})
+        return
+      }
       if(pair?.after)show({kind:'invite',chat:pair.after})
       const name = result.name?.trim()
       setToast(name ? t('Connected to '+name,'已和'+name+'连接') : t('Connected','已连接'))
@@ -289,6 +298,8 @@ function App({systemZh,setLanguage}:{systemZh:boolean,setLanguage:(value:Prefere
       <button disabled={!s} title={t('Settings','设置')} className={'settings-link'+(setting?' selected':'')} onClick={()=>{setSetting(true);setDrawer(false)}}><Icon name="gear" size={21}/></button>
     </aside>
     {devices?<DeviceSidebar book={book} status={primary} pair={()=>pairDevice()} drawer={drawer}
+      restores={base&&primary?.id===base.device&&!primary.removed&&<RestoreLinks key={base.id+base.device+restoreRevision}
+        base={base} status={primary} open={replacement=>setRestore({chat:base.id,owner:base.device,replacement})}/>}
       error={needsPrimary?baseError:error} retry={()=>refresh(v=>v+1)}
       choose={id=>{selectDevice(id);setSetting(false);setDrawer(false)}}/>:chats.current&&<Sidebar choose={chat=>{navigate(false);chats.switchTo(chat.id)}}
       menu={()=>{setDrawer(false);show({kind:'menu'})}} search={()=>{setDrawer(false);findAll(true)}}
@@ -365,6 +376,14 @@ function App({systemZh,setLanguage}:{systemZh:boolean,setLanguage:(value:Prefere
       {toast && <div className="toast" role="status">{toast}</div>}
     </main>
     {pair && <Pair {...pair} active={pair.status.id===pairOwner?.id&&(pair.mode!=='add'||canPair(pairOwner))} close={()=>{setPair(undefined);refresh(v=>v+1)}} complete={finish}/>}
+    {restoring&&base&&(restoring.error?<Modal title={t('Device paired','配对成功')} close={()=>setRestore(undefined)}>
+      <p role="alert">{t('The device was paired, but KiteHop couldn’t save the recovery request. The previous identity is unchanged.',
+        '设备已配对，但未能保存恢复请求，原身份未变更。')}</p>
+      {restoring.error==='storage'&&<p>{describe(Error('storage'),t)}</p>}
+      <footer><button className="button primary" onClick={()=>setRestore(undefined)}>{t('Done','完成')}</button></footer>
+    </Modal>:<RestoreDialog key={base.id+base.device+restoring.replacement} base={base} replacement={restoring.replacement} close={()=>{
+      setRestore(undefined);refreshRestores(v=>v+1);chats.refresh()
+    }}/>)}
     {validConfirm && <ConfirmDialog choice={validConfirm} close={()=>setConfirm(undefined)} done={()=>{
       setToast(validConfirm.kind==='delete'?t('Message deleted','消息已删除'):t('Device removed','设备已移除'))
       setConfirm(undefined)

@@ -82,6 +82,9 @@ func splitScope(method, path string) (prefix, local string, catalog bool) {
 	if !hasPath && method == "DELETE" {
 		return "", path, true
 	}
+	if tail == "restore" && (method == "GET" || method == "POST") {
+		return "", path, true
+	}
 	if method == "POST" {
 		switch tail {
 		case "name", "alias", "invite", "leave", "dissolve":

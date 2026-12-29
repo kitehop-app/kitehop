@@ -1,10 +1,10 @@
 import {useEffect, useRef, useState, type ReactNode} from 'react'
 import {useAPI} from './live'
-import {client,type Status, type Packet} from './api'
+import {client,restoreNotice,type Status, type Packet} from './api'
 import {describe, useT} from './language'
 import {Icon} from './art'
 
-export function Modal({title, close, children}: {title: string, close: () => void, children: ReactNode}) {
+export function Modal({title, close, children,busy}: {title: string, close: () => void, children: ReactNode,busy?:boolean}) {
   const ref = useRef<HTMLDialogElement>(null)
   const t = useT()
   useEffect(() => {
@@ -12,8 +12,8 @@ export function Modal({title, close, children}: {title: string, close: () => voi
     el.showModal()
     return () => el.close()
   }, [])
-  return <dialog ref={ref} onCancel={e => { e.preventDefault(); close() }} aria-labelledby="dialog-title">
-    <header><h2 id="dialog-title">{title}</h2><button type="button" className="icon" aria-label={t('Close','关闭')} onClick={close}><Icon name="close"/></button></header>
+  return <dialog ref={ref} onCancel={e => { e.preventDefault(); if(!busy) close() }} aria-labelledby="dialog-title">
+    <header><h2 id="dialog-title">{title}</h2><button type="button" className="icon" aria-label={t('Close','关闭')} disabled={busy} onClick={close}><Icon name="close"/></button></header>
     {children}
   </dialog>
 }
@@ -64,7 +64,7 @@ function PairingDigits(){
 }
 
 export type Mode = 'add'|'join'|'rejoin'
-export type PairResult = {kind:'abandoned'} | {kind:'connected', name?:string}
+export type PairResult = {kind:'abandoned'} | {kind:'connected', name?:string,restore?:ReturnType<typeof restoreNotice>}
 interface PairProps {
   mode: Mode
   active: boolean
@@ -126,7 +126,7 @@ export function Pair({mode, active, status, scope, close, complete}: PairProps) 
       for await (const packet of stream(adding ? "pair-device" : mode, signal, input)) {
         if (signal.aborted) return
         if (packet.type === 'added' || packet.type === 'joined') {
-          complete({kind:'connected', name:packet.name})
+          complete({kind:'connected', name:packet.name,restore:adding?restoreNotice(packet):undefined})
           return
         }
         if (packet.type === 'network') {

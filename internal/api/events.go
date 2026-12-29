@@ -18,6 +18,7 @@ const networkDelay = 10 * time.Second
 
 type Event struct {
 	Type    string   `json:"type"`
+	Restore bool     `json:"restore,omitempty"`
 	ID      string   `json:"id,omitempty"`
 	Message *Message `json:"message,omitempty"`
 	Prompt  string   `json:"prompt,omitempty"`

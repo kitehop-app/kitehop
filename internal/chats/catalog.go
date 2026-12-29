@@ -29,15 +29,17 @@ type location struct {
 	Icon      string `json:",omitempty"`
 	// Only the primary entry stores local display names. Each other chat
 	// maps independently verified signing identities to paired devices.
-	Aliases  map[string]string `json:",omitempty"`
-	Peers    map[string]string `json:",omitempty"`
-	Invites  []string          `json:",omitempty"`
-	Owner    string            `json:",omitempty"`
-	Incoming *offerSource      `json:",omitempty"`
+	Aliases     map[string]string `json:",omitempty"`
+	Peers       map[string]string `json:",omitempty"`
+	Withdrawals []string          `json:",omitempty"`
+	Invites     []string          `json:",omitempty"`
+	Owner       string            `json:",omitempty"`
+	Incoming    *offerSource      `json:",omitempty"`
 }
 
 type catalog struct {
-	Departures map[string]departure `json:",omitempty"`
+	Restores   map[string]restoration `json:",omitempty"`
+	Departures map[string]departure   `json:",omitempty"`
 	Entries    []location
 	Retire     *discard `json:",omitempty"`
 }
@@ -65,6 +67,11 @@ func validName(name string) bool {
 }
 
 func (c catalog) valid() bool {
+	for replacement, plan := range c.Restores {
+		if !plan.valid(replacement) {
+			return false
+		}
+	}
 	for b, d := range c.Departures {
 		if !validDevice(b) || !d.valid() {
 			return false
@@ -94,6 +101,11 @@ func (c catalog) valid() bool {
 		}
 		for id, remote := range e.Peers {
 			if !validDevice(id) || !validDevice(remote) {
+				return false
+			}
+		}
+		for _, id := range e.Withdrawals {
+			if i == 0 || e.Owner == "" || !validDevice(id) {
 				return false
 			}
 		}

@@ -59,15 +59,17 @@ type service struct {
 }
 
 type Server struct {
-	started chan struct{}
-	changed chan struct{}
-	ctx     context.Context
-	cancel  context.CancelFunc
-	cfg     node.Config
-	version string
-	dir     string
-	db      *store.Store
-	primary *api.Server
+	control     chan struct{} // serializes background edits with the start of local edits
+	restoreWake chan struct{}
+	started     chan struct{}
+	changed     chan struct{}
+	ctx         context.Context
+	cancel      context.CancelFunc
+	cfg         node.Config
+	version     string
+	dir         string
+	db          *store.Store
+	primary     *api.Server
 
 	released  *node.Node // protected by edit, until pending cleanup succeeds
 	closeOnce sync.Once
@@ -78,9 +80,10 @@ type Server struct {
 
 	// Never hold mu across a delegated HTTP handler. Pairing streams and
 	// their answers must run concurrently, including on the same device.
-	mu      sync.Mutex
-	catalog catalog
-	active  map[string]*service
+	mu            sync.Mutex
+	catalog       catalog
+	active        map[string]*service
+	restoreFailed map[string]bool // transient storage errors, protected by mu
 }
 
 func Start(ctx context.Context, cfg node.Config, version string) (*Server, error) {
@@ -108,17 +111,19 @@ func Start(ctx context.Context, cfg node.Config, version string) (*Server, error
 		return nil, err
 	}
 	ctx, cancel := context.WithCancel(ctx)
-	s := &Server{started: make(chan struct{}), changed: make(chan struct{}), ctx: ctx, cancel: cancel, cfg: cfg, version: version, dir: index, active: make(map[string]*service)}
+	s := &Server{control: make(chan struct{}, 1), restoreWake: make(chan struct{}, 1), started: make(chan struct{}), changed: make(chan struct{}), ctx: ctx, cancel: cancel, cfg: cfg, version: version, dir: index, active: make(map[string]*service)}
 	if err := s.start(); err != nil {
 		s.Close()
 		return nil, err
 	}
 	cfg.Downloads.Ready()
+	s.primary.SetRestoreHandler(s.requestRestore)
 	for _, c := range s.catalog.Entries {
 		s.monitor(c.ID, s.active[c.ID])
 	}
 	close(s.started)
 	go s.reconcileInvitations()
+	go s.resumeRestores()
 	return s, nil
 }
 
@@ -182,6 +187,11 @@ func (s *Server) monitor(id string, chat *service) {
 				goto stopped
 			case ev := <-changes:
 				switch ev.Type {
+				case "devices", "refresh":
+					select {
+					case s.restoreWake <- struct{}{}:
+					default:
+					}
 				case "message", "deleted":
 					s.mu.Lock()
 					if s.active[id] == chat {
@@ -281,6 +291,12 @@ func (s *Server) describe(c location) Chat {
 		if len(c.Invites) != 0 {
 			result.PendingDevices = pendingInvites(c, owner, result.Device, s.primary.Node().Devices(), devices)
 		}
+		for peer := range s.catalog.Restores {
+			if pending, why := s.restoreOffer(c, peer); pending && why != invalidMember && why != unavailableChat && !slices.Contains(result.PendingDevices, peer) {
+				result.PendingDevices = append(result.PendingDevices, peer)
+			}
+		}
+		slices.Sort(result.PendingDevices)
 		for _, d := range devices {
 			if other := c.Peers[deviceString(d.ID)]; other != "" && !slices.Contains(result.PendingDevices, other) && d.Current && !d.Removed {
 				result.Members = append(result.Members, other)

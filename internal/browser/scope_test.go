@@ -86,3 +86,39 @@ func TestChatWindowBoundary(t *testing.T) {
 		t.Fatal("wrong preview")
 	}
 }
+
+func TestRestoreScope(t *testing.T) {
+	prefix := "/chats/" + strings.Repeat("c", 32)
+	path := prefix + "/restore"
+	body := `{"device":"` + deviceID + `","replacement":"` + strings.Repeat("f", 64) + `","dismiss":true}`
+	dir := localService(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != path || r.URL.RawQuery != "" {
+			t.Errorf("unexpected route %s", r.URL)
+		}
+		if r.Method == "GET" {
+			io.WriteString(w, `{"requests":[]}`)
+			return
+		}
+		if data, err := io.ReadAll(r.Body); err != nil || r.Method != "POST" || string(data) != body {
+			t.Error("incorrect restore request")
+		}
+		io.WriteString(w, "{}")
+	})
+	s := window(t, t.Context(), dir)
+	auth := login(t, s)
+	for _, method := range []string{"GET", "POST"} {
+		input, want := "", `{"requests":[]}`
+		if method == "POST" {
+			input, want = body, "{}"
+		}
+		perform(t, request(t, s, method, "/api"+path, input, nil), 403)
+		res := perform(t, request(t, s, method, "/api"+path, input, auth), 200)
+		if data, err := io.ReadAll(res.Body); err != nil || string(data) != want {
+			t.Error("incorrect restore response")
+		}
+		for _, bad := range []string{"/restore", "/chats/3/restore", prefix + path, path + "/more", path + "?scope=bad"} {
+			perform(t, request(t, s, method, "/api"+bad, input, auth), 404)
+		}
+	}
+	perform(t, request(t, s, "DELETE", "/api"+path, "", auth), 404)
+}

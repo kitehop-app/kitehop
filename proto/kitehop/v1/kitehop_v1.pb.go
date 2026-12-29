@@ -1009,9 +1009,11 @@ type Packet struct {
 	//	*Packet_PairMatched
 	//	*Packet_Clipboard
 	//	*Packet_Chat
-	Body          isPacket_Body `protobuf_oneof:"body"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Body isPacket_Body `protobuf_oneof:"body"`
+	// Only valid alongside pair_confirm after the inviter advertises support.
+	RequestRestore bool `protobuf:"varint,21,opt,name=request_restore,json=requestRestore,proto3" json:"request_restore,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *Packet) Reset() {
@@ -1229,6 +1231,13 @@ func (x *Packet) GetChat() *ChatControl {
 		}
 	}
 	return nil
+}
+
+func (x *Packet) GetRequestRestore() bool {
+	if x != nil {
+		return x.RequestRestore
+	}
+	return false
 }
 
 type isPacket_Body interface {
@@ -1650,6 +1659,7 @@ func (x *Clipboard) GetEvent() uint64 {
 // The existing device signals a code match before the new device may confirm.
 type PairMatched struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
+	CanRestore    bool                   `protobuf:"varint,1,opt,name=can_restore,json=canRestore,proto3" json:"can_restore,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1682,6 +1692,13 @@ func (x *PairMatched) ProtoReflect() protoreflect.Message {
 // Deprecated: Use PairMatched.ProtoReflect.Descriptor instead.
 func (*PairMatched) Descriptor() ([]byte, []int) {
 	return file_proto_kitehop_v1_kitehop_v1_proto_rawDescGZIP(), []int{11}
+}
+
+func (x *PairMatched) GetCanRestore() bool {
+	if x != nil {
+		return x.CanRestore
+	}
+	return false
 }
 
 // A page is not an independent authorization decision.
@@ -2097,7 +2114,7 @@ const file_proto_kitehop_v1_kitehop_v1_proto_rawDesc = "" +
 	"\n" +
 	"_signatureB\n" +
 	"\n" +
-	"\b_payload\"\xfa\x06\n" +
+	"\b_payload\"\xa3\a\n" +
 	"\x06Packet\x12-\n" +
 	"\x05error\x18\x01 \x01(\x0e2\x15.kitehop.v1.ErrorCodeH\x00R\x05error\x12,\n" +
 	"\x06signal\x18\x02 \x01(\x0e2\x12.kitehop.v1.SignalH\x00R\x06signal\x12!\n" +
@@ -2125,7 +2142,8 @@ const file_proto_kitehop_v1_kitehop_v1_proto_rawDesc = "" +
 	"file_block\x18\x11 \x01(\fH\x00R\tfileBlock\x12<\n" +
 	"\fpair_matched\x18\x12 \x01(\v2\x17.kitehop.v1.PairMatchedH\x00R\vpairMatched\x125\n" +
 	"\tclipboard\x18\x13 \x01(\v2\x15.kitehop.v1.ClipboardH\x00R\tclipboard\x12-\n" +
-	"\x04chat\x18\x14 \x01(\v2\x17.kitehop.v1.ChatControlH\x00R\x04chatB\x06\n" +
+	"\x04chat\x18\x14 \x01(\v2\x17.kitehop.v1.ChatControlH\x00R\x04chat\x12'\n" +
+	"\x0frequest_restore\x18\x15 \x01(\bR\x0erequestRestoreB\x06\n" +
 	"\x04body\"\x8b\x04\n" +
 	"\vChatControl\x120\n" +
 	"\x04step\x18\x01 \x01(\x0e2\x1c.kitehop.v1.ChatControl.StepR\x04step\x12\x18\n" +
@@ -2178,8 +2196,10 @@ const file_proto_kitehop_v1_kitehop_v1_proto_rawDesc = "" +
 	"\x06ENABLE\x10\x06\x12\v\n" +
 	"\aDISABLE\x10\a\x12\r\n" +
 	"\tCOPY_TEXT\x10\b\x12\f\n" +
-	"\bCOPY_PNG\x10\t\"\r\n" +
-	"\vPairMatched\"\\\n" +
+	"\bCOPY_PNG\x10\t\".\n" +
+	"\vPairMatched\x12\x1f\n" +
+	"\vcan_restore\x18\x01 \x01(\bR\n" +
+	"canRestore\"\\\n" +
 	"\n" +
 	"DevicePage\x12,\n" +
 	"\arecords\x18\x01 \x03(\v2\x12.kitehop.v1.RecordR\arecords\x12\x17\n" +
