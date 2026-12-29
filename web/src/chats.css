@@ -20,7 +20,7 @@
 .snippet svg { vertical-align:middle; margin-right:2px }
 .snippet bdi:not(:last-child) { display:inline-block; vertical-align:top; max-width:48%; text-overflow:ellipsis; overflow:hidden }
 .chat-icon { flex:none; display:grid; place-items:center; height:42px; width:42px; color:var(--accent); background:var(--wash); border-radius:14px }
-.chat-icon.all { color:#3c2a13; background:linear-gradient(140deg,#ffdf9e,#ffbf56) }
+.chat-icon.all { color:white; background:linear-gradient(140deg,#5685ff,var(--blue) 60%,#2455c5) }
 .chat-icon:is(.briefcase,.travel,.book) { color:light-dark(#39639f,#a9c9ff); background:light-dark(#e1ecfc,#2b384d) }
 .chat-icon:is(.school,.rocket,.music) { color:light-dark(#69539c,#d2bafd); background:light-dark(#ece5fa,#393147) }
 .chat-icon:is(.chat,.game,.camera) { color:light-dark(#257365,#92dbc8); background:light-dark(#d8f1eb,#233d39) }

@@ -31,15 +31,19 @@ internal val muted @Composable get() = palette.onSurfaceVariant
 internal val night @Composable get() = palette.surface.luminance() < .4f
 
 internal fun colors(dark: Boolean) = if (dark) darkColorScheme(
-    primary = Color(0xffffca71), onPrimary = Color(0xff302009),
-    surface = Color(0xff1c1d21), onSurface = Color(0xfff5f5f7), onSurfaceVariant = Color(0xffacaeb9),
-    surfaceContainer = Color(0xff24252a), surfaceContainerHigh = Color(0xff2a2b31),
-    surfaceContainerHighest = Color(0xff3e4047), outlineVariant = Color(0xff38393f),
+    primary = Color(0xff6fa0ff), onPrimary = Color(0xff101d38),
+    primaryContainer = Color(0xff253959), onPrimaryContainer = Color(0xffb3ccff),
+    surface = Color(0xff1b1c20), onSurface = Color(0xfff5f5f7), onSurfaceVariant = Color(0xffb9bbc2),
+    surfaceContainer = Color(0xff242529), surfaceContainerHigh = Color(0xff2b2c30),
+    surfaceContainerHighest = Color(0xff37383c), outlineVariant = Color(0xff3d3e42),
+    surfaceVariant = Color(0xff37383c), surfaceTint = Color.Transparent,
 ) else lightColorScheme(
-    primary = Color(0xff885000), onPrimary = Color.White,
-    surface = Color(0xfff8f8fb), onSurface = Color(0xff1d1e23), onSurfaceVariant = Color(0xff636570),
-    surfaceContainer = Color.White, surfaceContainerHigh = Color(0xffeeeff4),
-    surfaceContainerHighest = Color(0xffffefcf), outlineVariant = Color(0xffdedfe5),
+    primary = Color(0xff2f66ee), onPrimary = Color.White,
+    primaryContainer = Color(0xffdee8ff), onPrimaryContainer = Color(0xff1c4ec2),
+    surface = Color(0xfff7f7f8), onSurface = Color(0xff1b1c20), onSurfaceVariant = Color(0xff60616a),
+    surfaceContainer = Color.White, surfaceContainerHigh = Color(0xfff0f0f2),
+    surfaceContainerHighest = Color(0xffe3e4e7), outlineVariant = Color(0xffdedfe2),
+    surfaceVariant = Color(0xffe3e4e7), surfaceTint = Color.Transparent,
 )
 
 internal enum class Glyph(val path: String) {
@@ -173,9 +177,7 @@ internal fun DividerLine(indent: Int = 56) {
 @Composable
 internal fun Primary(label: Int, enabled: Boolean = true, run: () -> Unit) {
     Button(run, Modifier.padding(vertical = 10.dp).fillMaxWidth().heightIn(min = 50.dp),
-        enabled = enabled, shape = RoundedCornerShape(16.dp),
-        colors = ButtonDefaults.buttonColors(containerColor = Color(0xffffca71),
-            contentColor = Color(0xff302009))) {
+        enabled = enabled, shape = RoundedCornerShape(16.dp)) {
         Text(stringResource(label), fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
     }
 }
@@ -193,9 +195,9 @@ internal fun Tabs(current: Tab, switch: (Tab) -> Unit) {
         Row(Modifier.fillMaxWidth().padding(5.dp)) {
             for (tab in Tab.entries) {
                 val active = current == tab
-                val color = if (active) palette.primary else palette.onSurface
+                val color = if (active) palette.onPrimaryContainer else palette.onSurface
                 Column(Modifier.weight(1f).clip(CircleShape)
-                    .background(if (active) palette.surfaceContainerHighest else Color.Transparent)
+                    .background(if (active) palette.primaryContainer else Color.Transparent)
                     .semantics { selected = active }.clickable(role = Role.Tab) { switch(tab) }
                     .padding(vertical = 7.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     Mark(tab.glyph, tint = color)

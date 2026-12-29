@@ -1,5 +1,5 @@
 // Package icons supplies the same launcher and small-size artwork to the
-// desktop host and installers. The small mark simplifies the ears.
+// desktop host and installers. Small sizes use a three-layer silhouette.
 package icons
 
 import _ "embed"

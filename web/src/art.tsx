@@ -1,7 +1,9 @@
-import darkMark from './assets/rabbit-dark.svg'
-import lightMark from './assets/rabbit-light.svg'
-import darkLogo from './assets/KiteHop-dark.svg'
-import lightLogo from './assets/KiteHop-light.svg'
+import darkMark from './assets/mark-dark.svg'
+import lightMark from './assets/mark-light.svg'
+import smallDarkMark from './assets/mark-dark-small.svg'
+import smallLightMark from './assets/mark-light-small.svg'
+import darkLogo from './assets/wordmark-dark.svg'
+import lightLogo from './assets/wordmark-light.svg'
 
 const paths = {
   pin:'M15 3l6 6-3 1-4 5-1 5-9-9 5-1 5-4 1-3zM8.5 15.5 3 21',
@@ -70,7 +72,10 @@ export function Icon({name, size=19}: {name: keyof typeof paths, size?: number})
 }
 
 export function Logo() {
-  return <picture><source media="(prefers-color-scheme: dark)" srcSet={darkMark}/>
+  return <picture className="mark">
+    <source media="(max-height: 560px) and (prefers-color-scheme: dark)" srcSet={smallDarkMark}/>
+    <source media="(max-height: 560px)" srcSet={smallLightMark}/>
+    <source media="(prefers-color-scheme: dark)" srcSet={darkMark}/>
     <img src={lightMark} alt="" draggable={false} width="40" height="40"/></picture>
 }
 

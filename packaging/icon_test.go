@@ -25,14 +25,20 @@ func checkFrame(t *testing.T, frame []byte, size int) image.Image {
 		t.Fatalf("unexpected %dpx icon dimensions: %v", size, img.Bounds())
 	}
 	_, _, _, outside := img.At(0, 0).RGBA()
-	// At 16px the ear already reaches the upper center. Sample left of it.
+	// Check the blue tile and white leading kite at both artwork sizes.
 	r, g, b, a := img.At(size/3, size/8).RGBA()
-	if outside != 0 || r != 0xffff || g != 0xbebe || b != 0x4d4d || a != 0xffff {
-		t.Fatalf("missing transparent corners or amber background at %dpx", size)
+	if outside != 0 || r != 0x2f2f || g != 0x6666 || b != 0xeeee || a != 0xffff {
+		t.Fatalf("missing transparent corners or blue background at %dpx", size)
 	}
-	r, g, b, a = img.At(size/2, size/2).RGBA()
-	if r != 0x2727 || g != 0x2121 || b != 0x2222 || a != 0xffff {
-		t.Fatalf("missing dark rabbit at %dpx", size)
+	r, g, b, a = img.At(2*size/3, size/3).RGBA()
+	if r != 0xffff || g != 0xffff || b != 0xffff || a != 0xffff {
+		t.Fatalf("missing white kite at %dpx", size)
+	}
+	// The trailing kite is lighter than the tile, darker than the leading
+	// kite, and remains blue even in the antialiased 16px layer.
+	r, g, b, a = img.At(5*size/16, 5*size/8).RGBA()
+	if !(0x2f2f < r && r < g && g < b && b >= 0xeeee && a == 0xffff) {
+		t.Fatalf("missing trailing kite at %dpx", size)
 	}
 	return img
 }

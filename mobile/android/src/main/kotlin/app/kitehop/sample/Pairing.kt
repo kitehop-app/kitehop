@@ -10,7 +10,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
@@ -126,8 +125,8 @@ internal fun PairDevice(model: SampleModel, page: Page.Pair, now: Snapshot, leav
                 Row(Modifier.fillMaxWidth().padding(vertical = 32.dp), horizontalArrangement = Arrangement.Center,
                     verticalAlignment = Alignment.CenterVertically) {
                     Mark(Glyph.Computer, 40, muted)
-                    Image(painterResource(R.drawable.rabbit), null, Modifier.padding(horizontal = 21.dp).size(38.dp),
-                        colorFilter = ColorFilter.tint(palette.primary))
+                    Image(painterResource(if (night) R.drawable.burst_dark else R.drawable.burst_light),
+                        null, Modifier.padding(horizontal = 21.dp).size(38.dp))
                     Mark(Glyph.Phone, 38, muted)
                 }
                 Text(stringResource(R.string.pair_title), fontSize = 23.sp, fontWeight = FontWeight.Bold)

@@ -1,6 +1,6 @@
 .kh-shot {
   --wails-draggable:no-drag;
-  --shot-sky:#66d3ff;
+  --shot-sky:var(--blue-light);
   position:fixed; inset:0; overflow:hidden; z-index:2147483647; isolation:isolate;
   background:#10141d; color:#eef4ff; color-scheme:dark;
   font:500 13px/1.35 system-ui,"PingFang SC","Microsoft YaHei",sans-serif;
@@ -23,7 +23,7 @@
 }
 .kh-shot [data-corner]::after {
   content:""; width:8px; height:8px; border-radius:3px; background:#fff;
-  box-shadow:0 0 0 2px #159fd4,0 2px 5px #0005;
+  box-shadow:0 0 0 2px var(--blue),0 2px 5px #0005;
 }
 .kh-shot [data-corner=nw] { left:-8px; top:-8px; cursor:nwse-resize }
 .kh-shot [data-corner=ne] { right:-8px; top:-8px; cursor:nesw-resize }
@@ -69,15 +69,15 @@
 .kh-shot .shot-bar button:disabled { opacity:.35; cursor:default }
 .kh-shot .shot-bar button:not(:disabled):hover { background:#354259; color:white }
 .kh-shot .shot-bar .shot-group:not(.shot-colors) button[aria-pressed=true] {
-  color:#89dcff; background:#2a455e; box-shadow:inset 0 0 0 1px #7bceff36;
+  color:#a7c5ff; background:#283b60; box-shadow:inset 0 0 0 1px #91b5ff36;
 }
 .kh-shot .shot-colors button { min-width:23px }
 .kh-shot .shot-colors i { border-radius:50%; width:15px; height:15px; box-shadow:inset 0 0 0 1px #ffffff52 }
 .kh-shot .shot-colors button[aria-pressed=true] i { box-shadow:0 0 0 2px #161d2a,0 0 0 3.5px #e2f1ff }
 .kh-shot .shot-bar button[data-command=attach] {
-  background:#64caff; color:#071d32; margin:0 3px; padding:0 13px; font-weight:650;
+  background:var(--blue-light); color:#0b1935; margin:0 3px; padding:0 13px; font-weight:650;
 }
-.kh-shot .shot-bar button[data-command=attach]:not(:disabled):hover { background:#9cddff; color:#071d32 }
+.kh-shot .shot-bar button[data-command=attach]:not(:disabled):hover { background:#97bbff; color:#0b1935 }
 .kh-shot .shot-bar button[data-command=cancel]:not(:disabled):hover { background:#503341; color:#ffa4b1 }
 .kh-shot .shot-bar button[data-command=dock] { color:#9cabc1 }
 @media (max-width:1020px) {

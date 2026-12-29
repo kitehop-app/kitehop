@@ -12,7 +12,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.*
@@ -41,13 +40,13 @@ internal fun stamp(time: Long): String {
 }
 
 private enum class Symbol(val key: String, val glyph: Glyph, val label: Int, val dark: Long, val light: Long) {
-    Home("home", Glyph.Home, R.string.home, 0xffffc86b, 0xff8a5100),
+    Home("home", Glyph.Home, R.string.home, 0xff6fa0ff, 0xff2456c9),
     Work("briefcase", Glyph.Work, R.string.work, 0xffa8c7ff, 0xff315b98),
     School("school", Glyph.Study, R.string.school, 0xffcdb4ff, 0xff68419b),
     Chat("chat", Glyph.Messages, R.string.chat, 0xff92dfcb, 0xff176657),
     Star("star", Glyph.Star, R.string.star, 0xffffdd81, 0xff8f5702),
     Heart("heart", Glyph.Heart, R.string.heart, 0xffffa8bc, 0xff9e3357),
-    Folder("folder", Glyph.Folder, R.string.folder, 0xffffc86b, 0xff8a5100),
+    Folder("folder", Glyph.Folder, R.string.folder, 0xff6fa0ff, 0xff2456c9),
     Travel("travel", Glyph.Travel, R.string.travel, 0xffa8c7ff, 0xff315b98),
     Camera("camera", Glyph.Camera, R.string.camera, 0xff92dfcb, 0xff176657),
     Game("game", Glyph.Game, R.string.game, 0xff92dfcb, 0xff176657),
@@ -61,11 +60,10 @@ private enum class Symbol(val key: String, val glyph: Glyph, val label: Int, val
 internal fun Avatar(key: String, primary: Boolean = false, size: Int = 44) {
     val icon = Symbol.entries.firstOrNull { it.key == key } ?: Symbol.Chat
     val color = Color(if (night) icon.dark else icon.light)
-    val gradient = if (primary) listOf(Color(0xffffdc92), Color(0xffffbe58))
-        else List(2) { color.copy(alpha = .15f) }
-    Box(Modifier.size(size.dp).background(Brush.linearGradient(gradient), RoundedCornerShape((size / 3).dp)),
+    val background = if (primary) palette.primary else color.copy(alpha = .15f)
+    Box(Modifier.size(size.dp).background(background, RoundedCornerShape((size / 3).dp)),
         contentAlignment = Alignment.Center) {
-        Mark(if (primary) Glyph.Devices else icon.glyph, size / 2, if (primary) Color(0xff322107) else color)
+        Mark(if (primary) Glyph.Devices else icon.glyph, size / 2, if (primary) palette.onPrimary else color)
     }
 }
 

@@ -69,8 +69,8 @@ internal fun ColumnScope.Conversation(id: String, model: SampleModel, library: L
             stringResource(R.string.send_to, room.title()), Modifier.weight(1f), 5)
         val enabled = !busy && draft.isNotBlank()
         IconButton({ model.post(room, draft) }, enabled = enabled,
-            modifier = Modifier.background(if (enabled) Color(0xffffca71) else palette.surfaceContainerHigh, CircleShape)) {
-            Mark(Glyph.Send, tint = if (enabled) Color(0xff322107) else muted, label = stringResource(R.string.send))
+            modifier = Modifier.background(if (enabled) palette.primary else palette.surfaceContainerHigh, CircleShape)) {
+            Mark(Glyph.Send, tint = if (enabled) palette.onPrimary else muted, label = stringResource(R.string.send))
         }
     }
 }
@@ -131,13 +131,24 @@ internal fun Search(page: Page.Search, model: SampleModel, library: Library, cho
         }
     }
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.SpaceBetween) {
-        for ((kind, label) in labels) TextButton({
+        for ((kind, label) in labels) SearchFilter(label, kind == query.category) {
             page.query = query.copy(category = if (kind == query.category) null else kind)
-        }) { Text(stringResource(label), color = if (kind == query.category) palette.primary else muted) }
-        TextButton({ chooseDay = true }) { Text(stringResource(R.string.date), color = if (query.day != null) palette.primary else muted) }
+        }
+        SearchFilter(R.string.date, query.day != null) { chooseDay = true }
     }
     HorizontalDivider()
     Records(query, model, library, choose, conversation = false)
+}
+
+@Composable
+private fun SearchFilter(label: Int, active: Boolean, onClick: () -> Unit) {
+    TextButton(onClick, modifier = Modifier.semantics { selected = active }, shape = CircleShape,
+        colors = ButtonDefaults.textButtonColors(
+            containerColor = if (active) palette.primaryContainer else Color.Transparent,
+            contentColor = if (active) palette.onPrimaryContainer else muted,
+        )) {
+        Text(stringResource(label), fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium)
+    }
 }
 
 @Composable
@@ -272,7 +283,7 @@ private fun Bubble(model: SampleModel, room: Room, item: Record, author: String,
         }
         val shape = RoundedCornerShape(19.dp, 19.dp, if (mine) 4.dp else 19.dp, if (mine) 19.dp else 4.dp)
         Column(Modifier.widthIn(max = 306.dp).clip(shape)
-            .background(if (tinted) Color(0xffffca71) else palette.surfaceContainerHigh)
+            .background(if (tinted) palette.primary else palette.surfaceContainerHigh)
             .clickable(onClick = open).padding(horizontal = 14.dp, vertical = 11.dp)) {
             if (file) {
                 Picture(model, item, info, 540, Modifier.width(220.dp).heightIn(max = 220.dp).clip(RoundedCornerShape(9.dp)))
@@ -280,7 +291,7 @@ private fun Bubble(model: SampleModel, room: Room, item: Record, author: String,
                 FileMeta(info, room)
             }
             if (item.text.isNotEmpty()) Text(item.text, maxLines = 20, overflow = TextOverflow.Ellipsis,
-                color = if (tinted) Color(0xff322107) else palette.onSurface)
+                color = if (tinted) palette.onPrimary else palette.onSurface)
         }
     }
 }
