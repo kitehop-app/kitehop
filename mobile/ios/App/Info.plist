@@ -25,7 +25,12 @@
     <key>NSLocalNetworkUsageDescription</key>
     <string>Find and pair your devices to share messages, photos and files over your local network.</string>
     <key>UILaunchScreen</key>
-    <dict/>
+    <dict>
+        <key>UIColorName</key>
+        <string>LaunchAmber</string>
+        <key>UIImageName</key>
+        <string>LaunchMark</string>
+    </dict>
     <key>UIApplicationSceneManifest</key>
     <dict>
         <key>UIApplicationSupportsMultipleScenes</key>
