@@ -66,29 +66,78 @@ final class ClipboardTests: XCTestCase {
     func testOnlyNewCopiesAndNoEcho() async throws {
         let board = TestBoard()
         let store = TestTransport()
-        var version = try await ClipboardRelay.sample(board, version: board.version, using: store)
+        let sampler = ClipboardSampler(board: board)
+        var version = try await sampler.sample(version: board.version, using: store)
         XCTAssertEqual(board.reads, 0)
         let local = ClipboardValue(kind: "text", bytes: Data("fresh".utf8))
         board.contents = local
         board.version += 1
-        version = try await ClipboardRelay.sample(board, version: version, using: store)
+        version = try await sampler.sample(version: version, using: store)
         await store.queue(Data([1]) + Data("from peer".utf8))
-        version = try await ClipboardRelay.sample(board, version: version, using: store)
+        version = try await sampler.sample(version: version, using: store)
         XCTAssertEqual(board.contents.bytes, Data("from peer".utf8))
         XCTAssertEqual(board.writes, 1)
-        version = try await ClipboardRelay.sample(board, version: version, using: store)
+        version = try await sampler.sample(version: version, using: store)
         board.contents = .unsupported
         board.version += 1
-        version = try await ClipboardRelay.sample(board, version: version, using: store)
+        version = try await sampler.sample(version: version, using: store)
         XCTAssertEqual(board.reads, 2)
         let sent = await store.sent
         XCTAssertEqual(sent, [local, .unsupported])
         board.beforeRead = { board.version += 1 }
         board.version += 1
-        let rejected = try await ClipboardRelay.sample(board, version: version, using: store)
+        let rejected = try await sampler.sample(version: version, using: store)
         let after = await store.sent
         XCTAssertEqual(rejected, version)
         XCTAssertEqual(after, sent)
+    }
+
+    @MainActor
+    func testDeniedGenerationIsNotReadAgainAfterPermissionSheet() async throws {
+        let board = TestBoard()
+        let sampler = ClipboardSampler(board: board)
+        let store = TestTransport()
+        let initial = board.version
+        board.version += 1
+        board.contents = .unsupported
+        board.beforeRead = { board.active = false }
+        _ = try await sampler.sample(version: initial, using: store)
+        board.active = true
+        board.beforeRead = nil
+        // Even if the interrupted loop retained its old cursor, do not
+        // trigger another user decision for the same pasteboard change.
+        var cursor = initial
+        for _ in 0..<12 {
+            cursor = try await sampler.sample(version: cursor, using: store)
+        }
+        XCTAssertEqual(board.reads, 1)
+        XCTAssertEqual(cursor, board.version)
+        let beforeCopy = await store.sent
+        XCTAssertTrue(beforeCopy.isEmpty)
+
+        board.version += 1
+        let newCopy = ClipboardValue(kind: "text", bytes: Data("next".utf8))
+        board.contents = newCopy
+        _ = try await sampler.sample(version: cursor, using: store)
+        XCTAssertEqual(board.reads, 2)
+        let afterCopy = await store.sent
+        XCTAssertEqual(afterCopy, [newCopy])
+    }
+
+    @MainActor
+    func testUnavailableCopyFencesOnceWithoutRetryingItsContents() async throws {
+        let board = TestBoard()
+        let sampler = ClipboardSampler(board: board)
+        let store = TestTransport()
+        let previous = board.version
+        board.version += 1
+        board.contents = .unsupported
+        for _ in 0..<4 {
+            _ = try await sampler.sample(version: previous, using: store)
+        }
+        XCTAssertEqual(board.reads, 1)
+        let sent = await store.sent
+        XCTAssertEqual(sent, [.unsupported])
     }
 
     @MainActor
@@ -98,7 +147,8 @@ final class ClipboardTests: XCTestCase {
             let store = TestTransport()
             let gate = expectation(description: "Waiting for relay")
             await store.queue(Data([2, 3]), pause: gate)
-            let run = Task { try await ClipboardRelay.sample(board, version: board.version, using: store) }
+            let sampler = ClipboardSampler(board: board)
+            let run = Task { try await sampler.sample(version: board.version, using: store) }
             await fulfillment(of: [gate], timeout: 3)
             if deactivate { board.active = false }
             else { board.version += 1 }

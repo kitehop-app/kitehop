@@ -61,11 +61,11 @@ struct SystemBoard: RelayBoard {
 
 @MainActor
 final class ClipboardRelay {
-    private let board: any RelayBoard
+    private let sampler: ClipboardSampler
     private var activeID: String?
     private var loop: Task<Void, Never>?
 
-    init(board: any RelayBoard) { self.board = board }
+    init(board: any RelayBoard) { sampler = ClipboardSampler(board: board) }
     deinit { loop?.cancel() }
 
     // Serialize transitions as well as samples. In particular, a slow read
@@ -75,7 +75,7 @@ final class ClipboardRelay {
         activeID = id
         let previous = loop
         previous?.cancel()
-        loop = Task { [board] in
+        loop = Task { [sampler] in
             await previous?.value
             guard !Task.isCancelled else { return }
             if previous != nil { _ = try? await store.exchange(.relay(false)) }
@@ -84,10 +84,11 @@ final class ClipboardRelay {
                 _ = try await store.exchange(.relay(true))
                 try Task.checkCancellation()
                 // Sample only the generation on activation. Never read old contents.
+                let board = sampler.board
                 var version: Int?
                 while !Task.isCancelled {
                     if board.active {
-                        version = try await Self.sample(board, version: version ?? board.version, using: store)
+                        version = try await sampler.sample(version: version ?? board.version, using: store)
                     } else {
                         version = nil
                     }
@@ -100,11 +101,24 @@ final class ClipboardRelay {
             }
         }
     }
+}
 
-    static func sample(_ board: any RelayBoard, version: Int, using store: any SampleStore) async throws -> Int {
+// A permission sheet can interrupt a read or retire the foreground lease.
+// Claim each change before asking UIKit for data. The counter survives
+// restarts of the sampling loop; no clipboard data is kept here.
+@MainActor
+final class ClipboardSampler {
+    let board: any RelayBoard
+    private var attempted: Int?
+
+    init(board: any RelayBoard) { self.board = board }
+
+    func sample(version: Int, using store: any SampleStore) async throws -> Int {
         guard board.active else { return version }
         let current = board.version
         if current != version {
+            if let attempted, current <= attempted { return current }
+            attempted = current
             let value = await board.read()
             try Task.checkCancellation()
             guard board.active, current == board.version else { return version }
