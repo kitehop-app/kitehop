@@ -246,6 +246,7 @@ private struct Composer: View {
 
 private struct ComposerGlass: ViewModifier {
     @Environment(\.accessibilityReduceTransparency) private var opaque
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var scheme
     private let shape = RoundedRectangle(cornerRadius: 28, style: .continuous)
 
@@ -253,8 +254,8 @@ private struct ComposerGlass: ViewModifier {
         if opaque {
             content.background(Color.field, in: shape)
         } else if #available(iOS 26, *) {
-            content.background(.white.opacity(scheme == .dark ? 0.1 : 0.38), in: shape)
-                .glassEffect(.regular, in: shape)
+            content.background(.white.opacity(scheme == .dark ? 0.04 : 0.12), in: shape)
+                .glassEffect(.regular.interactive(!reduceMotion), in: shape)
         } else {
             content.background(.regularMaterial, in: shape)
                 .overlay(shape.stroke(Color.primary.opacity(0.1), lineWidth: 0.75).allowsHitTesting(false))
