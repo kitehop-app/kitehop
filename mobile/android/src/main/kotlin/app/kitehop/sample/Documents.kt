@@ -21,6 +21,12 @@ import java.util.concurrent.atomic.AtomicBoolean
 internal data class Document(val room: String, val device: String, val record: Record? = null)
 internal data class Selection(val document: Document, val uri: Uri)
 
+internal fun Document.valid(library: Library): Boolean {
+    val current = library.room(room) ?: return false
+    return current.device == device && if (record == null) current.writable
+        else current.available && record.room == room
+}
+
 // Keep the original room across the system picker, which can stop the activity
 // and close the Go device. Never use whichever chat happens to be on screen.
 @Composable
@@ -37,7 +43,7 @@ internal fun manageDocuments(model: SampleModel): (Document) -> Unit {
     val library = model.screen.library
     if (selection != null && library != null) {
         val request = selection.document
-        val room = library.room(request.room)?.takeIf { it.device == request.device && it.available }
+        val room = library.room(request.room)?.takeIf { request.valid(library) }
         val ready = !model.screen.busy && !model.transferring
         when {
             room == null -> LaunchedEffect(selection) { nav.selectedFile = null }
@@ -70,6 +76,12 @@ internal class Documents(private val app: Context, val peer: Device) : AutoClose
     private val cancellation = CancellationSignal()
     private val cache = object : LruCache<String, ImageBitmap>(12 shl 20) {
         override fun sizeOf(key: String, value: ImageBitmap) = value.width * value.height * 4
+    }
+    private var visible = emptySet<String>()
+
+    fun retain(library: Library) {
+        visible = library.rooms.filter { it.available }.mapTo(hashSetOf()) { it.id }
+        for (key in cache.snapshot().keys) if (key.substringBefore('/') !in visible) cache.remove(key)
     }
 
     fun transfer(selection: Selection, done: (Boolean) -> Unit) {
@@ -121,7 +133,7 @@ internal class Documents(private val app: Context, val peer: Device) : AutoClose
                 cache.get(key) ?: picture(record, pixels)
             }.getOrNull()
             main.post {
-                if (!closed && !canceled.get()) {
+                if (!closed && !canceled.get() && record.room in visible) {
                     if (image != null) cache.put(key, image)
                     show(image)
                 }

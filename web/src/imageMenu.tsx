@@ -12,7 +12,7 @@ interface Options {
   lookup:(id:string)=>Photo|undefined
   notify:(message:string)=>void
   save:(id:string)=>void
-  remove:(id:string)=>void
+  remove?:(id:string)=>void
   busy:boolean
 }
 
@@ -127,7 +127,7 @@ export function useImageMenu({lookup,notify,save,remove,busy}:Options){
     selection.origin.focus({preventScroll:true})
     if(action==='copy')void copy(selection,file)
     if(action==='save')save(selection.id)
-    if(action==='delete')remove(selection.id)
+    if(action==='delete')remove?.(selection.id)
   }
   const menu=selection&&createPortal(<div className="image-menu" role="menu" aria-label={t('Image actions','图片操作')} ref={popup}
     onContextMenu={e=>e.preventDefault()}
@@ -146,8 +146,8 @@ export function useImageMenu({lookup,notify,save,remove,busy}:Options){
     }}>
     <button role="menuitem" tabIndex={-1} aria-disabled={!!copying} onClick={()=>choose('copy')}><Icon name="copy" size={16}/>{t('Copy image','复制图片')}</button>
     <button role="menuitem" tabIndex={-1} aria-disabled={busy} onClick={()=>choose('save')}><Icon name="save" size={16}/>{t('Save as…','另存为…')}</button>
-    <div role="separator"/>
-    <button role="menuitem" tabIndex={-1} aria-disabled={busy} className="danger" onClick={()=>choose('delete')}><Icon name="trash" size={16}/>{t('Delete','删除')}</button>
+    {remove&&<><div role="separator"/>
+      <button role="menuitem" tabIndex={-1} aria-disabled={busy} className="danger" onClick={()=>choose('delete')}><Icon name="trash" size={16}/>{t('Delete','删除')}</button></>}
   </div>,document.body)
   return {events,menu}
 }

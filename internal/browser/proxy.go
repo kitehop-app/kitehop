@@ -79,8 +79,14 @@ func splitScope(method, path string) (prefix, local string, catalog bool) {
 	if len(id) != 32 || strings.Trim(id, "0123456789abcdef") != "" {
 		return "", "", false
 	}
-	if (!hasPath && method == "DELETE") || ((tail == "name" || tail == "alias" || tail == "invite") && method == "POST") {
+	if !hasPath && method == "DELETE" {
 		return "", path, true
+	}
+	if method == "POST" {
+		switch tail {
+		case "name", "alias", "invite", "leave", "dissolve":
+			return "", path, true
+		}
 	}
 	if !hasPath || tail == "" {
 		return "", "", false

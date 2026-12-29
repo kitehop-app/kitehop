@@ -61,15 +61,66 @@ internal fun Devices(library: Library, nav: Navigation) {
 }
 
 @Composable
-internal fun Members(id: String, library: Library, nav: Navigation) {
-    Header(stringResource(R.string.members), nav::back)
-    val room = library.room(id)?.takeIf { it.available } ?: return
+internal fun Members(id: String, library: Library, model: SampleModel) {
+    val nav = model.nav
+    val room = library.room(id)
+    Header(stringResource(if (room?.dissolved == true) R.string.dissolved else R.string.members), nav::back)
+    if (room?.available != true) {
+        Hint(stringResource(if (room?.primary == true) R.string.unpaired else R.string.awaiting_chat))
+        return
+    }
     Scroll {
         Entry(room.title(), leading = { Avatar(room.icon, room.primary) })
-        DeviceRows(library, library.peers.filter { it == library.self || room.includes(it.id) }, nav)
-        Primary(if (room.primary) R.string.add_device else R.string.invite) {
-            nav.open(if (room.primary) Page.Pair() else Page.Compose(room.id))
+        if (room.dissolved) {
+            Hint(stringResource(R.string.local_history))
+        } else {
+            DeviceRows(library, library.peers.filter { it == library.self || room.includes(it.id) }, nav)
+            Primary(if (room.primary) R.string.add_device else R.string.invite) {
+                nav.open(if (room.primary) Page.Pair() else Page.Compose(room.id))
+            }
         }
+        if (room.allows(ChatAction.Leave)) ChatActions(room, model)
+    }
+}
+
+@Composable
+private fun ChatActions(room: Room, model: SampleModel) {
+    var choice by remember(room.id, room.device, room.name, room.dissolved) { mutableStateOf<ChatAction?>(null) }
+    val ready = !model.screen.busy && !model.transferring
+    fun label(action: ChatAction) = when {
+        room.dissolved -> R.string.delete_here
+        action == ChatAction.Dissolve -> R.string.dissolve
+        else -> R.string.leave_chat
+    }
+    HorizontalDivider(Modifier.padding(vertical = 16.dp))
+    for (action in ChatAction.entries.filter(room::allows)) {
+        OutlinedButton({ choice = action }, modifier = Modifier.fillMaxWidth(), enabled = ready,
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = palette.error)) {
+            Text(stringResource(label(action)))
+        }
+    }
+    choice?.takeIf(room::allows)?.let { action ->
+        val details = when {
+            room.dissolved -> R.string.delete_here_details
+            action == ChatAction.Dissolve -> R.string.dissolve_details
+            else -> R.string.leave_details
+        }
+        AlertDialog(onDismissRequest = { choice = null },
+            title = { Text(stringResource(label(action))) },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(room.title(), fontWeight = FontWeight.SemiBold)
+                    Text(stringResource(details))
+                }
+            },
+            dismissButton = { TextButton({ choice = null }) { Text(stringResource(R.string.cancel)) } },
+            confirmButton = {
+                Button({
+                    choice = null
+                    model.endChat(room, action)
+                }, enabled = ready, colors = ButtonDefaults.buttonColors(containerColor = palette.error,
+                    contentColor = palette.onError)) { Text(stringResource(label(action))) }
+            })
     }
 }
 
@@ -91,7 +142,7 @@ internal fun DeviceDetails(id: String, library: Library, model: SampleModel) {
         Panel { Entry(stringResource(R.string.rename), onClick = { editing = true }, leading = { Mark(Glyph.Edit) }) }
         Section(R.string.rooms)
         Panel {
-            library.rooms.filter { local || it.includes(id) }.forEach {
+            library.rooms.filter { !it.dissolved && (local || it.includes(id)) }.forEach {
                 Entry(it.title(), onClick = { nav.open(Page.Chat(it.id)) },
                     leading = { Avatar(it.icon, it.primary) })
             }

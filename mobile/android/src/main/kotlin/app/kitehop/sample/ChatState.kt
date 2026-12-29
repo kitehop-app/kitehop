@@ -7,15 +7,27 @@ import java.time.LocalDate
 import java.time.ZoneId
 
 internal data class Peer(val id: String, val name: String, val original: String, val online: Boolean)
+internal enum class ChatAction(val route: String) { Leave("leave"), Dissolve("dissolve") }
 internal data class Room(
     val id: String, val device: String, val primary: Boolean, val name: String, val icon: String,
     val grouped: Boolean, val incoming: Boolean, val members: Set<String>, val pending: Set<String>,
     val latest: Record?, val lastAuthor: String, val revision: Long,
+    val dissolved: Boolean, private val canDissolve: Boolean, private val pairing: Boolean,
 ) {
     val available get() = grouped && !incoming
+    val writable get() = available && !dissolved
+    val draftKey get() = "$id/$device"
     val path get() = "/chats/$id"
-    fun includes(peer: String) = primary || peer in members
-    fun canInvite(peer: String) = !includes(peer) && peer !in pending
+    fun includes(peer: String) = !dissolved && (primary || peer in members)
+    fun canInvite(peer: String) = writable && !includes(peer) && peer !in pending
+    fun allows(action: ChatAction) = available && !primary && !pairing &&
+        (action == ChatAction.Leave || !dissolved && canDissolve)
+    fun end(action: ChatAction, post: (String, JSONObject) -> JSONObject): Boolean {
+        require(allows(action))
+        val response = post("$path/${action.route}", JSONObject().put("device", device))
+        require(!response.has("error"))
+        return response.flag("cleanup")
+    }
 }
 
 internal data class Record(
@@ -73,6 +85,7 @@ internal fun fileLabel(name: String): String =
     clean(name.substringAfterLast('/').substringAfterLast('\\')).takeUnless { it == "." || it == ".." }.orEmpty()
 
 private fun JSONObject.deviceId(field: String) = getString(field).also { require(id64.matches(it)) }
+private fun JSONObject.flag(field: String) = if (has(field)) get(field) as Boolean else false
 private fun JSONObject.peer(): Peer {
     val id = deviceId("id")
     val name = clean(optString("name")).ifBlank { id.take(12) }
@@ -94,7 +107,8 @@ internal fun JSONObject.room(): Room {
     val id = getString("id").also { require(roomId.matches(it)) }
     return Room(id, deviceId("device"), getBoolean("primary"), clean(getString("name")), optString("icon"),
         getBoolean("grouped"), optBoolean("incoming"), ids("members"), ids("pending_devices"),
-        optJSONObject("last_message")?.record(id), clean(optString("author_name")), optLong("revision"))
+        optJSONObject("last_message")?.record(id), clean(optString("author_name")), optLong("revision"),
+        flag("dissolved"), flag("can_dissolve"), flag("pending")).also { require(!it.primary || !it.dissolved) }
 }
 
 internal fun JSONObject.rooms(): List<Room> {
@@ -145,7 +159,7 @@ internal fun readFiles(room: Room, records: List<Record>, read: (String) -> JSON
     require(response.deviceId("device") == room.device)
     return response.rows("files").filter { it.optString("id") in ids }.associate {
         it.deviceId("id") to FileInfo(if (it.isNull("size")) null else it.getLong("size"),
-            it.getBoolean("complete"), it.getString("state"))
+            it.getBoolean("complete") && !it.optBoolean("cleared"), it.getString("state"))
     }
 }
 

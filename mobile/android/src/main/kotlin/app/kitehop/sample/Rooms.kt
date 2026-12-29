@@ -92,8 +92,9 @@ internal fun Rooms(library: Library, nav: Navigation) {
     LazyColumn {
         items(library.rooms, key = { it.id }) { room ->
             val latest = room.latest
-            val draft = nav.drafts[room.id]
+            val draft = nav.drafts[room.draftKey]
             val summary = when {
+                room.dissolved -> stringResource(R.string.dissolved)
                 room.incoming -> stringResource(R.string.awaiting_chat)
                 !draft.isNullOrBlank() -> stringResource(R.string.draft, draft)
                 !room.available -> stringResource(if (room.primary) R.string.unpaired else R.string.awaiting_chat)
@@ -128,7 +129,7 @@ internal fun Choose(library: Library, nav: Navigation, peer: String?) {
     Scroll {
         Text(stringResource(R.string.choose_chat), Modifier.padding(vertical = 20.dp),
             fontSize = 24.sp, fontWeight = FontWeight.SemiBold)
-        val rooms = library.rooms.filter { !it.primary && it.available && (peer == null || it.canInvite(peer)) }
+        val rooms = library.rooms.filter { !it.primary && it.writable && (peer == null || it.canInvite(peer)) }
         rooms.forEach { room ->
             Entry(room.title(), library.peers.filter { it.id == library.self.id || room.includes(it.id) }
                 .joinToString(" · ") { library.label(it) },
@@ -147,7 +148,7 @@ internal fun ComposeRoom(page: Page.Compose, model: SampleModel, library: Librar
     val editing = page.id == null
     val title = if (editing) stringResource(R.string.create) else stringResource(R.string.invite)
     Header(title, nav::back)
-    if (!editing && (room == null || room.primary || !room.available)) {
+    if (!editing && (room == null || room.primary || !room.writable)) {
         Hint(stringResource(R.string.no_chats))
         return
     }

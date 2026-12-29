@@ -184,6 +184,21 @@ class NativeStorageTest : Instrumentation() {
             check(output.readText() == "hello 文件")
             check(runCatching { peer.exportFile(chat.id, file.id, output.path) }.isFailure)
             check(output.readText() == "hello 文件")
+            val owner = requireNotNull(library.room(chat.id))
+            check(owner.allows(ChatAction.Dissolve))
+            owner.end(ChatAction.Dissolve) { path, body -> JSONObject(peer.request("POST", path, body.toString())) }
+        }
+        fixture.withDevice { peer ->
+            val local = peer.get("/chats").rooms().single { it.id == chat.id }
+            check(local.dissolved && !local.writable && !local.canInvite(local.device))
+            val batch = readBatch(local, Query(chat.id, "input", Category.File), null) { peer.get(it) }
+            check(batch.records.single().id == data && batch.files[data]?.ready == true)
+            val output = File(fixture.directory, "retained.txt")
+            peer.exportFile(chat.id, data, output.path)
+            check(output.readText() == "hello 文件")
+            check(runCatching { peer.request("POST", local.path + "/messages", """{"text":"later"}""") }.isFailure)
+            local.end(ChatAction.Leave) { path, body -> JSONObject(peer.request("POST", path, body.toString())) }
+            check(peer.get("/chats").rooms().single().primary && output.readText() == "hello 文件")
         }
     }
 

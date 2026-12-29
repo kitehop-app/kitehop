@@ -108,6 +108,24 @@ internal class Navigation {
         tab = Tab.Messages
         open(Page.Chat(id))
     }
+
+    // Retire only state owned by a deleted or newly read-only chat. A
+    // temporary error while reading the directory must not erase drafts.
+    fun reconcile(library: Library) {
+        val active = library.rooms.filter { it.writable }.mapTo(hashSetOf()) { it.draftKey }
+        drafts.keys.toList().filterNot { it in active }.forEach { drafts.remove(it) }
+        if (picking?.valid(library) == false) picking = null
+        if (selectedFile?.document?.valid(library) == false) selectedFile = null
+        stack.removeAll { item ->
+            when (item) {
+                is Page.Chat -> library.room(item.id) == null
+                is Page.Members -> library.room(item.room) == null
+                is Page.Search -> item.query.scope?.let { library.room(it) == null } == true
+                is Page.Compose -> item.id != null && library.room(item.id)?.writable != true
+                else -> false
+            }
+        }
+    }
 }
 
 @Composable
@@ -169,7 +187,7 @@ private fun KiteHop(model: SampleModel) {
                 is Page.Chat -> Conversation(page.id, model, library, documents)
                 is Page.Search -> Search(page, model, library, documents)
                 is Page.Details -> DeviceDetails(page.peer, library, model)
-                is Page.Members -> Members(page.room, library, nav)
+                is Page.Members -> Members(page.room, library, model)
                 is Page.Choose -> Choose(library, nav, page.peer)
                 is Page.Compose -> ComposeRoom(page, model, library)
                 Page.Checks -> Checks(model, now)
@@ -178,7 +196,7 @@ private fun KiteHop(model: SampleModel) {
         }
         model.notice?.let { current ->
             val room = library?.room(current.room)
-            if (room != null && room.latest?.id == current.id && page !is Page.Pair &&
+            if (room != null && room.writable && room.latest?.id == current.id && page !is Page.Pair &&
                 (page as? Page.Chat)?.id != room.id) {
                 NoticeBanner(current, room, model)
             }

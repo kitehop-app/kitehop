@@ -58,7 +58,7 @@ export function DeviceDetails({book,status,error,showList,back,open,rename,forge
   const {entries}=useChats()
   const d=book.device
   const self=d?.id===status?.id
-  const rooms=d&&!d.removed?entries.filter(c=>c.grouped&&!c.incoming&&(c.primary||self||c.members?.includes(d.id))):[]
+  const rooms=d&&!d.removed?entries.filter(c=>c.grouped&&!c.incoming&&!c.dissolved&&(c.primary||self||c.members?.includes(d.id))):[]
   return <section className="device-page" aria-label={t('Device details','设备详情')}>
     <header className="top">
       <button className="icon mobile" title={t('Devices','设备')} onClick={showList}><Icon name="panel"/></button>

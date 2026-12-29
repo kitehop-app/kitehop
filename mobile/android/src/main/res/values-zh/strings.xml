@@ -1,6 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">KiteHop</string>
+    <string name="leave_chat">退出并删除</string>
+    <string name="leave_details">这台设备将退出聊天，其他设备可继续使用。KiteHop 将永久删除本机的聊天记录和附件。已另存的文件会保留。</string>
+    <string name="dissolve">解散群聊</string>
+    <string name="dissolve_details">各设备收到解散通知后将停止收发和同步。已收到的消息和文件仅保留在各自本机，只能查看。解散后无法恢复。</string>
+    <string name="delete_here">从本机删除</string>
+    <string name="delete_here_details">KiteHop 将永久删除本机的聊天记录和附件。已另存的文件和其他设备上的记录会保留。</string>
+    <string name="dissolved">已解散 · 本机只读</string>
+    <string name="local_history">你仍可搜索本机历史，另存已下载的文件。</string>
+    <string name="no_local_copy">本机没有完整副本</string>
+    <string name="cleanup_pending">聊天已删除，磁盘空间待释放。</string>
+    <string name="chat_busy">正在处理其他操作，请稍后重试。</string>
+    <string name="chat_changed">操作未完成，请检查聊天状态后重试。</string>
     <string name="checks">连接检查</string>
     <string name="retry">重试</string>
     <string name="opening">正在打开 KiteHop…</string>

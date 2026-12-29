@@ -193,7 +193,7 @@ function Playback({url,audio,mark,fail}:{url:string,audio:boolean,mark:Page['mar
   return <div className="player" ref={mount}/>
 }
 
-export function Viewer({file,source,notify,remove}:{file:Page,source?:string,notify:(s:string)=>void,remove:()=>void}){
+export function Viewer({file,source,notify,remove}:{file:Page,source?:string,notify:(s:string)=>void,remove?:()=>void}){
   const t=useT()
   const api=useAPI()
   const mark=file.mark

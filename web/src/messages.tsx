@@ -23,7 +23,7 @@ interface HistoryProps {
   files?: FileReport
   query?: Search
   focus?: {message:string}
-  remove: (m: Message) => void
+  remove?: (m: Message) => void
   notify: (text: string) => void
 }
 function day(ms:number) {
@@ -42,7 +42,9 @@ export function History({active,items,status,archive,query,focus,files,remove,no
   const zh = useContext(Language)
   const t = useT()
   const names = useMemo(()=>holderNames(status.devices),[status.devices])
-  const actions = useFileActions(files,notify,names,items)
+  const noFiles=archive || status.removed || !status.attachments
+  const readOnly=noFiles || !remove
+  const actions = useFileActions(files,notify,names,items,readOnly)
   const [below,setBelow] = useState(false)
   const [expanded,setExpanded] = useState<string>()
   const list = useRef<HTMLDivElement>(null)
@@ -53,18 +55,17 @@ export function History({active,items,status,archive,query,focus,files,remove,no
     return library?results.reverse():results
   },[items,query,library])
   const [details,showDetails]=useState<string>()
-  const readOnly=archive || status.removed || !status.attachments
-  const compactFiles=!library && !readOnly && !!preview
+  const compactFiles=!library && !noFiles && !!preview
   const pictures=useImageMenu({
     notify,busy:!!actions.busy,
     lookup:id=>{
       const file=files?.data?.files.get(id)
-      if(!files||!preview||readOnly||covered||!file?.complete||file.cleared)return
+      if(!files||!preview||noFiles||covered||!file?.complete||file.cleared)return
       const name=filtered.find(m=>m.id===id)?.file
       if(name)return {device:files.device,id,name,size:file.size??file.saved,signal:files.signal}
     },
     save:id=>void actions.run(id,'export'),
-    remove:id=>{const m=filtered.find(m=>m.id===id);if(m)remove(m)}
+    remove:remove?id=>{const m=filtered.find(m=>m.id===id);if(m)remove(m)}:undefined
   })
   const rows=useMemo(()=>albumRows(filtered,compactFiles&&!searching?files?.data?.files:undefined),[filtered,compactFiles,searching,files?.data?.files])
   const authors = useMemo(()=>new Map(status.devices.map(d=>[d.id,d])),[status.devices])
@@ -79,7 +80,7 @@ export function History({active,items,status,archive,query,focus,files,remove,no
     overscan: 6, anchorTo:library?'start':'end', followOnAppend:library?false:'auto', scrollEndThreshold: bottomThreshold,
   })
   const populated = rows.length > 0
-  const detail=details && !covered && !readOnly ? items.find(item=>item.id===details && item.file) : undefined
+  const detail=details && !covered && !noFiles ? items.find(item=>item.id===details && item.file) : undefined
   useLayoutEffect(()=>{if(details&&!detail)showDetails(undefined)},[details,detail])
   const jump = useCallback(() => {
     setBelow(false)
@@ -116,8 +117,8 @@ export function History({active,items,status,archive,query,focus,files,remove,no
   const justFiles=library&&!query?.text.trim()&&!query?.date
   if (!populated) return <div className="center" role="status">
     <Illustration/>
-    <h2>{justFiles?t('No files yet','暂无文件'):searching ? t('No matching messages','没有匹配的消息') : archive ? t('No archived messages','暂无存档消息') : t('Send your first note','发送第一条消息')}</h2>
-    <p>{justFiles?t('Files you send and receive appear here.','收发的文件会在这里显示。'):searching ? t('Try a different keyword or remove a filter.', '换个关键词，或移除筛选条件。') : archive ? t('After re-pairing, old history is kept here for viewing on this computer only.', '重新配对后，旧历史仅保留在这台电脑上，可在这里查看。') :
+    <h2>{!remove&&!archive&&!searching?t('No local history','暂无本机记录'):justFiles?t('No files yet','暂无文件'):searching ? t('No matching messages','没有匹配的消息') : archive ? t('No archived messages','暂无存档消息') : t('Send your first note','发送第一条消息')}</h2>
+    <p>{!remove&&!archive&&!searching?t('This chat has been dissolved.','此群聊已解散。'):justFiles?t('Files you send and receive appear here.','收发的文件会在这里显示。'):searching ? t('Try a different keyword or remove a filter.', '换个关键词，或移除筛选条件。') : archive ? t('After re-pairing, old history is kept here for viewing on this computer only.', '重新配对后，旧历史仅保留在这台电脑上，可在这里查看。') :
       status.devices.filter(d=>d.current).length > 1 ? t('Your devices will pick it up when they come online.', '设备上线后会自动收到这条消息。') : t('Type a note below or add another device to sync your messages.', '在下方写一条消息，或添加另一台设备来同步消息。')}</p>
   </div>
   return <div className={library?'timeline library':'timeline'} {...pictures.events}>
@@ -146,7 +147,7 @@ export function History({active,items,status,archive,query,focus,files,remove,no
           const open = expanded === row.key
           const tools=!archive && <div className="tools">
             {text && <button className="icon" title={t('Copy text','复制文字')} onClick={()=>void copy(text)}><Icon name="copy" size={16}/></button>}
-            {!status.removed && <button className="icon danger" title={t('Delete message','删除消息')} onClick={()=>remove(m)}><Icon name="trash" size={16}/></button>}
+            {remove&&!status.removed && <button className="icon danger" title={t('Delete message','删除消息')} onClick={()=>remove(m)}><Icon name="trash" size={16}/></button>}
           </div>
           return <article key={row.key} data-index={row.index} ref={virtual.measureElement} className={(own?'mine ':'')+(grouped?'grouped ':'')+(highlight&&messages.some(item=>item.id===highlight)?'found':'')} style={{transform:'translateY('+row.start+'px)'}}>
             {dateStart && <div className="day">{day(m.time_ms)===day(Date.now())?t('Today','今天'):dates.format(m.time_ms)}</div>}
@@ -189,11 +190,11 @@ export function History({active,items,status,archive,query,focus,files,remove,no
     </div>
     {!library && below && <button className="icon bottom" title={t('Latest message','最新消息')} onClick={jump}><Icon name="down"/></button>}
     {detail&&!actions.dialog&&<Modal title={t('File details','文件详情')} close={()=>showDetails(undefined)}>
-      <FileCard message={detail} devices={names} report={files} actions={actions} readOnly={false} thumbnails={false}
+      <FileCard message={detail} devices={names} report={files} actions={actions} readOnly={readOnly} thumbnails={false}
         preview={preview?m=>{showDetails(undefined);preview(m)}:undefined}/>
-      <footer>
+      {remove&&<footer>
         <button className="button danger" onClick={()=>{showDetails(undefined);remove(detail)}}>{t('Delete message','删除消息')}</button>
-      </footer>
+      </footer>}
     </Modal>}
     {actions.dialog}
   </div>

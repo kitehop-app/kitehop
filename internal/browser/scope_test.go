@@ -18,6 +18,11 @@ func TestChatWindowBoundary(t *testing.T) {
 		case "GET " + prefix + "/status":
 			w.Header().Set("KiteHop-Chats", "1")
 			io.WriteString(w, `{"address":"127.0.0.1:2345"}`)
+		case "POST " + prefix + "/leave", "POST " + prefix + "/dissolve":
+			if b, err := io.ReadAll(r.Body); err != nil || string(b) != actionBody {
+				t.Error("lost chat identity")
+			}
+			io.WriteString(w, `{"cleanup":true}`)
 		case "POST " + prefix + "/files":
 			if b, err := io.ReadAll(r.Body); err != nil || string(b) != "data" {
 				t.Error("upload was redirected")
@@ -38,6 +43,20 @@ func TestChatWindowBoundary(t *testing.T) {
 	})
 	s := window(t, t.Context(), dir)
 	auth := login(t, s)
+	for _, action := range []string{"/leave", "/dissolve"} {
+		path := "/api" + prefix + action
+		perform(t, request(t, s, "POST", path, actionBody, nil), 403)
+		res := perform(t, request(t, s, "POST", path, actionBody, auth), 200)
+		if b, err := io.ReadAll(res.Body); err != nil || string(b) != `{"cleanup":true}` {
+			t.Error("lost cleanup result")
+		}
+		for _, method := range []string{"GET", "DELETE"} {
+			perform(t, request(t, s, method, path, "", auth), 404)
+		}
+		for _, bad := range []string{action, prefix + prefix + action, prefix + action + "?extra=true"} {
+			perform(t, request(t, s, "POST", "/api"+bad, actionBody, auth), 404)
+		}
+	}
 	for _, route := range []string{"GET /chats", "POST /chats", "POST " + prefix + "/name", "DELETE " + prefix,
 		"POST " + prefix + "/messages", "POST " + prefix + "/answer", "GET " + prefix + "/events", "GET " + prefix + "/addresses"} {
 		method, path, _ := strings.Cut(route, " ")

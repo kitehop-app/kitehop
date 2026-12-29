@@ -40,11 +40,12 @@ internal fun ColumnScope.Conversation(id: String, model: SampleModel, library: L
         return
     }
     val count = if (room.primary) library.peers.size else room.members.size + 1
-    val detail = stringResource(if (room.primary) R.string.all_members else R.string.count, count)
+    val detail = if (room.dissolved) stringResource(R.string.dissolved)
+        else stringResource(if (room.primary) R.string.all_members else R.string.count, count)
     Header(room.title(), nav::back, if (room.available) detail else null,
         if (room.available) { { nav.open(Page.Members(id)) } } else null) {
         Action(Glyph.Search, R.string.search) { nav.open(Page.Search(id)) }
-        if (room.available || room.primary) Action(Glyph.Plus, if (room.primary) R.string.add_device else R.string.invite) {
+        if (room.writable || room.primary) Action(Glyph.Plus, if (room.primary) R.string.add_device else R.string.invite) {
             nav.open(if (room.primary) Page.Pair() else Page.Compose(id))
         }
     }
@@ -58,12 +59,13 @@ internal fun ColumnScope.Conversation(id: String, model: SampleModel, library: L
         return
     }
     Box(Modifier.weight(1f)) { Records(Query(id), model, library, choose, conversation = true) }
-    val draft = nav.drafts[id].orEmpty()
+    if (!room.writable) return
+    val draft = nav.drafts[room.draftKey].orEmpty()
     val busy = model.screen.busy
     Row(Modifier.fillMaxWidth().padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
         Action(Glyph.Attach, R.string.attach, !busy && !model.transferring, filled = true) { choose(Document(id, room.device)) }
-        Field(draft, { if (it.toByteArray().size <= 1048576) nav.drafts[id] = it },
+        Field(draft, { if (it.toByteArray().size <= 1048576) nav.drafts[room.draftKey] = it },
             stringResource(R.string.send_to, room.title()), Modifier.weight(1f), 5)
         val enabled = !busy && draft.isNotBlank()
         IconButton({ model.post(room, draft) }, enabled = enabled,
@@ -210,13 +212,13 @@ private fun Records(query: Query, model: SampleModel, library: Library, choose: 
                     Hint(room.title() + " · " + result.author(item) + " · " + stamp(item.time))
                     if (item.file.isNotEmpty()) {
                         Picture(model, item, info, 1280, Modifier.fillMaxWidth().heightIn(max = 360.dp))
-                        FileMeta(info)
+                        FileMeta(info, room)
                     }
                     SelectionContainer { Text(item.text) }
                     if (screen.error != null) Text(stringResource(screen.error), color = palette.error)
                 }
             }, confirmButton = {
-                if (item.file.isNotEmpty()) {
+                if (item.file.isNotEmpty() && (room.writable || info?.ready == true)) {
                     TextButton({
                         if (info?.ready == true) choose(Document(room.id, room.device, item))
                         else model.fetch(room, item)
@@ -248,9 +250,10 @@ private fun fileStatus(info: FileInfo?) = when {
 }
 
 @Composable
-private fun FileMeta(info: FileInfo?) {
+private fun FileMeta(info: FileInfo?, room: Room) {
     val size = info?.size?.let { Formatter.formatShortFileSize(LocalContext.current, it) }
-    Hint(listOfNotNull(size, stringResource(fileStatus(info))).joinToString(" · "))
+    val state = if (room.dissolved && info?.ready != true) R.string.no_local_copy else fileStatus(info)
+    Hint(listOfNotNull(size, stringResource(state)).joinToString(" · "))
 }
 
 @Composable
@@ -274,7 +277,7 @@ private fun Bubble(model: SampleModel, room: Room, item: Record, author: String,
             if (file) {
                 Picture(model, item, info, 540, Modifier.width(220.dp).heightIn(max = 220.dp).clip(RoundedCornerShape(9.dp)))
                 Text(item.file, fontWeight = FontWeight.Medium, maxLines = 3, overflow = TextOverflow.Ellipsis)
-                FileMeta(info)
+                FileMeta(info, room)
             }
             if (item.text.isNotEmpty()) Text(item.text, maxLines = 20, overflow = TextOverflow.Ellipsis,
                 color = if (tinted) Color(0xff322107) else palette.onSurface)

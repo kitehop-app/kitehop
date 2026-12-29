@@ -46,7 +46,7 @@ function canClear(file: FileState) {
 
 // Actions belong to this history, not its recycled rows. Scrolling a file
 // offscreen must not dismiss a confirmation or cancel a native save dialog.
-export function useFileActions(report: FileReport | undefined, notify:(text:string)=>void, devices:Map<string,string>, items:Message[]) {
+export function useFileActions(report: FileReport | undefined, notify:(text:string)=>void, devices:Map<string,string>, items:Message[], readOnly:boolean) {
   const t = useT()
   const {fileAction}=useAPI()
   const life = useLifetime()
@@ -54,12 +54,14 @@ export function useFileActions(report: FileReport | undefined, notify:(text:stri
   const [busy,setBusy] = useState<string>()
   const [ask,setAsk] = useState<Message>()
   const target = ask && items.includes(ask) && report?.data?.files.get(ask.id)
-  const valid = target && canClear(target)
+  const valid = !readOnly && target && canClear(target)
   useEffect(()=>{
     if (ask && !valid) setAsk(undefined)
   },[ask,valid])
   async function run(id:string, verb: FileAction) {
-    if (!life.current || active.current || !report?.data?.files.has(id)) return
+    const file=report?.data?.files.get(id)
+    if (!life.current || active.current || !report || !file) return
+    if (readOnly && (verb!=='export'||!file.complete||file.cleared)) return
     const signal = AbortSignal.any([life.current,report.signal])
     if (signal.aborted) return
     active.current = true
@@ -140,7 +142,8 @@ export function FileCard({message,devices,report,actions,readOnly,thumbnails,pre
   const holders = file?.holders || []
   const names = holders.map(h=>devices.get(h) || h.slice(0,12))
   const disabled = !!actions.busy
-  const show=!!(preview && file?.complete && !file.cleared && !readOnly)
+  const local=file?.complete && !file.cleared
+  const show=!!(preview && local)
   const attention = file && ['limit','space','failed'].includes(file.state)
   return <div className="file-card" data-id={id} data-state={file?.state} aria-busy={actions.busy===id}>
     {show ? <button className="file-open" data-photo={id} onClick={()=>preview!(message)} title={t('Preview','预览')+' · '+message.file}>
@@ -148,21 +151,22 @@ export function FileCard({message,devices,report,actions,readOnly,thumbnails,pre
         <Thumbnail key={report!.device+id} device={report!.device} id={id} name={message.file!} size={file.size}/> : null}
       <span className="file-head"><FileLabel name={message.file!} size={file.size}/><span className="open-hint"><Icon name="eye" size={15}/>{t('Preview','预览')}</span></span>
     </button>: <FileLabel name={message.file!} size={file?.size}/>}
-    {!readOnly && (file && data ? <>
-      <div className="copy-info"><small className={attention?'file-warning':''}>{stateText(file,data,t)}
+    {(!readOnly||report) && (file && data ? <>
+      {!readOnly ? <div className="copy-info"><small className={attention?'file-warning':''}>{stateText(file,data,t)}
         {partial && ' · '+bytes(file.saved)+(file.size?' / '+bytes(file.size):'')}
       </small>
       {partial && <progress max={file.size || 1} value={file.size ? file.saved : undefined} aria-label={t('Download progress','下载进度')}/>}
       <small className="holders" title={names.join(', ')}>
         {names.length ? (file.complete&&!file.cleared?t('Also on '+names.length+' '+(names.length===1?'device':'devices'),'另有 '+names.length+' 台设备有副本'):t('Available on '+names.length+' '+(names.length===1?'device':'devices'),names.length+' 台设备有副本'))
           : t('No other copies reported','暂无其他设备报告有副本')}</small></div>
-      <div className="file-actions">
-        {file.complete && !file.cleared ? <button className="file-save" disabled={disabled} onClick={()=>void actions.run(id,'export')}>
+      : !local&&<small>{t('No complete copy on this computer','本机没有完整副本')}</small>}
+      {(!readOnly||local)&&<div className="file-actions">
+        {local ? <button className="file-save" disabled={disabled} onClick={()=>void actions.run(id,'export')}>
           <Icon name="save" size={16}/>{t('Save as…','另存为…')}</button> :
           file.state !== 'downloading' && <button className="file-fetch" disabled={disabled} onClick={()=>void actions.run(id,'fetch')}>
             <Icon name="down" size={16}/>{partial ? t('Resume','继续下载') : t('Download','下载')}</button>}
-        {canClear(file) && <button className="file-clear" disabled={disabled} onClick={()=>actions.ask(message)}>{t('Clear local copy','清理本机副本')}</button>}
-      </div>
+        {!readOnly&&canClear(file) && <button className="file-clear" disabled={disabled} onClick={()=>actions.ask(message)}>{t('Clear local copy','清理本机副本')}</button>}
+      </div>}
     </> : report && !report.pending ? <button className="file-retry" onClick={report.reload}>{t('Reload file details','重新获取文件信息')}</button>
       : <small>{t('Checking file…','正在查询文件…')}</small>)}
   </div>

@@ -26,7 +26,7 @@ internal class Notices {
     fun accept(library: Library, visible: String?): Notice? {
         var candidate: Room? = null
         val next = mutableMapOf<String, Head>()
-        for (room in library.rooms.filter { it.available }) {
+        for (room in library.rooms.filter { it.writable }) {
             val item = room.latest
             val seen = heads[room.id]?.takeIf { it.device == room.device }
             // The history cursor orders equal timestamps by descending ID.

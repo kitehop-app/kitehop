@@ -1,7 +1,7 @@
 import {useState} from 'react'
-import {action,canPair,client,holderNames,isChat,remove,type Device,type Status} from './api'
+import {action,canEndChat,canInvite,canPair,client,holderNames,isChat,remove,type ChatAction,type Device,type Status} from './api'
 import {Icon} from './art'
-import {ChatIcon,chatName,iconLabels,useChats} from './chats'
+import {ChatIcon,chatName,endLabel,iconLabels,useChats} from './chats'
 import {Modal} from './dialog'
 import {describe,useT} from './language'
 import {useLifetime} from './live'
@@ -35,7 +35,7 @@ export function deviceList(status:Status) {
 }
 
 export function Manage({panel,status,primary,show,pair,forget,saved}:Props){
-  const {current,entries,refresh,switchTo}=useChats()
+  const {current,entries,refresh,switchTo,confirmEnd}=useChats()
   const t=useT()
   const {kind}=panel
   const editing=kind==='rename'
@@ -53,7 +53,7 @@ export function Manage({panel,status,primary,show,pair,forget,saved}:Props){
   const life=useLifetime()
   const close=()=>{if(!busy)show()}
   const names=holderNames(everyone)
-  const custom=entries.filter(c=>!c.primary&&c.grouped&&!c.incoming)
+  const custom=entries.filter(canInvite)
   const all=kind==='devices'||!current||current.primary
   const source=all?primary:status
   const members=deviceList(source)
@@ -77,7 +77,16 @@ export function Manage({panel,status,primary,show,pair,forget,saved}:Props){
   const slots=kind==='invite'?[...target?.members||[],...target?.pending_devices||[]]:[]
   const available=everyone.slice(1).filter(d=>!slots.includes(d.id))
   const selected=available.filter(d=>chosen.includes(d.id))
-  const stale=chosen.length!==selected.length || kind==='invite'&&(!target?.grouped||target.primary)
+  const stale=chosen.length!==selected.length || kind==='invite'&&(!target||!canInvite(target))
+  const local=!all&&current?.dissolved
+  function endButton(action:ChatAction){
+    if(!current||current.device!==status.id||!canEndChat(current,action))return null
+    const choice={chat:current,action}
+    return <button className="button danger" onClick={()=>{show();confirmEnd(choice)}}>
+      <Icon name={action==='leave'?'trash':'close'} size={16}/>{endLabel(choice,t)}
+    </button>
+  }
+  const leave=!all&&endButton('leave')
   const icons=iconLabels(t)
   async function submit(reset=false){
     const signal=life.current
@@ -98,7 +107,9 @@ export function Manage({panel,status,primary,show,pair,forget,saved}:Props){
           editing&&current?await client(current.id).action('name',signal,{name:name.trim(),icon}):
           await action('chats',signal,kind==='join'?{name:name.trim(),join:true}:{name:name.trim(),icon,devices:chosen})
         if(!isChat(result))throw Error('service')
-        if(!signal.aborted)switchTo(result.id,result)
+        // An invitation or rename response must never resurrect a chat
+        // that another window has already removed or made read-only.
+        if(!signal.aborted)switchTo(result.id,kind==='new'||kind==='join'?result:undefined)
       }
       if(!signal.aborted){refresh();show()}
     }catch(err){if(!signal.aborted)fail(err)}
@@ -114,7 +125,7 @@ export function Manage({panel,status,primary,show,pair,forget,saved}:Props){
       </button>)}
       {!available.length&&<p>{kind==='new'?t('You can add devices later.','以后可以再邀请设备。'):
         t('No other paired devices available.','暂无其他可邀请的已配对设备。')}</p>}
-      {kind==='invite'&&target&&canPair(primary)&&<button className="pair-first" type="button" onClick={()=>pair(target.id)}>
+      {kind==='invite'&&target&&canInvite(target)&&canPair(primary)&&<button className="pair-first" type="button" onClick={()=>pair(target.id)}>
         <Icon name="plus"/>{t('Pair a new device first','先配对新设备')}</button>}
     </div>
     {selected.some(d=>!d.online)&&<p>{t('Offline devices will be invited when they reconnect.','离线设备将在重新连接后收到邀请。')}</p>}
@@ -143,10 +154,12 @@ export function Manage({panel,status,primary,show,pair,forget,saved}:Props){
         <button onClick={()=>show({kind:'new'})}><Icon name="plus"/>{titles.new}</button>
       </div>:kind==='members'||kind==='devices'?<>
         {all&&<p>{t('All paired devices receive new messages and files in All devices.','所有已配对的设备都会收到“所有设备”里的新消息和文件。')}</p>}
+        {local?<p>{t('This chat has been dissolved. You can still search local history and save files that are on this computer.',
+          '群聊已解散。你仍可搜索本机历史，另存已下载的文件。')}</p>:<>
         <div className="device-list">{members.map((d,i)=>{
           const local=all?d.id:i===0?primary.id:d.primary_id
           const peer=everyone.find(other=>other.id===local)
-          const rooms=all?entries.filter(c=>c.grouped&&(c.primary||!i||c.members?.includes(d.id)))
+          const rooms=all?entries.filter(c=>c.grouped&&!c.dissolved&&(c.primary||!i||c.members?.includes(d.id)))
             .map(c=>chatName(c,t,entries)).join(t(', ','、')):undefined
           return <div className="picker-row" key={d.id}>
             <DeviceLabel device={d} name={memberNames.get(d.id)||d.name} self={i===0} rooms={rooms}/>
@@ -159,8 +172,12 @@ export function Manage({panel,status,primary,show,pair,forget,saved}:Props){
           {!all&&<button className="quiet" onClick={()=>show({kind:'rename'})}><Icon name="edit" size={16}/>{titles.rename}</button>}
           {!all&&current&&!current.grouped&&!current.pending&&!current.incoming&&<button className="button danger" onClick={()=>show({kind:'discard'})}>{titles.discard}</button>}
           {all?canPair(primary)&&<button className="button primary" onClick={()=>pair()}><Icon name="plus"/>{add}</button>:
-            current&&source.grouped&&!source.removed&&<button className="button primary" onClick={()=>show({kind:'invite',chat:current.id})}><Icon name="plus"/>{invite}</button>}
+            current&&current.device===source.id&&canInvite(current)&&source.grouped&&!source.removed&&<button className="button primary" onClick={()=>show({kind:'invite',chat:current.id})}><Icon name="plus"/>{invite}</button>}
         </footer>
+        </>}
+        {leave&&<div className="chat-end">
+          {leave}{endButton('dissolve')}
+        </div>}
       </>:<form onSubmit={e=>{
         e.preventDefault()
         if(kind==='invite'&&!confirm){check(true);return}

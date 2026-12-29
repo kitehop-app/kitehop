@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {canPair,client,listChats,searchScope,supportsChats} from './api.ts'
+import {canEndChat,canInvite,canPair,client,endChat,listChats,searchScope,supportsChats} from './api.ts'
 
 test('chat clients have immutable paths across delayed reads and writes',async t=>{
   const paths=[]
@@ -48,10 +48,53 @@ test('chat directory validates excerpts and invitation identities',async t=>{
   t.mock.method(globalThis,'fetch',async()=>Response.json({chats:[input]}))
   assert.deepEqual(await listChats(signal),[chat])
   for(const key of [{members:['bad']},{pending_devices:'bad'},{author_name:5},{icon:3},
+    {dissolved:1},{dissolved:true},{can_dissolve:'false'},
     {last_message:{author:'bad',time_ms:1}},{last_message:{author:peer,time_ms:1,file:{}}}]){
     input={...chat,...key}
     await assert.rejects(listChats(signal),/^Error: service$/)
   }
+})
+
+test('only joined custom chats can be left and only authorized active chats can be dissolved',async t=>{
+  const chat={id:'1'.repeat(32),device:'2'.repeat(64),name:'Study',primary:false,grouped:true,pending:false}
+  const signal=new AbortController().signal
+  const sent=[]
+  t.mock.method(globalThis,'fetch',async (url,{method,body})=>{
+    sent.push([url,method,JSON.parse(body)])
+    return Response.json(url.endsWith('/leave')?{cleanup:true}:{})
+  })
+  for(const flags of [{primary:true},{incoming:true},{grouped:false},{pending:true}]){
+    const blocked={...chat,...flags,can_dissolve:true}
+    assert.ok(!canInvite(blocked))
+    for(const action of ['leave','dissolve']){
+      assert.ok(!canEndChat(blocked,action))
+      await assert.rejects(endChat(blocked,action,signal),/^Error: forbidden$/)
+    }
+  }
+  const member={...chat,can_dissolve:true}
+  const local={...member,dissolved:true}
+  assert.ok(canInvite(chat))
+  assert.ok(!canInvite(local))
+  for(const blocked of [chat,{...chat,can_dissolve:false},local]){
+    assert.ok(canEndChat(blocked,'leave'))
+    await assert.rejects(endChat(blocked,'dissolve',signal),/^Error: forbidden$/)
+  }
+  assert.equal(await endChat(member,'dissolve',signal),false)
+  assert.equal(await endChat(local,'leave',signal),true)
+  assert.deepEqual(sent,['dissolve','leave'].map(verb=>['/api/chats/'+chat.id+'/'+verb,'POST',{device:chat.device}]))
+})
+
+test('busy operations and malformed responses cannot confirm deletion',async t=>{
+  const chat={id:'1'.repeat(32),device:'2'.repeat(64),name:'Study',primary:false,grouped:true,pending:false}
+  const signal=new AbortController().signal
+  let response
+  t.mock.method(globalThis,'fetch',async()=>response)
+  for(const value of [[],null,0,{cleanup:'true'},{error:'forbidden'}]){
+    response=Response.json(value)
+    await assert.rejects(endChat(chat,'leave',signal),/^Error: service$/)
+  }
+  response=Response.json({error:'busy'},{status:409})
+  await assert.rejects(endChat(chat,'leave',signal),/^Error: busy$/)
 })
 
 test('invitations, aliases and pairing choices address only their intended chat',async t=>{

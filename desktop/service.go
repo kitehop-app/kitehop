@@ -43,7 +43,8 @@ func startService(ctx context.Context, dir, bin string) error {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, p, "devices")
+	// Listing chats starts the service without implicitly selecting a recipient.
+	cmd := exec.CommandContext(ctx, p, "chats")
 	background(cmd)
 	if cmd.Run() != nil || !running(ctx, dir) {
 		return errors.New(tr("could not start the device service, run kitehop run for details", "无法启动设备服务，请运行 kitehop run 查看原因"))

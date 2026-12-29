@@ -1,6 +1,6 @@
 import {useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore} from 'react'
 import {createRoot} from 'react-dom/client'
-import {canPair,client,login, content, type Status, type Message, type Device, type Preferences} from './api'
+import {canInvite,canPair,client,login, content, type Status, type Message, type Device, type Preferences} from './api'
 import {Language, useT, describe} from './language'
 import {directory,DeviceSidebar,DeviceDetails} from './devices'
 import {ChatWindow,Sidebar,chatName,useChats} from './chats'
@@ -62,6 +62,7 @@ function App({systemZh,setLanguage}:{systemZh:boolean,setLanguage:(value:Prefere
   const [archive,setArchive] = useState(false)
   const [revision,refresh] = useState(0)
   const chats=useChats()
+  const dissolved=!!chats.current?.dissolved
   const {status:s,items,error,files} = useLive(archive,revision,chats.refresh)
   const [drawer,setDrawer] = useState(false)
   const [query,setQuery] = useState<Search>()
@@ -250,11 +251,14 @@ function App({systemZh,setLanguage}:{systemZh:boolean,setLanguage:(value:Prefere
   const connected = others.filter(d=>d.online).length
   const pending = s?.pending || s?.rejoin_pending
   const ready = s?.grouped && !archive
-  const canAdd = ready && canPair(s)
+  const canAdd = ready && canPair(s) &&
+    (!custom || chats.current?.device===s.id && canInvite(chats.current))
   const addLabel = t('Add a device','添加设备')
   const joinLabel = t('Join from this computer','从这台电脑加入')
   const archiveLabel = t('Local archive','本机存档')
+  const detailsLabel = dissolved?t('Chat details','聊天详情'):t('Chat members','聊天成员')
   const activity = archive ? t('Read-only · Only on this computer','只读 · 仅本机可见')
+    : dissolved ? t('Dissolved · Read-only on this computer','已解散 · 本机只读')
     : !s ? t('Connecting…','连接中…')
     : s.removed ? t('Removed','已移除')
     : connected ? <><i className="online"/>{t(
@@ -305,12 +309,12 @@ function App({systemZh,setLanguage}:{systemZh:boolean,setLanguage:(value:Prefere
         {chats.current&&<button className="mobile icon" title={t('Chats','聊天')} onClick={()=>setDrawer(true)}><Icon name="panel"/></button>}
         <div className="title">
           <h1 className="current-chat">
-            <button className="switch-chat" disabled={!s||archive||chats.current?.incoming} title={t('Chat members','聊天成员')} onClick={()=>show({kind:custom?'members':'devices'})}>
+            <button className="switch-chat" disabled={!s||archive||chats.current?.incoming} title={detailsLabel} onClick={()=>show({kind:custom?'members':'devices'})}>
               <bdi>{name}</bdi><Icon name="caret" size={15}/>
             </button>
             {archive&&<span>{archiveLabel}</span>}
           </h1>
-          <button className="connection" disabled={!s||archive||chats.current?.incoming} title={t('Chat members','聊天成员')} onClick={()=>show({kind:custom?'members':'devices'})}>{activity}</button>
+          <button className="connection" disabled={!s||archive||chats.current?.incoming} title={detailsLabel} onClick={()=>show({kind:custom?'members':'devices'})}>{activity}</button>
         </div>
         <div className="conversation-tools">
           {(ready || archive) && <button className="icon search-toggle" title={t('Search messages','搜索消息')} aria-pressed={!!query} onClick={()=>setQuery(query?undefined:{text:''})}><Icon name="search" size={20}/></button>}
@@ -335,11 +339,11 @@ function App({systemZh,setLanguage}:{systemZh:boolean,setLanguage:(value:Prefere
         </section>
         <div className="security"><Icon name="lock" size={15}/>{t('End-to-end encrypted','端到端加密')}</div>
       </> :
-      <History active={tabs.active?.id} key={s.id+archive+s.removed+library} covered={covered} preview={preview?tabs.open:undefined} library={library} status={s} items={items} files={files} archive={archive} query={query} focus={!query&&!archive&&chats.destination?.device===s.id?chats.destination:undefined} remove={message=>setConfirm({owner:s.id,kind:'delete',message})} notify={setToast}/>}
-      {ready && s.removed && <div className="recovery"><p>{t('This computer was removed. Add it again from a trusted device.', '这台电脑已被移除，请通过仍有权限的可信设备重新配对。')}</p>
+      <History active={tabs.active?.id} key={s.id+archive+s.removed+library} covered={covered} preview={preview?tabs.open:undefined} library={library} status={s} items={items} files={files} archive={archive} query={query} focus={!query&&!archive&&chats.destination?.device===s.id?chats.destination:undefined} remove={dissolved?undefined:message=>setConfirm({owner:s.id,kind:'delete',message})} notify={setToast}/>}
+      {ready && !dissolved && s.removed && <div className="recovery"><p>{t('This computer was removed. Add it again from a trusted device.', '这台电脑已被移除，请通过仍有权限的可信设备重新配对。')}</p>
         <button className="button primary" onClick={()=>open('rejoin')}>{actionLabel}</button></div>}
-      <StorageNotice report={files}/>
-      {s?.grouped && !s.removed && <Composer key={s.id} status={s} suspended={covered} hidden={archive || library || !!error} sent={()=>setQuery(undefined)}/>}
+      {!dissolved&&<StorageNotice report={files}/>}
+      {s?.grouped && !dissolved && !s.removed && <Composer key={s.id} status={s} suspended={covered} hidden={archive || library || !!error} sent={()=>setQuery(undefined)}/>}
       </div>
       </div>
       {!setting&&devices&&<DeviceDetails book={book} status={primary} error={needsPrimary?baseError:error}
@@ -352,7 +356,7 @@ function App({systemZh,setLanguage}:{systemZh:boolean,setLanguage:(value:Prefere
           {wide&&tabs.active&&<button className="icon" title={expanded?t('Show conversation','显示聊天'):t('Expand preview','展开预览')} onClick={()=>setExpanded(!expanded)}><Icon name={expanded?'panel':'fit'}/></button>}
         </div>
         {tabs.active&&currentMessage&&<Viewer key={tabs.active.id} file={tabs.active} source={source} notify={setToast}
-          remove={()=>setConfirm({owner:tabs.active!.device,kind:'delete',message:currentMessage})}/>}
+          remove={dissolved?undefined:()=>setConfirm({owner:tabs.active!.device,kind:'delete',message:currentMessage})}/>}
       </div>}
       <Settings open={setting} status={s} systemZh={systemZh} back={()=>setSetting(false)}/>
       {toast && <div className="toast" role="status">{toast}</div>}

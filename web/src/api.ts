@@ -177,7 +177,7 @@ export function client(chat:string) {
 
   async function action(path: string, signal: AbortSignal, input: Input) {
     const response = await request(path, signal, input)
-    return response.json() as Promise<{id?:string}>
+    return response.json() as Promise<{id?:string,cleanup?:boolean}>
   }
 
   // Keep changes from different windows independent. Only the status feed
@@ -247,11 +247,28 @@ export interface Chat {
   grouped:boolean
   pending:boolean
   incoming?:boolean
+  dissolved?:boolean
+  can_dissolve?:boolean
   icon?:string
   last_message?:Message
   author_name?:string
   members?:string[]
   pending_devices?:string[]
+}
+export type ChatAction='leave'|'dissolve'
+export function canEndChat(chat:Chat, action:ChatAction) {
+  return !chat.primary && chat.grouped && !chat.pending && !chat.incoming &&
+    (action==='leave' || action==='dissolve' && !chat.dissolved && chat.can_dissolve===true)
+}
+export function canInvite(chat:Chat) {
+  return !chat.primary && chat.grouped && !chat.incoming && !chat.pending && !chat.dissolved
+}
+export async function endChat(chat:Chat, action:ChatAction, signal:AbortSignal) {
+  if(!isChat(chat)||!canEndChat(chat,action))throw Error('forbidden')
+  const result=await client(chat.id).action(action,signal,{device:chat.device})
+  if(!result||typeof result!=='object'||Array.isArray(result)||'error' in result||
+    result.cleanup!==undefined&&typeof result.cleanup!=='boolean')throw Error('service')
+  return result.cleanup===true
 }
 function validDevice(id:unknown) {
   return typeof id==='string'&&/^[a-f0-9]{64}$/.test(id)
@@ -269,7 +286,10 @@ export function isChat(c:unknown):c is Chat{
   for(const ids of [row.members,row.pending_devices]){
     if(ids!==undefined&&(!Array.isArray(ids)||!ids.every(validDevice)))return false
   }
-  if(row.incoming!==undefined&&typeof row.incoming!=='boolean')return false
+  for(const flag of [row.incoming,row.dissolved,row.can_dissolve]){
+    if(flag!==undefined&&typeof flag!=='boolean')return false
+  }
+  if(row.primary&&row.dissolved)return false
   if(row.icon!==undefined&&typeof row.icon!=='string'||row.author_name!==undefined&&typeof row.author_name!=='string')return false
   return typeof row.id==='string'&&/^[a-f0-9]{32}$/.test(row.id)&&typeof row.name==='string'&&
     validDevice(row.device)&&typeof row.primary==='boolean'&&

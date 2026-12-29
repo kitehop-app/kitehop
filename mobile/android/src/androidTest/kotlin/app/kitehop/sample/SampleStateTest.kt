@@ -34,6 +34,7 @@ object SampleStateTest {
         manualDestinationsSurviveDiscoveryFailures()
         addPromptsAreBoundToTheAttempt()
         roomsStaySeparateAndAliasesAreLocal()
+        closedChatsKeepReadAccessOnly()
         searchIsScopedAndUsesLocalDateBoundaries()
         pageThroughFilesByChatAndMessage()
         previewsOnlyRevealTheChosenDetails()
@@ -195,6 +196,34 @@ object SampleStateTest {
         check(runCatching { chat("bad/route").room() }.isFailure)
     }
 
+    private fun closedChatsKeepReadAccessOnly() {
+        val member = chat(customID).put("can_dissolve", true).room()
+        val restricted = chat(customID).room()
+        val closed = chat(customID).put("dissolved", true).put("can_dissolve", true).room()
+        for (blocked in listOf(chat(mainID).put("can_dissolve", true).room(),
+            member.copy(incoming = true), member.copy(grouped = false), member.copy(pairing = true))) {
+            check(ChatAction.entries.none(blocked::allows))
+        }
+        check(member.allows(ChatAction.Dissolve) && member.allows(ChatAction.Leave))
+        check(restricted.allows(ChatAction.Leave) && !restricted.allows(ChatAction.Dissolve))
+        check(closed.available && !closed.writable && !closed.canInvite(other))
+        check(closed.allows(ChatAction.Leave) && !closed.allows(ChatAction.Dissolve))
+        check(Query(customID).path(closed) == "/chats/$customID/history?limit=50")
+        check(runCatching { chat(mainID).put("dissolved", true).room() }.isFailure)
+        check(runCatching { chat(customID).put("dissolved", "true").room() }.isFailure)
+        check(runCatching { chat(customID).put("can_dissolve", "true").room() }.isFailure)
+        val sent = mutableListOf<String>()
+        fun post(path: String, body: JSONObject): JSONObject {
+            sent += path
+            check(body.length() == 1 && body.getString("device") == local)
+            return if (path.endsWith("/leave")) JSONObject().put("cleanup", true) else JSONObject()
+        }
+        check(runCatching { restricted.end(ChatAction.Dissolve, ::post) }.isFailure)
+        check(!member.end(ChatAction.Dissolve, ::post))
+        check(closed.end(ChatAction.Leave, ::post))
+        check(sent == listOf("/chats/$customID/dissolve", "/chats/$customID/leave"))
+    }
+
     private fun searchIsScopedAndUsesLocalDateBoundaries() {
         val query = Query(customID, "A&B + 世界", Category.Media, java.time.LocalDate.of(2024, 10, 6))
         val room = chat(customID).room()
@@ -278,6 +307,8 @@ object SampleStateTest {
         check(notes.accept(empty.copy(rooms = listOf(high)), null) != null)
         check(notes.accept(incoming(121), null) == null)
         check(notes.accept(empty.copy(rooms = listOf(high)), null) == null)
+        val dissolved = incoming(130).rooms.last().copy(dissolved = true)
+        check(notes.accept(empty.copy(rooms = listOf(dissolved)), null) == null)
     }
 
     private fun clipboardWindowsFenceLateAndRepeatedChanges() {

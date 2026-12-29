@@ -62,6 +62,7 @@ internal class SampleModel(private val app: Application) : AndroidViewModel(app)
         documents?.close()
         transferring = false
         documents = peer?.let { Documents(app, it) }
+        screen.library?.let { documents?.retain(it) }
         refreshRelay()
     }
     var sharing by mutableStateOf(prefs.getBoolean("relay", false))
@@ -162,6 +163,14 @@ internal class SampleModel(private val app: Application) : AndroidViewModel(app)
         val expected = session
         main.post {
             if (active && generation == expected) {
+                if (next.library != null && next.library !== screen.library) {
+                    nav.reconcile(next.library)
+                    documents?.retain(next.library)
+                    if (notice?.let { next.library.room(it.room)?.writable != true } == true) notice = null
+                    val room = (nav.page as? Page.Members)?.room
+                    if (room != null && screen.library?.room(room)?.dissolved == false &&
+                        next.library.room(room)?.dissolved == true) nav.back()
+                }
                 if (focused && next.library != null) {
                     val visible = when (val page = nav.page) {
                         is Page.Chat -> page.id
@@ -398,7 +407,10 @@ internal class SampleModel(private val app: Application) : AndroidViewModel(app)
             val body = JSONObject().put("devices", JSONArray(ids.toList()))
             val result = if (room == null)
                 peer.post("/chats", body.put("name", name.trim()).put("icon", icon))
-            else peer.post(room.path + "/invite", body)
+            else {
+                check(!room.primary && writable(room))
+                peer.post(room.path + "/invite", body)
+            }
             val id = result.room().id
             onSuccess { done(id) }
         }
@@ -411,9 +423,30 @@ internal class SampleModel(private val app: Application) : AndroidViewModel(app)
     }
 
     fun post(room: Room, text: String) = action { peer, _ ->
-        require(text.isNotBlank() && text.toByteArray().size <= (1 shl 20))
+        require(writable(room) && text.isNotBlank() && text.toByteArray().size <= (1 shl 20))
         peer.post(room.path + "/messages", JSONObject().put("text", text))
-        onSuccess { if (nav.drafts[room.id] == text) nav.drafts.remove(room.id) }
+        onSuccess { if (nav.drafts[room.draftKey] == text) nav.drafts.remove(room.draftKey) }
+    }
+
+    private fun writable(room: Room) = current.library?.room(room.id)?.let {
+        it.device == room.device && it.writable
+    } == true
+
+    fun endChat(room: Room, choice: ChatAction) = action { peer, _ ->
+        val latest = current.library?.room(room.id)
+        if (latest == null || latest.device != room.device || latest.name != room.name || latest.dissolved != room.dissolved ||
+            !latest.allows(choice)) {
+            publish(current.copy(error = R.string.chat_changed))
+            return@action
+        }
+        try {
+            val cleanup = latest.end(choice) { path, body -> peer.post(path, body) }
+            if (cleanup) onSuccess {
+                android.widget.Toast.makeText(app, R.string.cleanup_pending, android.widget.Toast.LENGTH_LONG).show()
+            }
+        } catch (e: Exception) {
+            publish(current.copy(error = if (e.message == "busy") R.string.chat_busy else R.string.chat_changed))
+        }
     }
 
     fun transfer(selection: Selection) {
@@ -421,8 +454,7 @@ internal class SampleModel(private val app: Application) : AndroidViewModel(app)
         nav.selectedFile = null
         val request = selection.document
         val files = documents ?: return
-        val room = screen.library?.room(request.room) ?: return
-        if (room.device != request.device || !room.available) return
+        if (screen.library?.let { request.valid(it) } != true) return
         transferring = true
         files.transfer(selection) { success ->
             if (active && documents === files) {
@@ -444,7 +476,7 @@ internal class SampleModel(private val app: Application) : AndroidViewModel(app)
         documents?.preview(record, pixels, show) ?: Runnable {}
 
     fun fetch(room: Room, record: Record) = action { peer, _ ->
-        check(room.id == record.room)
+        check(room.id == record.room && writable(room))
         peer.post(room.path + "/files/" + record.id + "/fetch", JSONObject().put("device", room.device))
     }
 
