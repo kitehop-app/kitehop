@@ -5,6 +5,7 @@ export type Mark = {
   kind: Exclude<Tool,'select'>
   color: string
   weight: number
+  angle?: number
   from: Point
   to: Point
   points?: Point[]
@@ -78,6 +79,15 @@ function trace(c:CanvasRenderingContext2D, m:Mark) {
   const {from:a,to:b} = m
   const r = between(a,b)
   c.beginPath()
+  // Build the path in image coordinates. Restoring the transform leaves
+  // the current path intact for both stroke rendering and hit testing.
+  if (m.angle) {
+    const x=r.x+r.width/2,y=r.y+r.height/2
+    c.save()
+    c.translate(x,y)
+    c.rotate(m.angle)
+    c.translate(-x,-y)
+  }
   switch (m.kind) {
     case 'rect':
       c.rect(r.x,r.y,r.width,r.height)
@@ -102,6 +112,7 @@ function trace(c:CanvasRenderingContext2D, m:Mark) {
       }
       break
   }
+  if (m.angle) c.restore()
 }
 
 // Preview and PNG export share the exact same drawing operations. Coordinates
@@ -124,7 +135,7 @@ export function paint(c:CanvasRenderingContext2D, marks:Mark[]) {
   }
 }
 
-export function hitMark(c:CanvasRenderingContext2D, marks:Mark[], p:Point, margin:number) {
+export function hitMark(c:CanvasRenderingContext2D, marks:Mark[], p:Point, margin:number, tool:Tool = 'select') {
   c.save()
   c.resetTransform()
   c.lineCap = 'round'
@@ -132,6 +143,7 @@ export function hitMark(c:CanvasRenderingContext2D, marks:Mark[], p:Point, margi
   try {
     for (let i=marks.length-1;i>=0;i--) {
       const m = marks[i]
+      if (tool!=='select' && m.kind!==tool) continue
       if (m.kind==='text') {
         c.font = '600 '+fontSize(m)+'px '+fontFace
         const width = c.measureText(m.text ?? '').width

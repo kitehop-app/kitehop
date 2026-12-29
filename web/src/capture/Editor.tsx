@@ -2,6 +2,8 @@ import {useEffect, useLayoutEffect, useRef, useState, type PointerEvent} from 'r
 import {between, clamp, fit, fontFace, fontSize, highlight, hitMark, initial, inside, paint, rasterSize, record, step, toPNG, validRect, windowAt,
   type Mark, type Point, type Rect, type Tool} from './model'
 import {CommandButton, palette, tools, type Output} from './tools'
+import {editMark, geometric, type Edit, type Handle} from './transform'
+import {Handles} from './Handles'
 import './editor.css'
 
 type Props = {
@@ -11,7 +13,7 @@ type Props = {
   onCancel:()=>void
   onFinish:(action:Output,render:()=>Promise<Blob>)=>Promise<void>
 }
-type Gesture = {id:number, origin:Point, anchor:Point, resize:boolean, mark?:Mark}
+type Gesture = {id:number, origin:Point, anchor:Point, resize:boolean, mark?:Mark, edit?:Edit}
 
 const corners = ['nw','ne','se','sw']
 
@@ -53,6 +55,9 @@ function Session({image,windows,zh,onCancel,onFinish}:Props) {
   const [hover,setHover] = useState<Rect>()
   const [area,setArea] = useState<Rect>()
   const [mark,setMark] = useState<Mark>()
+  const [editPreview,setPreview] = useState<{mark:Mark,rotationStart?:Mark}>()
+  const preview=editPreview?.mark
+  const [overEdge,setOverEdge] = useState(false)
   const [text,setText] = useState<Mark>()
   const [tool,setTool] = useState<Tool>('select')
   const [active,setActive] = useState(-1)
@@ -71,13 +76,14 @@ function Session({image,windows,zh,onCancel,onFinish}:Props) {
   const {x:dx,y:dy,scale} = layout ?? {x:0,y:0,scale:1}
   const selected = area ?? crop ?? hover ?? screen
   const cssBox = (r:Rect) => ({left:dx+r.x*scale,top:dy+r.y*scale,width:r.width*scale,height:r.height*scale})
-  const choice = tool==='select' ? marks[active] : undefined
-  const showBar = unavailable || (!area && !mark)
+  const choice = preview ?? marks[active]
+  const showBar = unavailable || (!area && !mark && !preview)
 
   useLayoutEffect(() => {
     const el = root.current!
     const measure = () => {
       const {width,height} = el.getBoundingClientRect()
+      if (gesture.current) resetGesture()
       setView({width,height})
     }
     const observer = new ResizeObserver(measure)
@@ -126,18 +132,19 @@ function Session({image,windows,zh,onCancel,onFinish}:Props) {
       const clip = area ?? crop
       c.rect(clip.x,clip.y,clip.width,clip.height)
       c.clip()
-      paint(c,marks)
+      paint(c,preview?marks.map((m,i)=>i===active?preview:m):marks)
       if (mark) paint(c,[mark])
-      if (choice) highlight(c,choice,scale)
+      if (choice && !geometric(choice.kind)) highlight(c,choice,scale)
       c.restore()
     } catch { setRasterError(true) }
-  },[w,h,crop,area,marks,mark,choice,scale,unavailable])
+  },[w,h,crop,area,marks,mark,choice,preview,active,scale,unavailable])
 
   function choose(r:Rect) {
     if (!validRect(r)) return
     commitText()
     setHistory(h=>record(h,{crop:r,marks:h.present.marks}))
     setActive(-1)
+    setOverEdge(false)
     setPinned(undefined)
   }
 
@@ -167,14 +174,16 @@ function Session({image,windows,zh,onCancel,onFinish}:Props) {
     if (!choice) return
     setHistory(record(history,{crop,marks:marks.filter((_,i)=>i!==active)}))
     setActive(-1)
+    setOverEdge(false)
   }
 
   function navigate(redo:boolean) {
     commitText()
     setHistory(h=>step(h,redo))
     setActive(-1)
+    setOverEdge(false)
     setHover(undefined)
-    setTool('select')
+    if (!geometric(tool)) setTool('select')
   }
 
   function cancel() {
@@ -205,7 +214,8 @@ function Session({image,windows,zh,onCancel,onFinish}:Props) {
     function key(e:KeyboardEvent) {
       if (e.isComposing || e.keyCode===229) return
       const k = e.key.toLowerCase(), mod = e.metaKey || e.ctrlKey
-      if (k==='escape') cancel()
+      if (k==='escape' && gesture.current?.edit) resetGesture()
+      else if (k==='escape') cancel()
       else if (pending || unavailable || text || gesture.current) return
       else if (mod && (k==='z' || k==='y')) navigate(k==='y' || e.shiftKey)
       else if (mod && k==='c' && crop) void finish('copy')
@@ -230,27 +240,34 @@ function Session({image,windows,zh,onCancel,onFinish}:Props) {
     const p = pixel(e)
     return clamp({x:Math.round(p.x),y:Math.round(p.y)},screen)
   }
+  function pick(p:Point) {
+    if (!crop || !inside(crop,p) || (tool!=='select' && !geometric(tool))) return -1
+    const c=ink.current?.getContext('2d')
+    return c ? hitMark(c,marks,p,5/scale,tool) : -1
+  }
   function begin(e:PointerEvent<HTMLDivElement>) {
     if (e.button!==0 || !e.isPrimary || gesture.current || pending || unavailable) return
     if (text) { commitText(); return }
     const p = point(e)
-    const corner = (e.target as HTMLElement).dataset.corner
-    if (!corner && !inside(screen,pixel(e))) return
+    const {corner,handle} = (e.target as HTMLElement).dataset
+    const raw = pixel(e)
+    if (!corner && !handle && !inside(screen,raw)) return
     const g:Gesture = {id:e.pointerId,origin:p,anchor:p,resize:false}
     setFailed(false)
-    if (crop && corner) {
+    setOverEdge(false)
+    const index=handle?active:corner?-1:pick(raw)
+    if (index>=0) {
+      const source=marks[index]
+      setActive(index)
+      setColor(source.color)
+      if (!geometric(source.kind)) return
+      g.origin=raw
+      g.edit={index,source,handle:(handle as Handle) || 'move'}
+    } else if (crop && corner) {
       g.anchor = {x:crop.x+(corner.includes('w')?crop.width:0),y:crop.y+(corner.includes('n')?crop.height:0)}
       g.resize = true
-    } else if (crop && inside(crop,p)) {
-      if (tool==='select') {
-        const c = ink.current?.getContext('2d')
-        const index = c ? hitMark(c,marks,p,5/scale) : -1
-        if (index>=0) {
-          setActive(index)
-          setColor(marks[index].color)
-          return
-        }
-      } else {
+    } else if (crop && inside(crop,raw)) {
+      if (tool!=='select') {
         const m:Mark = {kind:tool, from:p, to:p, color, weight:Math.max(1,Math.round(3/scale))}
         if (tool==='text') {
           // The subsequent mouse down would otherwise blur the new field
@@ -269,7 +286,7 @@ function Session({image,windows,zh,onCancel,onFinish}:Props) {
         g.mark = m
       }
     }
-    setActive(-1)
+    if (!g.edit) setActive(-1)
     gesture.current = g
     e.currentTarget.setPointerCapture(e.pointerId)
   }
@@ -291,28 +308,59 @@ function Session({image,windows,zh,onCancel,onFinish}:Props) {
   function move(e:PointerEvent<HTMLDivElement>) {
     const g = gesture.current
     if (!g) {
-      if (!crop && !unavailable) {
-        const p=pixel(e)
-        setHover(inside(screen,p)?windowAt(p,windows,screen):undefined)
+      if (unavailable || pending) return
+      const p=pixel(e)
+      if (!crop) setHover(inside(screen,p)?windowAt(p,windows,screen):undefined)
+      else {
+        const index=pick(p)
+        setOverEdge(index>=0 && geometric(marks[index].kind))
       }
       return
     }
     if (e.pointerId!==g.id) return
+    if (g.edit && crop) {
+      const result=editMark(g.edit,g.origin,pixel(e),crop,scale,e.shiftKey)
+      setPreview(result===g.edit.source?undefined:{
+        mark:result,rotationStart:g.edit.handle==='rotate'?g.edit.source:undefined
+      })
+      return
+    }
     const next = update(g,point(e))
     setArea(next.area)
     setMark(next.mark)
   }
 
-  function stop(e:PointerEvent<HTMLDivElement>) {
-    if (gesture.current?.id!==e.pointerId) return
+  function resetGesture() {
     gesture.current = undefined
+    setPreview(undefined)
+    setOverEdge(false)
     setArea(undefined)
     setMark(undefined)
+  }
+
+  useEffect(()=>{
+    window.addEventListener('blur',resetGesture)
+    return ()=>window.removeEventListener('blur',resetGesture)
+  },[])
+
+  function stop(e:PointerEvent<HTMLDivElement>) {
+    if (gesture.current?.id===e.pointerId) resetGesture()
   }
 
   function end(e:PointerEvent<HTMLDivElement>) {
     const g = gesture.current
     if (!g || e.pointerId!==g.id) return
+    if (g.edit && crop) {
+      const {index,source}=g.edit
+      const result=editMark(g.edit,g.origin,pixel(e),crop,scale,e.shiftKey)
+      stop(e)
+      if (result!==source && marks[index]===source) {
+        const updated=marks.slice()
+        updated[index]=result
+        setHistory(record(history,{crop,marks:updated}))
+      }
+      return
+    }
     const next = update(g,point(e))
     stop(e)
     if (next.mark) {
@@ -330,7 +378,8 @@ function Session({image,windows,zh,onCancel,onFinish}:Props) {
 
   return <div ref={root} className="kh-shot" role="group" tabIndex={-1} aria-label={zh?'截图':'Screenshot'}
     onContextMenu={e=>e.preventDefault()}>
-    <div className="shot-surface" data-tool={crop ? tool : 'select'}
+    <div className={preview?'shot-surface editing':'shot-surface'} style={{cursor:overEdge?'move':undefined}}
+      onPointerLeave={()=>setOverEdge(false)} data-tool={crop ? tool : 'select'}
       onPointerDown={begin} onPointerMove={move} onPointerUp={end}
       onPointerCancel={stop} onLostPointerCapture={stop}>
       <canvas ref={base} style={cssBox(screen)}/>
@@ -338,6 +387,10 @@ function Session({image,windows,zh,onCancel,onFinish}:Props) {
       {!unavailable && <div className="shot-frame" style={cssBox(selected)}>
         {crop && corners.map(c=><i key={c} data-corner={c}/>)}
       </div>}
+      {!unavailable && choice && geometric(choice.kind) &&
+        <Handles mark={choice} rotationStart={editPreview?.rotationStart} editing={!!preview}
+          scale={scale} origin={{x:dx,y:dy}} view={view} zh={zh}
+          barHeight={barHeight} barTop={dock.top ?? view.height-(dock.bottom??0)-barHeight}/>}
       {!unavailable && <div className="shot-dimensions" style={{
         left:Math.max(8,Math.min(view.width-142,dx+selected.x*scale+6)),
         top:Math.max(8,Math.min(view.height-35,above>35?above-32:above+8))
@@ -374,7 +427,7 @@ function Session({image,windows,zh,onCancel,onFinish}:Props) {
         }}>
         <div className="shot-group">
           {tools.map(k=><CommandButton key={k} name={k} zh={zh} active={tool===k} disabled={pending}
-            run={()=>{ commitText(); setTool(k); setActive(-1) }}/>)}
+            run={()=>{ commitText(); setTool(k); setOverEdge(false); setActive(-1) }}/>)}
         </div>
         <div className="shot-group shot-colors">
           {palette.map(([value,cn,en])=><button type="button" key={value} title={zh?cn:en} aria-label={zh?cn:en}
