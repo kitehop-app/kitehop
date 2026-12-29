@@ -1,7 +1,98 @@
 import SwiftUI
 import PhotosUI
 
+// Sample the reader's position before leaving. Keyboard animations can
+// move either edge first, even after the session has finished opening.
+// Only a reader scroll or an explicit jump should release that decision.
+final class ConversationViewport {
+    var end: CGFloat?
+    private var inputTop: CGFloat?
+    private var pinned: Bool?
+    private var offset: CGFloat?
+    private var savedOffset: CGFloat?
+    private var clamped = false
+
+    private var atEnd: Bool {
+        guard let end, let inputTop else { return false }
+        return end <= inputTop + 1
+    }
+
+    var followsEnd: Bool { pinned ?? atEnd }
+
+    func pause() {
+        // An interruption can recur while the keyboard is still returning.
+        if clamped, savedOffset != nil { return }
+        // Also pick up non-drag scrolling such as a status bar tap.
+        pinned = atEnd
+        savedOffset = atEnd ? nil : offset
+        clamped = false
+    }
+
+    func readerScrolled() {
+        pinned = nil
+        savedOffset = nil
+    }
+
+    func jumpToEnd() {
+        pinned = true
+        savedOffset = nil
+    }
+
+    // The viewport expands when the keyboard retracts. A short scroll back
+    // can then exceed the new range. Restore it once it fits again.
+    func measure(offset: CGFloat, limit: CGFloat) -> CGFloat? {
+        self.offset = offset
+        guard let target = savedOffset else { return nil }
+        if limit + 1 < target {
+            clamped = true
+            return nil
+        }
+        guard clamped else { return nil }
+        savedOffset = nil
+        return abs(target - offset) > 1 ? target : nil
+    }
+
+    func moveInput(to top: CGFloat) -> Bool {
+        defer { inputTop = top }
+        guard let inputTop, top.rounded() < inputTop.rounded() else { return false }
+        if pinned == nil { pinned = followsEnd }
+        return followsEnd
+    }
+}
+
+private extension View {
+    @ViewBuilder func trackReading(in viewport: ConversationViewport) -> some View {
+        if #available(iOS 18, *) {
+            modifier(ReadingPosition(viewport: viewport))
+        } else {
+            simultaneousGesture(DragGesture().onChanged { _ in viewport.readerScrolled() })
+        }
+    }
+}
+
+@available(iOS 18, *)
+private struct ReadingPosition: ViewModifier {
+    let viewport: ConversationViewport
+    @State private var position = ScrollPosition()
+
+    func body(content: Content) -> some View {
+        content.scrollPosition($position)
+            .onScrollPhaseChange { _, phase in
+                if phase == .interacting || phase == .animating { viewport.readerScrolled() }
+            }
+            .onScrollGeometryChange(for: ScrollGeometry.self) { $0 } action: { _, geometry in
+                let offset = geometry.contentOffset.y + geometry.contentInsets.top
+                let limit = geometry.contentSize.height - geometry.containerSize.height
+                if let target = viewport.measure(offset: offset, limit: limit) {
+                    position.scrollTo(y: target)
+                }
+            }
+    }
+}
+
 struct Conversation: View {
+    @Environment(\.scenePhase) private var phase
+    @State private var viewport = ConversationViewport()
     @EnvironmentObject private var model: SampleModel
     @EnvironmentObject private var nav: Navigation
     @StateObject private var loader = HistoryLoader()
@@ -9,7 +100,7 @@ struct Conversation: View {
     let directory: ChatDirectory
 
     var body: some View {
-        let request = HistoryRequest(directory: directory, scope: chat.id, pages: loader.pages)
+        let request = HistoryRequest(directory: directory, scope: chat.id, pages: loader.pages, session: model.historySession)
         let active = directory.membership(chat) != nil && !loader.batch.removed
         ScrollViewReader { scroll in
             PaddedPage {
@@ -36,18 +127,32 @@ struct Conversation: View {
                 ForEach(active ? loader.batch.items : []) { item in
                     MessageBubble(item: item) { loader.selected = item }
                 }
-                Color.clear.frame(height: 1).id("bottom")
+                Color.clear.frame(height: 1)
+                    .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxY } action: { viewport.end = $0 }
+                    .onDisappear { viewport.end = nil }
+                    .id("bottom")
             }
+            .trackReading(in: viewport)
             .safeAreaInset(edge: .top, spacing: 0) {
                 Color.clear.frame(height: NavigationFade.depth + 6).allowsHitTesting(false)
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 if active {
-                    Composer(chat: chat) { scroll.scrollTo("bottom", anchor: .bottom) }
+                    Composer(chat: chat)
                         .frame(maxWidth: 760).disabled(loader.failed || loader.loading)
+                        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { top in
+                            if viewport.moveInput(to: top) { scroll.scrollTo("bottom", anchor: .bottom) }
+                        }
                 }
             }
-            .onChange(of: loader.batch.items.last?.id) { _ in scroll.scrollTo("bottom", anchor: .bottom) }
+            .onChange(of: phase == .active && model.directory != nil) { live in
+                if !live { viewport.pause() }
+                else if viewport.followsEnd { scroll.scrollTo("bottom", anchor: .bottom) }
+            }
+            .onChange(of: loader.batch.items.last?.id) { _ in
+                viewport.jumpToEnd()
+                scroll.scrollTo("bottom", anchor: .bottom)
+            }
         }
         .toolbarBackground(.hidden, for: .navigationBar)
         .overlay(alignment: .top) { NavigationFade() }
@@ -77,7 +182,10 @@ struct Conversation: View {
                 }.disabled(!directory.canAdd(to: chat, removed: loader.batch.removed))
             }
         }
-        .task(id: request) { await loader.watch(request, using: model) }
+        .task(id: model.directory == nil ? nil : request) {
+            guard model.directory != nil else { return }
+            await loader.watch(request, using: model)
+        }
         .sheet(item: $loader.selected) { MessageReader(item: $0) }
     }
 }
@@ -150,10 +258,7 @@ private struct Composer: View {
     @State private var importing = false
     @State private var photo: PhotosPickerItem?
     @State private var attachment: Attachment?
-    @FocusState private var focused: Bool
-    @State private var previousTop: Int?
     let chat: Chat
-    let revealLatest: () -> Void
 
     private var draft: String { model.drafts[chat.id] ?? "" }
     private var tooLong: Bool { draft.utf8.count > (attachment == nil ? 1 << 20 : 2048) }
@@ -183,29 +288,25 @@ private struct Composer: View {
                 } label: {
                     Image(systemName: "plus").font(.title2.weight(.medium)).foregroundStyle(Color.primary)
                         .frame(width: 44, height: 44).contentShape(Circle())
-                }.accessibilityLabel("Attach")
+                }.accessibilityLabel("Attach").disabled(model.busy)
                 let destination: LocalizedStringKey = "Send to \(chat.title)…"
+                // Keep focus while the store reopens. Only actions require a live session.
                 TextField(destination, text: Binding(get: { draft }, set: { model.drafts[chat.id] = $0 }),
                           prompt: Text(destination).foregroundColor(.primary.opacity(0.68)), axis: .vertical)
-                    .textFieldStyle(.plain).focused($focused).lineLimit(1...5)
+                    .textFieldStyle(.plain).lineLimit(1...5)
                     .padding(.vertical, 9).frame(maxWidth: .infinity, minHeight: 44)
                     .accessibilityHint(chat.primary ? Text("Visible to all paired devices") : Text(verbatim: chat.title))
                 Button(action: send) {
                     Image(systemName: "arrow.up").font(.title3.bold()).foregroundStyle(Color.onAmber)
                         .frame(width: 40, height: 40).background(Color.amber, in: Circle())
                         .frame(width: 44, height: 44).contentShape(Circle())
-                }.disabled(tooLong || (attachment == nil && draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
+                }.disabled(model.busy || tooLong || (attachment == nil && draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
                     .accessibilityLabel("Send")
-            }.disabled(model.busy || importing)
+            }.disabled(importing)
         }
         .padding(6)
         .modifier(ComposerGlass())
         .padding(.horizontal, 13).padding(.vertical, 6)
-        .onGeometryChange(for: Int.self) { Int($0.frame(in: .global).minY.rounded()) } action: { top in
-            // The two-value geometry callback requires iOS 18.
-            defer { previousTop = top }
-            if let previousTop, top < previousTop, focused || importing || attachment != nil { revealLatest() }
-        }
         .photosPicker(isPresented: $showPhotos, selection: $photo, matching: .any(of: [.images, .videos]))
         .fileImporter(isPresented: $showFiles, allowedContentTypes: [.item]) { result in
             guard case .success(let url) = result else { return }

@@ -40,8 +40,9 @@ private struct KiteHopView: View {
     var body: some View {
         NavigationStack(path: $nav.stack) {
             Group {
-                if let directory = model.directory {
+                if let directory = model.displayedDirectory {
                     HomeTabs(selection: $nav.tab) { tab in home(tab, directory) }
+                        .id(directory.status.id)
                 } else if let problem = model.problem {
                     VStack(spacing: 18) {
                         Image("Amber").resizable().scaledToFit().frame(width: 64)
@@ -57,7 +58,7 @@ private struct KiteHopView: View {
             .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(for: Route.self) { route in
                 Group {
-                    if let directory = model.directory {
+                    if let directory = model.displayedDirectory {
                         destination(route, directory)
                     } else {
                         ProgressView()
@@ -69,7 +70,7 @@ private struct KiteHopView: View {
             }
         }
         .overlay(alignment: .top) {
-            if model.busy { ProgressView().padding(10).background(.regularMaterial, in: Capsule()) }
+            if model.showsActivity { ProgressView().padding(10).background(.regularMaterial, in: Capsule()) }
         }
         .overlay(alignment: .top) {
             if phase == .active, let incoming, !nav.stack.contains(.conversation(incoming.id)), let directory = model.directory,
@@ -85,6 +86,12 @@ private struct KiteHopView: View {
         .task(id: incoming) {
             guard incoming != nil else { return }
             do { try await Task.sleep(for: .seconds(4)); incoming = nil } catch {}
+        }
+        .onChange(of: model.displayedDirectory?.status.id) { _ in
+            // On failure, expose the retry screen instead of leaving a detail
+            // route waiting for a directory. Routes also belong to one identity.
+            nav.stack = []
+            nav.pairing = false
         }
         .onChange(of: model.directory) { directory in
             defer { previous = directory }

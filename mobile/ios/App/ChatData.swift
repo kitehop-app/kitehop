@@ -155,7 +155,7 @@ struct ChatDirectory: Equatable, Sendable {
     init(chats: [Chat], status: DeviceStatus) throws {
         guard let primary = chats.first(where: \.primary), primary.device == status.id,
               chats.filter(\.primary).count == 1, Set(chats.map(\.id)).count == chats.count else {
-            throw DeviceStore.Failure.stale
+            throw DeviceStore.Failure.storage
         }
         self.primary = primary
         self.chats = [primary] + chats.filter { !$0.primary }.sorted {

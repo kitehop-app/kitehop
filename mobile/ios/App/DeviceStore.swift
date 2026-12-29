@@ -34,7 +34,7 @@ actor DeviceStore: SampleStore {
         var peerError = false
     }
 
-    enum Failure: Error { case storage, address, operation, stale }
+    enum Failure: Error { case storage, address, operation, staleMessage }
 
     private let keys: KeychainStore
     private let directory: URL?
@@ -132,7 +132,7 @@ actor DeviceStore: SampleStore {
             guard error == nil else { throw Failure.operation }
         case let .reopen(message):
             let before = try read(instance)
-            guard !before.pairing, message.map(before.canVerify) ?? true else { throw Failure.stale }
+            guard !before.pairing, message.map(before.canVerify) ?? true else { throw Failure.staleMessage }
             try close()
             // Check durable state before reinjecting discovery candidates.
             let after = try read(open())

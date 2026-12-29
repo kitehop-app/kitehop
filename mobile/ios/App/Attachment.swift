@@ -115,11 +115,12 @@ struct AttachmentImage: View {
                 }.padding(6)
             }
         }
-        .task(id: phase == .active && item.file?.complete == true) {
-            guard phase == .active, item.isPhoto, item.file?.complete == true, let size = item.file?.size, size <= 8 * 1024 * 1024 else {
+        .task(id: phase == .active && model.directory != nil && item.file?.complete == true) {
+            guard item.isPhoto, item.file?.complete == true, let size = item.file?.size, size <= 8 * 1024 * 1024 else {
                 image = nil
                 return
             }
+            guard phase == .active, model.directory != nil, image == nil else { return }
             guard let copy = try? await attachmentRead({ try await Attachment.export(item, using: model) }) else { return }
             let thumbnail = await Task.detached(priority: .utility) { copy.thumbnail() }.value
             if !Task.isCancelled { image = thumbnail }

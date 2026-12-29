@@ -10,12 +10,14 @@ struct HistoryItem: Identifiable, Equatable, Sendable {
 }
 
 struct HistoryRequest: Equatable {
+    let session: Int
     let chats: [Chat]
     let scope: String?
     var filter = HistoryFilter()
     var pages = 1
 
-    init(directory: ChatDirectory, scope: String?, filter: HistoryFilter = .init(), pages: Int) {
+    init(directory: ChatDirectory, scope: String?, filter: HistoryFilter = .init(), pages: Int, session: Int = 0) {
+        self.session = session
         self.scope = scope
         chats = directory.chats.filter { directory.membership($0) != nil && (scope == nil || $0.id == scope) }
         self.filter = filter
@@ -158,7 +160,8 @@ struct HistoryPage: View {
     let scope: String?
 
     var body: some View {
-        let request = HistoryRequest(directory: directory, scope: scope, filter: filter, pages: loader.pages)
+        let request = HistoryRequest(directory: directory, scope: scope, filter: filter,
+                                     pages: loader.pages, session: model.historySession)
         VStack(spacing: 0) {
             SearchControls(filter: $filter).padding(.horizontal, 20)
             PaddedPage {
@@ -192,7 +195,10 @@ struct HistoryPage: View {
         .frame(maxWidth: 760)
         .navigationTitle(scope.flatMap(directory.chat)?.title ?? String(localized: "Search chat history"))
         .onChange(of: filter) { _ in loader.pages = 1 }
-        .task(id: request) { await loader.watch(request, using: model) }
+        .task(id: model.directory == nil ? nil : request) {
+            guard model.directory != nil else { return }
+            await loader.watch(request, using: model)
+        }
         .sheet(item: $loader.selected) { MessageReader(item: $0) }
     }
 

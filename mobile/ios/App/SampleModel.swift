@@ -23,7 +23,12 @@ final class SampleModel: ObservableObject {
     @Published private(set) var status: Snapshot? {
         didSet { updateRelay() }
     }
-    @Published private(set) var directory: ChatDirectory? { didSet { updateRelay() } }
+    // Keep the existing view hierarchy during suspension. Only an open store
+    // supplies a live directory for operations, relay and incoming notices.
+    @Published private(set) var displayedDirectory: ChatDirectory? { didSet { updateRelay() } }
+    var directory: ChatDirectory? { status == nil ? nil : displayedDirectory }
+    var showsActivity: Bool { busy && status != nil }
+    private(set) var historySession = 0
     @Published var drafts: [String: String] = [:]
     @Published var actionError: LocalizedStringKey?
     @Published private(set) var nearby: [String] = []
@@ -43,6 +48,7 @@ final class SampleModel: ObservableObject {
     private let bonjour = Bonjour()
     private var revision = 0
     private var readSession = 0
+    private var draftOwner: String?
     private var foreground = false
     private var started = false
 
@@ -62,7 +68,7 @@ final class SampleModel: ObservableObject {
     private func clearSession(resume: Bool) {
         started = resume
         status = nil
-        directory = nil
+        if !resume { displayedDirectory = nil }
         check = nil
         sentID = nil
         peerError = false
@@ -107,7 +113,7 @@ final class SampleModel: ObservableObject {
                 let update = try await store.poll(peers: nearby)
                 guard foreground, revision == expected else { return }
                 if update.snapshot != status { status = update.snapshot }
-                if let next = update.directory?.usingLocalModel(deviceName), next != directory { directory = next }
+                if let next = update.directory?.usingLocalModel(deviceName), next != directory { displayedDirectory = next }
                 if peerError != update.peerError { peerError = update.peerError }
             } catch is CancellationError {
                 return
@@ -127,7 +133,8 @@ final class SampleModel: ObservableObject {
     }
 
     private func updateRelay() {
-        let enabled = foreground && relayEnabled && status?.grouped == true && directory?.status.removed == false
+        let enabled = foreground && relayEnabled && status?.grouped == true &&
+            status?.id == directory?.status.id && directory?.status.removed == false
         relay.update(id: enabled ? status?.id : nil, using: store) { [weak self] in
             self?.setRelay(false)
             self?.actionError = "Clipboard Relay stopped. Check permissions and try again."
@@ -162,8 +169,20 @@ final class SampleModel: ObservableObject {
             do {
                 let update = try await store.run(action, peers: nearby)
                 guard revision == expected else { return }
+                if restart {
+                    if displayedDirectory != nil, update.directory?.status.id != update.snapshot.id {
+                        throw DeviceStore.Failure.storage
+                    }
+                    if let draftOwner, draftOwner != update.snapshot.id {
+                        drafts.removeAll()
+                        draft = ""
+                    }
+                    draftOwner = update.snapshot.id
+                    // Message revisions belong to one lifetime of the service.
+                    historySession += 1
+                }
+                if let next = update.directory { displayedDirectory = next.usingLocalModel(deviceName) }
                 status = update.snapshot
-                if let next = update.directory { directory = next.usingLocalModel(deviceName) }
                 if let id = update.sentID {
                     sentID = id
                     draft = ""
@@ -180,9 +199,10 @@ final class SampleModel: ObservableObject {
                     if status != nil { actionError = problem }
                 }
                 switch error as? DeviceStore.Failure {
-                case .address:
+                case .address where !restart:
                     problem = "Check the computer address and port."
-                case .stale:
+                case .staleMessage where status != nil:
+                    // Verification failed before the current store was closed.
                     updateRelay()
                     problem = "This message is no longer available. Choose another."
                     scan()
@@ -231,7 +251,7 @@ extension SampleModel {
                 // Once the write succeeds, a later refresh failure must not encourage a duplicate send.
                 if let updated = try? await store.poll(peers: nearby), revision == expected {
                     status = updated.snapshot
-                    if let next = updated.directory { directory = next.usingLocalModel(deviceName) }
+                    if let next = updated.directory { displayedDirectory = next.usingLocalModel(deviceName) }
                 }
                 guard revision == expected else { return }
                 complete(value)
