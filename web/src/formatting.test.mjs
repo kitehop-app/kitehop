@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import {messageTokens} from './formatting.ts'
+import {equationMacros,messageTokens} from './formatting.ts'
 
 function all(text) {
   const result=[]
@@ -23,6 +23,25 @@ test('inline and display equations stay intact inside Markdown',()=>{
   assert.deepEqual(equations('> **结果** $a_b + c_d$\n\n| 值 | 数量 |\n| --- | ---: |\n| $x^2$ | 2 |'),
     [['a_b + c_d',false],['x^2',false]])
   assert.deepEqual(equations('$x+\\$+y$'),[['x+\\$+y',false]])
+})
+
+test('equation aliases preserve source and leave prose, code and links alone',async()=>{
+  const {renderToString}=await import('katex')
+  for(const [raw,expected,display] of [
+    ['$\\eq$','=',false],['$\\alpha \\eq 10$','α=10',false],['$\\equiv$','≡',false],
+    ['[\\eq]','=',true],['[\\alpha]','α',true],['[\\Omega]','Ω',true],['\\[\\alpha\\]','α',true]
+  ]){
+    const item=all(raw).find(t=>t.type==='equation')
+    assert.equal(item.raw,raw)
+    assert.equal(item.display,display)
+    const html=renderToString(item.tex,{displayMode:item.display,output:'mathml',macros:equationMacros()})
+    assert.equal(html.split('<annotation')[0].replace(/<[^>]+>/g,''),expected)
+  }
+  for(const text of ['[a]','[\\alpha](url)','note [\\alpha]','\`[\\alpha]\`','[\\alpha][ref]',
+    '[\\alpha]: https://example.com','[\\S]','[\\quad]','[\\relax]','[\\unknown]']){
+    assert.deepEqual(equations(text),[])
+  }
+  assert.throws(()=>renderToString('\\eqxyz',{macros:equationMacros()}))
 })
 
 test('display math keeps blank lines and Markdown block markers inside the expression',()=>{

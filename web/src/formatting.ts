@@ -3,6 +3,11 @@ import {Marked,type MarkedToken,type Token,type Tokens} from 'marked'
 export type Equation = {type:'equation',raw:string,tex:string,display:boolean}
 export type MessageToken = MarkedToken | Equation
 
+// Keep shorthand local to one render. KaTeX may modify its macro table.
+export function equationMacros() {
+  return {'\\eq':'='}
+}
+
 // The inline lexer consumes complete code spans and escapes before it reaches
 // a delimiter inside them. Never scan or rewrite the whole message first.
 function equation(src:string):Equation|undefined {
@@ -49,6 +54,10 @@ const markdown=new Marked({gfm:true,breaks:true,extensions:[{
 // rather than clipping a table or displaying partially parsed markup.
 export function messageTokens(text:string):Token[]|undefined {
   if(text.length>16384)return
+  // Only accept standalone Greek symbols and equality in bare brackets.
+  // Other commands can be regex character classes or render as whitespace.
+  const short=/^\[(\\(?:eq|alpha|beta|gamma|delta|epsilon|zeta|eta|theta|iota|kappa|lambda|mu|nu|xi|omicron|pi|rho|sigma|tau|upsilon|phi|chi|psi|omega|Gamma|Delta|Theta|Lambda|Xi|Pi|Sigma|Upsilon|Phi|Psi|Omega))\]$/.exec(text)
+  if(short)return [{type:'equation',raw:text,tex:short[1],display:true}]
   // A very wide table can cause the lexer to pad each short row to its width.
   const lines=text.split('\n')
   if(lines.length>512||lines.some(line=>line.split('|').length>35))return

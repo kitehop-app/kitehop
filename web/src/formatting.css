@@ -18,12 +18,17 @@
 }
 .message-body pre { max-width:100%; white-space:pre; overflow:auto; padding:.65em .8em; border-radius:10px }
 .message-body .link { text-decoration:underline; text-underline-offset:.2em }
-.message-body .message-table,.message-body .display { max-width:100%; overflow:auto; scrollbar-width:thin }
+.message-body .message-table { max-width:100%; overflow:auto; scrollbar-width:thin }
 .message-table table { border-collapse:collapse; font-size:.96em }
 .message-table :is(td,th) { padding:.35em .72em; border:1px solid color-mix(in srgb,currentColor 25%,transparent); min-width:3em; overflow-wrap:normal }
 .message-table th { background:color-mix(in srgb,currentColor 10%,transparent) }
 .message-body .formula { font-size:1.14em }
-.message-body .formula.display { display:block; margin:.35em 0; padding-block:.18em }
+.message-body .formula.display {
+  display:block; margin:.1em 0; padding:.42em .25em; max-width:100%;
+  overflow-x:auto; overflow-y:hidden; scrollbar-width:thin;
+}
+/* Size the math to its ink, including descenders. Only wide expressions scroll. */
+.message-body .formula.display math { display:block math; inline-size:max-content; margin-inline:auto }
 .message-body math { font-family:math; color:inherit }
 .file-card + .message-body { border-top:1px solid var(--hair); margin-top:10px; padding-top:8px }
 .message-actions { display:flex; align-items:center; gap:2px; margin-top:2px; -webkit-user-select:none; user-select:none }

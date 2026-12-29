@@ -1,6 +1,6 @@
 import {createElement,Fragment,useLayoutEffect,useRef,type ReactNode} from 'react'
 import type {Token,Tokens} from 'marked'
-import {messageTokens,type Equation,type MessageToken} from './formatting'
+import {equationMacros,messageTokens,type Equation,type MessageToken} from './formatting'
 
 type Render=typeof import('katex').render
 let cachedRender:Render|undefined
@@ -15,7 +15,7 @@ function Formula({value:{raw,tex,display}}:{value:Equation}) {
       const box=document.createElement('span')
       let refused=false
       try{
-        render(tex,box,{displayMode:display,output:'mathml',throwOnError:true,
+        render(tex,box,{displayMode:display,output:'mathml',throwOnError:true,macros:equationMacros(),
           trust:()=>{refused=true;return false},strict:'ignore',maxExpand:128,maxSize:12})
       }catch{return} // Malformed TeX stays readable as source.
       const math=box.querySelector('math')
