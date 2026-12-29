@@ -10,20 +10,26 @@ export interface FileReport {
 
 interface View {
   chats?:()=>void
+  stalled?: (waiting: boolean) => void
+  onResume?: (resume: () => void, signal: AbortSignal) => void
   status: (value?: Status) => void
   history: (id?: string, items?: Message[]) => void
   files: (report?: FileReport) => void
   error: (reason: unknown) => void
 }
 
+const stallDelay = 5000
+
 // Subscribe before taking the history snapshot so a concurrent deletion
 // cannot be missed. A refresh replaces the whole snapshot after overflow.
 export function startFeed(archive: boolean, api: import('./api').Client, view: View) {
   const owner = new AbortController()
   let frame = 0
+  let retriedOnResume = false
   function fail(reason: unknown) {
     if (owner.signal.aborted) return
     owner.abort()
+    view.stalled?.(false)
     view.error(reason)
   }
   function connect(retryBeforeReady = true) {
@@ -34,6 +40,48 @@ export function startFeed(archive: boolean, api: import('./api').Client, view: V
     let ready = false
     let rows: Message[] = []
     const deleted = new Set<string>()
+    // Only an unfinished snapshot can stall. A live, quiet chat is healthy.
+    // Check wall time on resume too, since hidden windows can suspend timers.
+    let lastProgress = Date.now()
+    let deadline: ReturnType<typeof setTimeout> | undefined
+    function checkProgress() {
+      if (signal.aborted || ready) return
+      const left = stallDelay - (Date.now() - lastProgress)
+      if (left > 0) deadline = setTimeout(checkProgress, left)
+      else {
+        deadline = undefined
+        view.stalled?.(true)
+      }
+    }
+    function progress() {
+      lastProgress = Date.now()
+      if (deadline === undefined) {
+        view.stalled?.(false)
+        deadline = setTimeout(checkProgress, stallDelay)
+      }
+    }
+    function complete(id: string) {
+      ready = true
+      retriedOnResume = false
+      clearTimeout(deadline)
+      deadline = undefined
+      view.stalled?.(false)
+      // The initial snapshot should not wait for an animation frame.
+      view.history(id, rows.slice())
+    }
+    progress()
+    signal.addEventListener('abort', () => clearTimeout(deadline), {once:true})
+    view.onResume?.(() => {
+      if (ready || signal.aborted) return
+      if (retriedOnResume || Date.now() - lastProgress < stallDelay) {
+        clearTimeout(deadline)
+        checkProgress()
+        return
+      }
+      retriedOnResume = true
+      retire()
+      connect(false)
+    }, signal)
     // File progress can arrive in bursts. Keep at most one read in flight
     // and one trailing refresh, independent of the history subscription.
     let loading = false, dirty = false
@@ -73,18 +121,18 @@ export function startFeed(archive: boolean, api: import('./api').Client, view: V
         if (!signal.aborted && snapshot) view.history(snapshot.id, rows.slice())
       })
     }
-    async function messages(read: AbortSignal) {
+    async function messages(read: AbortSignal, id: string) {
       const endpoint = archive ? 'archives' : 'messages?follow=true'
       for await (const e of api.stream(endpoint, read)) {
         if (read.aborted) return
         if (e.type === 'done' || e.type === 'ready') {
-          ready = true
           // The parallel file snapshot can predate rows in this history.
           if (rows.some(m=>m.file && !report?.data?.files.has(m.id))) reloadFiles(true)
-          publish()
+          complete(id)
           if (e.type === 'done') return
         }
         const m = e.message
+        if (m && !ready) progress()
         if (!m || deleted.has(m.id)) continue
         // Offline peers can deliver older messages after the live feed starts.
         let lo = ready ? 0 : rows.length, hi = rows.length
@@ -168,6 +216,9 @@ export function startFeed(archive: boolean, api: import('./api').Client, view: V
           reader?.abort()
           cancelAnimationFrame(frame)
           frame = 0
+          // Repeated refresh events for the same unfinished history do not
+          // count as progress, but the first status starts a new read.
+          if (ready || snapshot?.id !== next.id || snapshot.grouped !== next.grouped) progress()
           ready = false
           rows = []
           deleted.clear()
@@ -175,8 +226,8 @@ export function startFeed(archive: boolean, api: import('./api').Client, view: V
           if (next.grouped || archive) {
             reader = new AbortController()
             const read = AbortSignal.any([signal, reader.signal])
-            void messages(read).catch(err => { if (!read.aborted) disconnected(err) })
-          } else {ready = true; publish()}
+            void messages(read, next.id).catch(err => { if (!read.aborted) disconnected(err) })
+          } else complete(next.id)
         }
         snapshot = next
         if (e.type !== 'preferences') reloadFiles()

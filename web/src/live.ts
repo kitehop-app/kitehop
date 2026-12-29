@@ -21,12 +21,19 @@ export function useLive(archive: boolean, revision: number, chats:()=>void) {
   const [files, setFiles] = useState<FileReport>()
   const [history, setHistory] = useState<{id:string, archive:boolean, revision:number, items:api.Message[]}>()
   const [error, setError] = useState<unknown>(null)
+  const [waiting, setWaiting] = useState<{client:api.Client,archive:boolean,revision:number}>()
   useEffect(() => {
     setHistory(undefined)
     setFiles(undefined)
     setError(null)
     return startFeed(archive, client, {
       chats,
+      stalled: value => setWaiting(value ? {client,archive,revision} : undefined),
+      onResume(resume,signal) {
+        const wake = () => { if (!document.hidden) resume() }
+        window.addEventListener('focus',wake,{signal})
+        document.addEventListener('visibilitychange',wake,{signal})
+      },
       status: setStatus,
       files: setFiles,
       error:reason=>{
@@ -44,5 +51,6 @@ export function useLive(archive: boolean, revision: number, chats:()=>void) {
   // render between a view change and the previous effect's cleanup.
   const items = history && history.id === status?.id && history.archive === archive &&
     history.revision === revision ? history.items : undefined
-  return {status, items, error, files:items && !archive && status?.attachments && !status.removed && files?.device === status.id ? files : undefined}
+  const stalled = waiting?.client === client && waiting.archive === archive && waiting.revision === revision
+  return {status, items, error, stalled, files:items && !archive && status?.attachments && !status.removed && files?.device === status.id ? files : undefined}
 }

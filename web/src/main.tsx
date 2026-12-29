@@ -63,7 +63,7 @@ function App({systemZh,setLanguage}:{systemZh:boolean,setLanguage:(value:Prefere
   const [revision,refresh] = useState(0)
   const chats=useChats()
   const dissolved=!!chats.current?.dissolved
-  const {status:s,items,error,files} = useLive(archive,revision,chats.refresh)
+  const {status:s,items,error,files,stalled} = useLive(archive,revision,chats.refresh)
   const [drawer,setDrawer] = useState(false)
   const [query,setQuery] = useState<Search>()
   const [searchAll,findAll]=useState(false)
@@ -323,7 +323,10 @@ function App({systemZh,setLanguage}:{systemZh:boolean,setLanguage:(value:Prefere
       </header>
       {query&&<SearchBox value={query} change={setQuery} close={()=>setQuery(undefined)}/>}
       {error ? <div className="center" role="alert"><Logo/><h2>{t('Connection interrupted','连接中断')}</h2><p>{describe(error,t)}</p><button className="button" onClick={()=>refresh(v=>v+1)}>{t('Retry','重试')}</button></div> :
-      !s || !items ? <div className="center" role="status">{t('Loading…','加载中…')}</div> :
+      !s || !items ? <div className="center">
+        <div role="status">{stalled?t('Chat history is taking longer than usual.','聊天记录加载较慢。'):t('Loading…','加载中…')}</div>
+        {stalled&&<button className="button" onClick={()=>refresh(v=>v+1)}>{t('Retry','重试')}</button>}
+      </div> :
       !s.grouped && !archive && chats.current?.incoming ? <div className="center" role="status">{t('Joining the chat…','正在加入聊天…')}</div> :
       !s.grouped && !archive ? <>
         <section className="center intro">

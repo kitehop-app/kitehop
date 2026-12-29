@@ -48,6 +48,8 @@ function fixture(t,archive=false) {
   })
   const stop = startFeed(archive, api, {
     history: (_,items) => { state.items = items?.map(m=>m.id) },
+    stalled: waiting => { state.stalled = waiting },
+    onResume: (resume,signal) => { state.resume = resume; state.wakeSignal = signal },
     status: s => { state.current = s?.id; state.displayed = s?.preferences },
     files: report => { state.report=report },
     error: e => state.errors.push(e),
@@ -62,11 +64,151 @@ function fixture(t,archive=false) {
     for (const fn of frames.values()) fn()
     frames.clear()
   }
-  return {events,messages,requests,files,state,paint,stop}
+  return {events,messages,requests,files,state,paint,stop,frames}
 }
 
 const ready = {type:'ready'}
 const message = id => ({type:'message',message:{id,time_ms:1}})
+
+for (const archive of [false,true]) {
+  test((archive?'archive':'chat')+' publishes a complete snapshot without a frame',async t=>{
+    const {events,messages,state,frames}=fixture(t,archive)
+    events[0].push(ready)
+    await drain()
+    messages[0].push(message('one'))
+    await drain()
+    assert.equal(state.items,undefined)
+    messages[0].push(archive?{type:'done'}:ready)
+    await drain()
+    assert.deepEqual(state.items,['one'])
+    assert.equal(frames.size,0)
+  })
+}
+
+test('only a stalled snapshot reconnects on resume, once until ready', async t=>{
+  t.mock.timers.enable({apis:['setTimeout','Date']})
+  const {events,messages,state,stop}=fixture(t)
+  const tick=ms=>t.mock.timers.tick(ms)
+  events[0].push(ready)
+  await drain()
+  const original=state.resume, signal=state.wakeSignal
+  // Long histories are still making progress even after five seconds.
+  for(let i=0;i<3;i++){
+    tick(4000)
+    messages[0].push(message('part'+i))
+    await drain()
+    original()
+  }
+  assert.equal(state.stalled,false)
+  assert.equal(events.length,1)
+  assert.equal(state.items,undefined)
+  tick(5000)
+  assert(state.stalled)
+  original()
+  assert(signal.aborted && messages[0].signal.aborted)
+  assert.equal(state.stalled,false)
+  events[1].push(ready)
+  await drain()
+  messages[0].push(ready)
+  await drain()
+  assert.equal(state.items,undefined)
+  tick(5000)
+  original()
+  state.resume()
+  assert.equal(events.length,2)
+  assert(state.stalled)
+  messages[1].push(message('fresh'))
+  await drain()
+  assert.equal(state.stalled,false)
+  messages[1].push(ready)
+  await drain()
+  tick(60000)
+  state.resume()
+  assert.deepEqual(state.items,['fresh'])
+  assert.equal(events.length,2)
+  assert.equal(state.stalled,false)
+  stop()
+  assert(state.wakeSignal.aborted)
+})
+
+test('refresh cancels a queued update and resumes even when timers were suspended',async t=>{
+  t.mock.timers.enable({apis:['Date','setTimeout'],now:1000})
+  const {events,messages,frames,state,paint}=fixture(t)
+  events[0].push(ready)
+  await drain()
+  messages[0].push(ready)
+  messages[0].push(message('queued'))
+  await drain()
+  assert.equal(frames.size,1)
+  events[0].push({type:'refresh'})
+  await drain()
+  assert.equal(frames.size,0)
+  assert(messages[0].signal.aborted)
+  messages[1].push(message('partial'))
+  await paint()
+  assert.equal(state.items,undefined)
+  t.mock.timers.setTime(8000)
+  state.id='after'
+  state.resume()
+  assert(messages[1].signal.aborted)
+  assert.equal(state.current,undefined)
+  events[1].push({...ready,id:'after'})
+  await drain()
+  messages[2].push(message('replacement'))
+  messages[2].push(ready)
+  await drain()
+  assert.deepEqual(state.items,['replacement'])
+  assert.equal(state.current,'after')
+  assert.deepEqual(state.errors,[])
+})
+
+test('first status starts a fresh wait, but repeated refreshes cannot mask a stalled read',async t=>{
+  t.mock.timers.enable({apis:['Date','setTimeout'],now:1000})
+  const {events,messages,state}=fixture(t)
+  t.mock.timers.tick(5000)
+  assert(state.stalled)
+  events[0].push({...ready,id:'before'})
+  await drain()
+  assert.equal(state.stalled,false)
+  state.resume()
+  assert.equal(events.length,1)
+  t.mock.timers.tick(4000)
+  events[0].push({type:'refresh'})
+  await drain()
+  assert(messages[0].signal.aborted)
+  t.mock.timers.tick(1000)
+  assert(state.stalled)
+  state.resume()
+  assert.equal(events.length,2)
+  events[1].push({...ready,id:'before'})
+  await drain()
+  assert.equal(state.stalled,false)
+  // The second sleep suspends timers. On wake, only manual retry is available.
+  t.mock.timers.setTime(20000)
+  state.resume()
+  assert.equal(events.length,2)
+  assert(state.stalled)
+  messages.at(-1).end()
+  await drain()
+  assert.equal(state.errors.length,1)
+  assert.equal(state.stalled,false)
+})
+
+test('failure and teardown cancel the loading timer and resume handler', async t=>{
+  t.mock.timers.enable({apis:['setTimeout','Date']})
+  const {events,messages,state,stop}=fixture(t)
+  events[0].push(ready)
+  await drain()
+  messages[0].end()
+  await drain()
+  assert.equal(state.errors.length,1)
+  assert(state.wakeSignal.aborted)
+  t.mock.timers.tick(12000)
+  state.resume()
+  assert.equal(events.length,1)
+  assert.equal(state.stalled,false)
+  stop()
+})
 
 test('a preference event updates another window without restarting history',async t=>{
   const {events,messages,state,paint} = fixture(t)
