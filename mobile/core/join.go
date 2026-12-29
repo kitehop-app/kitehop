@@ -31,11 +31,22 @@ type attempt struct {
 	answer   chan bool
 	declined bool
 	result   pair.Status
+	refresh  chan struct{}
 }
 
 // Join starts one attempt at a user-selected destination and returns
 // immediately. An empty address queries an existing pending result only.
 func (d *Device) Join(address, name string) error {
+	return d.startJoin(address, name, false)
+}
+
+// JoinNearby starts a user-requested search using only SetPeers candidates.
+// Discovery cannot approve a match or replace an unresolved enrollment.
+func (d *Device) JoinNearby(name string) error {
+	return d.startJoin("", name, true)
+}
+
+func (d *Device) startJoin(address, name string, nearby bool) error {
 	if d.closed() {
 		return errClosed
 	}
@@ -51,12 +62,15 @@ func (d *Device) Join(address, name string) error {
 		return errUnavailable
 	}
 	_, pending := d.n.Pending()
-	if pending != (address == "") {
+	if pending != (address == "" && !nearby) {
 		return errInvalidState
 	}
-	if !pending {
+	if !pending && (strings.TrimSpace(name) == "" || record.CheckDeviceName(name) != nil) {
+		return errInput
+	}
+	if !pending && !nearby {
 		addr, err := endpoint(address)
-		if err != nil || strings.TrimSpace(name) == "" || record.CheckDeviceName(name) != nil {
+		if err != nil {
 			return errInput
 		}
 		address = addr
@@ -65,12 +79,19 @@ func (d *Device) Join(address, name string) error {
 	a := &attempt{device: d, ctx: ctx, cancel: cancel, answer: make(chan bool, 1)}
 	d.active = a
 	d.state = progress{Step: "connecting"}
+	if nearby {
+		a.refresh = make(chan struct{}, 1)
+		d.state.Step = "searching"
+	}
 	d.ops.Go(func() {
 		defer cancel()
 		var err error
-		if pending {
+		switch {
+		case pending:
 			err = d.n.Query(ctx, a)
-		} else {
+		case nearby:
+			err = a.search(name, d.n.Join)
+		default:
 			err = d.n.Join(ctx, address, name, a)
 		}
 		a.finish(err)
@@ -78,13 +99,17 @@ func (d *Device) Join(address, name string) error {
 	return nil
 }
 
-func (a *attempt) ShowCode(code string) {
+func (a *attempt) ShowCode(code string) { a.showCode(code) }
+
+func (a *attempt) showCode(code string) bool {
 	d := a.device
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.active == a && a.ctx.Err() == nil {
 		d.state = progress{Step: "code", Code: code}
+		return true
 	}
+	return false
 }
 
 func (a *attempt) Confirm(ctx context.Context) (bool, error) {

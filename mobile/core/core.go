@@ -10,6 +10,7 @@ import (
 	"errors"
 	"net"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -47,6 +48,7 @@ type Device struct {
 
 	mu        sync.Mutex
 	active    *attempt
+	peers     []string // immutable native discovery snapshot, guarded by mu
 	state     progress
 	ops       sync.WaitGroup
 	closeOnce sync.Once
@@ -176,6 +178,15 @@ func (d *Device) SetPeers(addresses string) error {
 	}
 	if err := d.n.SetManual(targets); err != nil {
 		return errUnavailable
+	}
+	if !slices.Equal(targets, d.peers) {
+		d.peers = targets
+		if d.active != nil && d.active.refresh != nil {
+			select {
+			case d.active.refresh <- struct{}{}:
+			default: // The next read always takes the latest full snapshot.
+			}
+		}
 	}
 	return nil
 }
