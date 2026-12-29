@@ -243,3 +243,14 @@
 "Discard the pending copy?" = "Discard the pending copy?";
 "Couldn’t remove the pending copy." = "Couldn’t remove the pending copy.";
 "This item may have been sent. Save or discard the local copy. KiteHop won’t send it again." = "This item may have been sent. Save or discard the local copy. KiteHop won’t send it again.";
+"Copy Image" = "Copy Image";
+"Copy Filename" = "Copy Filename";
+"Copied" = "Copied";
+"Download to copy this image." = "Download to copy this image.";
+"Couldn’t copy this image. Try Save or Share instead." = "Couldn’t copy this image. Try Save or Share instead.";
+"Display" = "Display";
+"Preview" = "Preview";
+"Source" = "Source";
+"Open in Quick Look" = "Open in Quick Look";
+"No preview available. Save or share the file to open it elsewhere." = "No preview available. Save or share the file to open it elsewhere.";
+"Message Details" = "Message Details";

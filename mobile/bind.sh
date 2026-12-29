@@ -23,7 +23,7 @@ case "$target" in
   ios)
     out="$root/mobile/ios/Frameworks"
     mkdir -p "$out"
-    gomobile bind -trimpath -target=ios,iossimulator -iosversion=16.0 -o "$out/Core.xcframework" ./mobile/core
+    gomobile bind -trimpath -target=ios,iossimulator -iosversion=18.0 -o "$out/Core.xcframework" ./mobile/core
     ;;
   android)
     out="$root/mobile/android/libs"

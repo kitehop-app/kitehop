@@ -60,23 +60,18 @@ final class ConversationViewport {
     }
 }
 
-private extension View {
-    @ViewBuilder func trackReading(in viewport: ConversationViewport) -> some View {
-        if #available(iOS 18, *) {
-            modifier(ReadingPosition(viewport: viewport))
-        } else {
-            simultaneousGesture(DragGesture().onChanged { _ in viewport.readerScrolled() })
-        }
-    }
-}
-
-@available(iOS 18, *)
 private struct ReadingPosition: ViewModifier {
     let viewport: ConversationViewport
+    let newest: String?
     @State private var position = ScrollPosition()
 
     func body(content: Content) -> some View {
         content.scrollPosition($position)
+            .defaultScrollAnchor(.bottom, for: .initialOffset)
+            .onChange(of: newest) { _, _ in
+                viewport.jumpToEnd()
+                position.scrollTo(edge: .bottom)
+            }
             .onScrollPhaseChange { _, phase in
                 if phase == .interacting || phase == .animating { viewport.readerScrolled() }
             }
@@ -132,7 +127,10 @@ struct Conversation: View {
                     .onDisappear { viewport.end = nil }
                     .id("bottom")
             }
-            .trackReading(in: viewport)
+            // The first real history page gets its own native initial anchor.
+            // Subsequent edits, paging and resumes keep the reader's position.
+            .modifier(ReadingPosition(viewport: viewport, newest: loader.batch.items.last?.id))
+            .id(loader.batch.items.isEmpty)
             .safeAreaInset(edge: .top, spacing: 0) {
                 Color.clear.frame(height: NavigationFade.depth + 6).allowsHitTesting(false)
             }
@@ -149,13 +147,9 @@ struct Conversation: View {
                         }
                 }
             }
-            .onChange(of: phase == .active && model.directory != nil) { live in
+            .onChange(of: phase == .active && model.directory != nil) { _, live in
                 if !live { viewport.pause() }
                 else if viewport.followsEnd { scroll.scrollTo("bottom", anchor: .bottom) }
-            }
-            .onChange(of: loader.batch.items.last?.id) { _ in
-                viewport.jumpToEnd()
-                scroll.scrollTo("bottom", anchor: .bottom)
             }
         }
         .toolbarBackground(.hidden, for: .navigationBar)
@@ -228,9 +222,22 @@ private struct MessageBubble: View {
             }.font(.footnote).foregroundStyle(Color.muted).padding(.top, 5)
             if let name = item.message.file {
                 Button(action: open) {
-                    if item.isPhoto && item.file?.complete == true && (item.file?.size ?? .max) <= 8 * 1024 * 1024 {
+                    if item.reservesPhotoTile {
                         Color.field.frame(maxWidth: 300).aspectRatio(1.6, contentMode: .fit)
-                            .overlay { AttachmentImage(item: item) }.clipShape(RoundedRectangle(cornerRadius: 16))
+                            .overlay {
+                                if item.file?.complete == true {
+                                    AttachmentImage(item: item)
+                                } else {
+                                    VStack(spacing: 8) {
+                                        Image(systemName: item.chat.isDissolved ? "lock" : "arrow.down.circle")
+                                            .font(.title)
+                                        Text(verbatim: safeName(name)).font(.subheadline).lineLimit(1)
+                                        if let size = item.file?.formatted, !size.isEmpty {
+                                            Text(verbatim: size).font(.caption).foregroundStyle(Color.muted)
+                                        }
+                                    }.padding(12)
+                                }
+                            }.clipShape(RoundedRectangle(cornerRadius: 16))
                     } else {
                         HStack(spacing: 12) {
                             AttachmentIcon(name: name)
@@ -245,12 +252,11 @@ private struct MessageBubble: View {
                 }.buttonStyle(.plain).accessibilityLabel(safeName(name))
             }
             if let text = item.message.text, !text.isEmpty {
-                Text(verbatim: text).textSelection(.enabled)
-                    .foregroundStyle(item.mine ? Color.white : .primary)
+                MessageText(text: text, outgoing: item.mine)
                     .padding(.horizontal, 15).padding(.vertical, 11)
                     .background(item.mine ? Color.outgoingBubble : .field, in: RoundedRectangle(cornerRadius: 19))
-                    .contextMenu { Button("Copy") { UIPasteboard.general.string = text } }
             }
+            MessageCopyButton(item: item)
         }
         .padding(item.mine ? .leading : .trailing, 42)
         .frame(maxWidth: .infinity, alignment: item.mine ? .trailing : .leading)
@@ -318,7 +324,7 @@ private struct Composer: View {
             guard case .success(let url) = result else { return }
             prepare { try await Task.detached { try Attachment.stage(url) }.value }
         }
-        .onChange(of: photo) { selected in
+        .onChange(of: photo) { _, selected in
             guard let selected else { return }
             photo = nil
             prepare { try await selected.loadTransferable(type: Attachment.self) }

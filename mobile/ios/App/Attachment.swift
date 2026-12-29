@@ -1,6 +1,5 @@
 import SwiftUI
 import PhotosUI
-import QuickLook
 import ImageIO
 import UniformTypeIdentifiers
 
@@ -46,15 +45,19 @@ final class Attachment: Identifiable, Sendable, Transferable {
     }
 
     @MainActor static func export(_ item: HistoryItem, using model: SampleModel) async throws -> Attachment {
+        guard let book = model.directory, let chat = book.chat(item.chat.id), chat.device == item.chat.device,
+              book.membership(chat) != nil else { throw DeviceStore.Failure.staleMessage }
         let file = try Attachment(name: item.message.summary)
         _ = try await model.data(.export(chat: item.chat.id, message: item.message.id, destination: file.url))
         return file
     }
 
-    func thumbnail() -> UIImage? {
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+    func thumbnail(maxPixel: Int = 560) -> UIImage? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let identifier = CGImageSourceGetType(source) as String?, let type = UTType(identifier),
+              type.conforms(to: .image), !type.conforms(to: .svg) else { return nil }
         let options: [CFString: Any] = [
-            kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: 560,
+            kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: maxPixel,
             kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceShouldCacheImmediately: true
         ]
         guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
@@ -64,8 +67,14 @@ final class Attachment: Identifiable, Sendable, Transferable {
 
 extension HistoryItem {
     var isPhoto: Bool {
-        guard let name = message.file, let type = UTType(filenameExtension: (name as NSString).pathExtension) else { return false }
-        return type.conforms(to: .image) && type != .svg
+        guard let name = message.file else { return false }
+        return PreviewKind(name) == .image
+    }
+
+    // Reserve the same space before the download finishes. An unknown
+    // length may reserve a tile, but cannot start a thumbnail decode.
+    var reservesPhotoTile: Bool {
+        isPhoto && (file?.size ?? 0) <= 8 * 1024 * 1024
     }
 }
 
@@ -103,6 +112,10 @@ struct AttachmentImage: View {
     @State private var image: UIImage?
     let item: HistoryItem
 
+    private var canLoadThumbnail: Bool {
+        item.reservesPhotoTile && item.file?.complete == true && item.file?.size != nil
+    }
+
     var body: some View {
         Group {
             if let image {
@@ -114,8 +127,8 @@ struct AttachmentImage: View {
                 }.padding(6)
             }
         }
-        .task(id: phase == .active && model.directory != nil && item.file?.complete == true) {
-            guard item.isPhoto, item.file?.complete == true, let size = item.file?.size, size <= 8 * 1024 * 1024 else {
+        .task(id: phase == .active && model.directory != nil && canLoadThumbnail) {
+            guard canLoadThumbnail else {
                 image = nil
                 return
             }
@@ -180,59 +193,38 @@ struct MessageReader: View {
     @StateObject private var session = AttachmentSession()
     @Environment(\.scenePhase) private var phase
     @State private var currentFile: FileState?
+    @State private var showingDetails = false
     private var fileState: FileState? { currentFile ?? item.file }
     let item: HistoryItem
 
     var body: some View {
         NavigationStack {
-            PaddedPage {
-                HStack {
-                    ChatIcon(icon: item.chat.glyph, size: 44)
-                    VStack(alignment: .leading) {
-                        Text(verbatim: item.chat.title + " · " + item.author).font(.headline)
-                        Text(item.message.date.formatted()).font(.footnote).foregroundStyle(Color.muted)
-                    }
-                }
-                if let file = item.message.file {
-                    HStack(spacing: 12) {
-                        AttachmentIcon(name: file)
-                        Text(verbatim: safeName(file)).font(.headline)
-                        Spacer()
-                        Text(verbatim: fileState?.formatted ?? "").font(.footnote).foregroundStyle(Color.muted)
-                    }.padding(.vertical)
-                    if fileState?.complete == true {
-                        Button("Open attachment") {
-                            session.open({ [item, model] in try await Attachment.export(item, using: model) }) { [model] in
-                                model.actionError = "Could not open this attachment."
-                            }
-                        }.buttonStyle(PrimaryButtonStyle()).disabled(session.exporting || phase != .active)
-                        if let exported = session.exported {
-                            ShareLink(item: exported.url) { Label("Save or Share", systemImage: "square.and.arrow.up") }
-                                .buttonStyle(SecondaryButtonStyle())
+            Group {
+                if !showingDetails, let file = session.exported, session.preview != nil {
+                    DocumentPreview(file: file).id(file.id)
+                        .safeAreaInset(edge: .bottom) {
+                            HStack {
+                                MessageCopyButton(item: item, file: file)
+                                Spacer()
+                                ShareLink(item: file.url) {
+                                    Label("Save or Share", systemImage: "square.and.arrow.up")
+                                }.buttonStyle(SecondaryButtonStyle())
+                            }.padding(.horizontal, 18).padding(.vertical, 5).background(.bar)
                         }
-                    } else if model.displayedDirectory?.chat(item.chat.id)?.isDissolved == true {
-                        Label("This file wasn’t saved on this device before the chat was dissolved.", systemImage: "lock")
-                            .font(.subheadline).foregroundStyle(Color.muted)
-                    } else if fileState?.state == "downloading" {
-                        ProgressView("Downloading…")
-                    } else {
-                        Button("Download") {
-                            guard let directory = model.directory, let chat = directory.chat(item.chat.id),
-                                  chat.device == item.chat.device, directory.canManage(chat) else { return }
-                            let path = item.chat.path + "/files/" + item.message.id + "/fetch"
-                            model.submit(.api(path, ChatInput(device: item.chat.device)), returning: Receipt.self) { _ in }
-                        }.buttonStyle(PrimaryButtonStyle()).disabled(model.busy)
+                } else { details }
+            }
+            .navigationTitle(item.message.file.map(safeName) ?? String(localized: "Message"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                if session.exported != nil {
+                    ToolbarItem(placement: .navigationBarLeading) {
+                        SheetButton(showingDetails ? "Preview" : "Message Details", icon: showingDetails ? "eye" : "info.circle") {
+                            showingDetails.toggle()
+                        }
                     }
                 }
-                if let text = item.message.text, !text.isEmpty {
-                    Text(verbatim: text).textSelection(.enabled)
-                    Button { UIPasteboard.general.string = text } label: { Label("Copy", systemImage: "doc.on.doc") }
-                        .buttonStyle(SecondaryButtonStyle())
-                }
+                ToolbarItem(placement: .navigationBarTrailing) { SheetButton("Done", icon: "checkmark") { dismiss() } }
             }
-            .navigationTitle("Message").navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .navigationBarTrailing) { SheetButton("Done", icon: "checkmark") { dismiss() } } }
-            .quickLookPreview($session.preview)
         }.operationAlert(model)
         .task(id: Refresh(active: phase == .active, revision: model.directory?.chat(item.chat.id)?.revision)) {
             guard item.message.file != nil, phase == .active else { return }
@@ -240,12 +232,67 @@ struct MessageReader: View {
                 let list = try await attachmentRead {
                     try await model.read(FileState.List.self, at: item.chat.path + "/files")
                 }
+                try Task.checkCancellation()
                 currentFile = list.files.first { $0.id == item.message.id }
+                if currentFile?.complete == true, session.exported == nil, !session.exporting { open() }
             } catch {
                 if !Task.isCancelled { currentFile = nil }
             }
         }
         .onDisappear { session.cancel() }
         .onChange(of: phase) { if $0 != .active { session.clear() } }
+    }
+
+    private func open() {
+        guard let directory = model.directory, let current = directory.chat(item.chat.id),
+              current.device == item.chat.device, directory.membership(current) != nil,
+              fileState?.complete == true, phase == .active else { return }
+        if session.exported != nil { showingDetails = false; return }
+        session.open({ [item, model] in try await Attachment.export(item, using: model) }) { [model] in
+            model.actionError = "Could not open this attachment."
+        }
+    }
+
+    private var details: some View {
+        PaddedPage {
+            HStack {
+                ChatIcon(icon: item.chat.glyph, size: 44)
+                VStack(alignment: .leading) {
+                    Text(verbatim: item.chat.title + " · " + item.author).font(.headline)
+                    Text(item.message.date.formatted()).font(.footnote).foregroundStyle(Color.muted)
+                }
+            }
+            if let file = item.message.file {
+                HStack(spacing: 12) {
+                    AttachmentIcon(name: file)
+                    Text(verbatim: safeName(file)).font(.headline)
+                    Spacer()
+                    Text(verbatim: fileState?.formatted ?? "").font(.footnote).foregroundStyle(Color.muted)
+                }.padding(.vertical)
+                if fileState?.complete == true {
+                    if session.exporting { ProgressView().frame(maxWidth: .infinity) }
+                    else {
+                        Button("Open attachment", action: open)
+                            .buttonStyle(PrimaryButtonStyle()).disabled(phase != .active)
+                    }
+                } else if model.displayedDirectory?.chat(item.chat.id)?.isDissolved == true {
+                    Label("This file wasn’t saved on this device before the chat was dissolved.", systemImage: "lock")
+                        .font(.subheadline).foregroundStyle(Color.muted)
+                } else if fileState?.state == "downloading" {
+                    ProgressView("Downloading…")
+                } else {
+                    Button("Download") {
+                        guard let directory = model.directory, let chat = directory.chat(item.chat.id),
+                              chat.device == item.chat.device, directory.canManage(chat) else { return }
+                        let path = item.chat.path + "/files/" + item.message.id + "/fetch"
+                        model.submit(.api(path, ChatInput(device: item.chat.device)), returning: Receipt.self) { _ in }
+                    }.buttonStyle(PrimaryButtonStyle()).disabled(model.busy)
+                }
+            }
+            if let text = item.message.text, !text.isEmpty {
+                MessageText(text: text)
+            }
+            MessageCopyButton(item: item, complete: fileState?.complete)
+        }
     }
 }

@@ -1,7 +1,7 @@
 name: KiteHopSample
 options:
   deploymentTarget:
-    iOS: "16.0"
+    iOS: "18.0"
   developmentLanguage: en
 settings:
   base:
@@ -10,6 +10,10 @@ settings:
     MARKETING_VERSION: "0.1"
     CURRENT_PROJECT_VERSION: "1"
     REGISTER_APP_GROUPS: YES
+packages:
+  SwaTex:
+    url: https://github.com/PhraseHQ/SwaTex
+    exactVersion: 0.6.0
 targets:
   KiteHopSample:
     type: application
@@ -24,6 +28,11 @@ targets:
     dependencies:
       - framework: Frameworks/Core.xcframework
         embed: false
+      - package: SwaTex
+        product: SwaTex
+      - package: SwaTex
+        product: SwaTexRender
+      - sdk: PDFKit.framework
       - sdk: Security.framework
       - sdk: libresolv.tbd
       - target: KiteHopShare
@@ -41,8 +50,6 @@ targets:
         SKIP_INSTALL: YES
   KiteHopSampleTests:
     type: bundle.unit-test
-    # Xcode 27's XCTest runtime requires iOS 17. The app supports iOS 16.
-    deploymentTarget: "17.0"
     platform: iOS
     sources: [Tests]
     settings:

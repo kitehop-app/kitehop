@@ -243,3 +243,14 @@
 "Discard the pending copy?" = "丢弃这份待确认的副本？";
 "Couldn’t remove the pending copy." = "无法删除待确认的副本。";
 "This item may have been sent. Save or discard the local copy. KiteHop won’t send it again." = "这份内容可能已经发出。你可以保存或丢弃本机副本。KiteHop 不会重发。";
+"Copy Image" = "复制图片";
+"Copy Filename" = "复制文件名";
+"Copied" = "已复制";
+"Download to copy this image." = "下载到本机后即可复制图片。";
+"Couldn’t copy this image. Try Save or Share instead." = "无法复制这张图片，请尝试保存或分享。";
+"Display" = "显示方式";
+"Preview" = "预览";
+"Source" = "原文";
+"Open in Quick Look" = "用快速查看打开";
+"No preview available. Save or share the file to open it elsewhere." = "暂时无法预览，可保存或分享后用其他应用打开。";
+"Message Details" = "消息详情";
