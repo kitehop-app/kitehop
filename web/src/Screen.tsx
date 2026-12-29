@@ -306,7 +306,7 @@ function Session({mode,attach,close}:{mode:Mode,attach:(image:File)=>void,close:
           {!followUp&&<p>{t('macOS requires screen recording access for screenshots. KiteHop takes a single image when you ask and never records audio.','macOS 要求先开启录屏权限。KiteHop 只在你主动截图时截取一张图片，不会录音。')}</p>}
           <p>{t('In Privacy & Security → Screen & System Audio Recording, turn on ','在「隐私与安全」→「录屏与系统录音」里，打开 ')}<strong>KiteHop</strong>{t('.',' 旁的开关。')}</p>
           {followUp&&<p>{t('If KiteHop is missing, click + to add it. If macOS asks you to quit and reopen KiteHop, do that before trying again.','列表里没有 KiteHop？点「＋」添加应用。如果系统提示退出并重新打开，请重开 KiteHop 后再试。')}</p>}
-          {attempt>0&&problem==='capture_permission'&&<p className="permission-warning">{t('Access is still off. Check the switch or reopen KiteHop.','权限还没生效，请检查开关或重新打开 KiteHop。')}</p>}
+          {attempt>0&&problem==='capture_permission'&&<p className="permission-warning">{t('KiteHop still can’t capture your screen. If the switch is already on, quit and reopen KiteHop. If that doesn’t help, remove only KiteHop with − and add it again with + from your Applications folder (~/Applications).','KiteHop 仍无法截图。如果开关已打开，请从托盘退出并重新打开 KiteHop。若仍无效，在列表中选中 KiteHop，点「−」移除该项，再点「＋」从个人应用程序文件夹（~/Applications）重新添加。')}</p>}
         </>}
     </div>
     <footer>
