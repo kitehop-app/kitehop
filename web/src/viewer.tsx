@@ -48,9 +48,12 @@ export function usePanelFocus(panel:string,count:number,split:boolean) {
       target?.focus({preventScroll:true})
       return target && document.activeElement===target
     }
+    if(panel==='device-list') {focus('.device-sidebar input');return}
+    if(panel==='devices') {focus('.device-page .top button.device-back');return}
     if(panel==='settings') {focus('.settings-page .top button');return}
     if(panel) {focus('.tabstrip [aria-selected=true]');return}
     if(document.activeElement?.matches('nav button,.home-tab button'))return
+    if((old.panel==='devices'||old.panel==='device-list')&&focus('.devices-link'))return
     const trigger=old.panel==='settings'?'.settings-link':`.file-card[data-id="${CSS.escape(old.panel)}"] .file-open`
     if(!focus(trigger)&&!focus('.home-tab [role=tab]')&&!focus('nav .selected'))focus('.conversation button.mobile')
   },[panel,count,split])

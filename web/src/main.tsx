@@ -2,7 +2,7 @@ import {useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore} from
 import {createRoot} from 'react-dom/client'
 import {canPair,client,login, content, type Status, type Message, type Device, type Preferences} from './api'
 import {Language, useT, describe} from './language'
-import {Relay} from './relay'
+import {directory,DeviceSidebar,DeviceDetails} from './devices'
 import {ChatWindow,Sidebar,chatName,useChats} from './chats'
 import {Manage,type Panel} from './manage'
 import {SearchBox,SearchAll} from './search'
@@ -18,6 +18,7 @@ import {caption, installWindowDrag} from './windowDrag'
 import './style.css'
 import './workspace.css'
 import './chats.css'
+import './devices.css'
 
 const wideScreen=matchMedia('(min-width: 900px)')
 function watchWidth(change:()=>void) {
@@ -69,6 +70,8 @@ function App({systemZh,setLanguage}:{systemZh:boolean,setLanguage:(value:Prefere
   const [pair,setPair] = useState<Pairing>()
   const [confirm,setConfirm] = useState<(Confirm & {owner:string})>()
   const [setting,setSetting] = useState(false)
+  const [selectedDevice,selectDevice]=useState<string>()
+  const devices=selectedDevice!==undefined
   const canBrowse=!!(s?.attachments && s.grouped && !s.removed)
   const library=canBrowse&&query?.kind==='files'&&!archive
   const preview=canBrowse && !!s?.previews && !archive && !error
@@ -84,34 +87,52 @@ function App({systemZh,setLanguage}:{systemZh:boolean,setLanguage:(value:Prefere
   const base=chats.entries.find(c=>c.primary)
   const [snapshot,update]=useState<Status>()
   const [baseError,fail]=useState<unknown>()
-  const needsPrimary=!!base&&!chats.current?.primary&&!!(panel||pair?.scope||confirm?.kind==='remove'&&confirm.scope)
+  const needsPrimary=!!base&&!chats.current?.primary&&!!(devices||panel||pair?.scope||confirm?.kind==='remove'&&confirm.scope)
   const primary=needsPrimary?(base?.device===snapshot?.id?snapshot:undefined):s
+  const book=directory(devices?primary:undefined,selectedDevice)
+  // A secondary chat's stream only reports its own peers. Watch the main
+  // device list while that view is open, without replacing the active chat.
+  const primaryId=base?.id,primaryDevice=base?.device
+  const trigger=devices?undefined:s
   useEffect(()=>{
-    if(!needsPrimary || !base){update(undefined);fail(undefined);return}
+    if(!needsPrimary || !primaryId){update(undefined);fail(undefined);return}
     const ctl=new AbortController()
-    void client(base.id).get<Status>('status',ctl.signal).then(value=>{
+    fail(undefined)
+    const api=client(primaryId)
+    async function read(){
+      const value=await api.get<Status>('status',ctl.signal)
       if(ctl.signal.aborted)return
-      if(value.id!==base.device){chats.refresh();throw Error('rejoin_state')}
+      if(value.id!==primaryDevice){chats.refresh();throw Error('rejoin_state')}
       update(value);fail(undefined)
-    }).catch(err=>{if(!ctl.signal.aborted)fail(err)})
+    }
+    async function watch(){
+      if(!devices)return read()
+      for await(const event of api.stream('events',ctl.signal)){
+        if(ctl.signal.aborted)return
+        if(event.type==='refresh'||event.type==='chats'||event.type==='ready')chats.refresh()
+        if(['ready','refresh','devices','chats'].includes(event.type))await read()
+      }
+    }
+    void watch().catch(err=>{
+      if(!ctl.signal.aborted){update(undefined);fail(err);chats.refresh()}
+    })
     return ()=>ctl.abort()
-  },[base,needsPrimary,revision,chats.refresh,s])
+  },[primaryId,primaryDevice,devices,needsPrimary,revision,chats.refresh,trigger])
   const confirmOwner=confirm?.kind==='remove'&&confirm.scope?primary:s
   const validConfirm=confirm&&confirm.owner===confirmOwner?.id&&!confirmOwner.removed?confirm:undefined
   const pairOwner=pair?.scope?primary:s
-  const [relay,setRelay]=useState(false)
-  const split=wide && !!tabs.active && !setting && !expanded
-  const covered=setting || (!!tabs.active && !split)
+  const split=wide && !!tabs.active && !setting && !devices && !expanded
+  const covered=setting || devices || (!!tabs.active && !split)
   const currentMessage=tabs.active && items?.find(m=>m.id===tabs.active!.id)
   const author=currentMessage?.author
   const source=author && s?.devices.find(d=>d.id===author)?.name
   useEffect(()=>{if(!tabs.active||!wide)setExpanded(false)},[tabs.active,wide])
-  usePanelFocus(setting?'settings':tabs.active?.id||'',tabs.pages.length,split)
+  usePanelFocus(setting?'settings':devices?(drawer?'device-list':'devices'):tabs.active?.id||'',tabs.pages.length,split)
   const select=(id:string)=>{setSetting(false);tabs.select(id);setDrawer(false)}
   const [toast,setToast] = useState('')
   useEffect(()=>{
     if (s) setLanguage(s.preferences?.language ?? 'system')
-    if (!s) setSetting(false)
+    if (!s) {setSetting(false);selectDevice(undefined)}
   },[s,setLanguage])
   useEffect(()=>{
     if (!toast) return
@@ -135,6 +156,11 @@ function App({systemZh,setLanguage}:{systemZh:boolean,setLanguage:(value:Prefere
           setDrawer(false)
           findAll(true)
         }
+        if(key==='f'&&devices&&!setting){
+          e.preventDefault()
+          if(matchMedia('(max-width:760px)').matches)setDrawer(true)
+          requestAnimationFrame(()=>document.querySelector<HTMLInputElement>('.device-sidebar input')?.focus())
+        }
         if(key==='f' && !covered && (s?.grouped || archive)){
           e.preventDefault()
           focusSearch.current=true
@@ -142,13 +168,14 @@ function App({systemZh,setLanguage}:{systemZh:boolean,setLanguage:(value:Prefere
           setQuery(old=>old?{...old}:{text:''})
         }
       }
-      if ((e.metaKey||e.ctrlKey) && e.key.toLowerCase()==='w'&&tabs.active&&!setting){
+      if ((e.metaKey||e.ctrlKey) && e.key.toLowerCase()==='w'&&tabs.active&&!setting&&!devices){
         e.preventDefault()
         tabs.close(tabs.active.id)
       }
       if(e.key==='Escape'){
         if (drawer) setDrawer(false)
         else if(setting) setSetting(false)
+        else if(devices) selectDevice(undefined)
         else if(e.target instanceof HTMLInputElement && e.target.type==='search') {
           e.preventDefault()
           setQuery(undefined)
@@ -161,7 +188,7 @@ function App({systemZh,setLanguage}:{systemZh:boolean,setLanguage:(value:Prefere
     }
     document.addEventListener('keydown',escape)
     return ()=>document.removeEventListener('keydown',escape)
-  },[drawer,pair,validConfirm,setting,tabs,expanded,wide,chats.current,s?.grouped,archive,covered])
+  },[drawer,pair,validConfirm,setting,devices,tabs,expanded,wide,chats.current,s?.grouped,archive,covered])
 
   // The catalog can be ready before the first status response. Preserve
   // commands issued during startup but retire them with a previous identity.
@@ -184,9 +211,22 @@ function App({systemZh,setLanguage}:{systemZh:boolean,setLanguage:(value:Prefere
   function pairDevice(after?:string) {
     if(!primary || !canPair(primary))return
     show(undefined)
+    setDrawer(false)
     setPair({mode:'add',status:primary,scope:base?.id,after})
   }
+  function leaveDevices(){
+    selectDevice(undefined)
+    setSetting(false)
+    setDrawer(false)
+  }
+  function forget(device:Device,all:boolean){
+    if(!s||!primary)return
+    show(undefined)
+    setConfirm({owner:all?primary.id:s.id,kind:'remove',device,scope:all?base?.id:undefined,
+      chat:all?t('All devices','所有设备'):name})
+  }
   function navigate(history:boolean) {
+    selectDevice(undefined)
     select('')
     setArchive(history)
     setDrawer(false)
@@ -194,7 +234,7 @@ function App({systemZh,setLanguage}:{systemZh:boolean,setLanguage:(value:Prefere
   }
   function finish(result:PairResult) {
     setPair(undefined)
-    navigate(false)
+    if(!devices)navigate(false)
     refresh(v=>v+1)
     if (result.kind === 'abandoned') {
       setToast(t('Pairing abandoned. Check the other device for an unused entry.','已放弃配对，请检查另一台设备上是否有多余的记录。'))
@@ -214,7 +254,6 @@ function App({systemZh,setLanguage}:{systemZh:boolean,setLanguage:(value:Prefere
   const addLabel = t('Add a device','添加设备')
   const joinLabel = t('Join from this computer','从这台电脑加入')
   const archiveLabel = t('Local archive','本机存档')
-  const relayLabel = t('Clipboard relay','剪贴板接力')
   const activity = archive ? t('Read-only · Only on this computer','只读 · 仅本机可见')
     : !s ? t('Connecting…','连接中…')
     : s.removed ? t('Removed','已移除')
@@ -235,14 +274,19 @@ function App({systemZh,setLanguage}:{systemZh:boolean,setLanguage:(value:Prefere
           navigate(false)
           if(!drawer&&!archive&&!covered&&!tabs.active&&chats.current&&matchMedia('(max-width:760px)').matches)setDrawer(true)
         }}><Icon name="message" size={22}/></button>
-        <button className="devices-link" title={t('Devices','设备')} disabled={!s} onClick={()=>{setDrawer(false);show({kind:'devices'})}}><Icon name="devices" size={21}/></button>
-        <button className="relay-link" title={relayLabel} aria-label={relayLabel} aria-haspopup="dialog" onClick={()=>{setDrawer(false);setRelay(true)}}><Icon name="relay" size={21}/></button>
+        <button className={'devices-link'+(devices&&!setting?' selected':'')} title={t('Devices','设备')} disabled={!s} onClick={()=>{
+          if(!base){show({kind:'devices'});return}
+          setSetting(false)
+          selectDevice(selectedDevice??'')
+          setDrawer(matchMedia('(max-width:760px)').matches&&(!devices||setting||!drawer))
+        }}><Icon name="devices" size={21}/></button>
         {s && typeof s.removed==='boolean' && <button title={archiveLabel} className={archive&&!covered?'selected':''} onClick={()=>navigate(true)}><Icon name="archive" size={21}/></button>}
       </nav>
       <button disabled={!s} title={t('Settings','设置')} className={'settings-link'+(setting?' selected':'')} onClick={()=>{setSetting(true);setDrawer(false)}}><Icon name="gear" size={21}/></button>
     </aside>
-    {relay&&<Modal title={relayLabel} close={()=>setRelay(false)}><Relay/></Modal>}
-    {chats.current&&<Sidebar choose={chat=>{navigate(false);chats.switchTo(chat.id)}}
+    {devices?<DeviceSidebar book={book} status={primary} pair={()=>pairDevice()} drawer={drawer}
+      error={needsPrimary?baseError:error} retry={()=>refresh(v=>v+1)}
+      choose={id=>{selectDevice(id);setSetting(false);setDrawer(false)}}/>:chats.current&&<Sidebar choose={chat=>{navigate(false);chats.switchTo(chat.id)}}
       menu={()=>{setDrawer(false);show({kind:'menu'})}} search={()=>{setDrawer(false);findAll(true)}}
       status={s} live={!archive&&!!items} last={items?.at(-1)}/>}
     {searchAll&&<SearchAll close={()=>findAll(false)} show={(chat,id)=>{
@@ -251,12 +295,7 @@ function App({systemZh,setLanguage}:{systemZh:boolean,setLanguage:(value:Prefere
       chats.locate(chat,id)
     }}/>}
     {panel&&(s&&primary?<Manage key={panel.kind+primary.id} panel={panel} status={s} primary={primary} show={show}
-      saved={setToast} pair={pairDevice}
-      forget={(device,all)=>{
-        show(undefined)
-        setConfirm({owner:all?primary.id:s.id,kind:'remove',device,scope:all?base?.id:undefined,
-          chat:all?t('All devices','所有设备'):name})
-      }}/>:<Modal title={t('Devices','设备')} close={()=>show(undefined)}>
+      saved={setToast} pair={pairDevice} forget={forget}/>:<Modal title={t('Devices','设备')} close={()=>show(undefined)}>
         {baseError||error?<p role="alert">{describe(baseError||error,t)}</p>:<p>{t('Loading…','加载中…')}</p>}
       </Modal>)}
     <main className={split?'split':''} inert={drawer}>
@@ -303,7 +342,11 @@ function App({systemZh,setLanguage}:{systemZh:boolean,setLanguage:(value:Prefere
       {s?.grouped && !s.removed && <Composer key={s.id} status={s} suspended={covered} hidden={archive || library || !!error} sent={()=>setQuery(undefined)}/>}
       </div>
       </div>
-      {!setting&&!!tabs.pages.length&&<div className={'preview-pane'+(tabs.active?' reading':'')}>
+      {!setting&&devices&&<DeviceDetails book={book} status={primary} error={needsPrimary?baseError:error}
+        retry={()=>refresh(v=>v+1)} showList={()=>setDrawer(true)} back={leaveDevices}
+        open={id=>{navigate(false);chats.switchTo(id)}}
+        rename={id=>show({kind:'devices',edit:id})} forget={d=>forget(d,true)}/>}
+      {!setting&&!devices&&!!tabs.pages.length&&<div className={'preview-pane'+(tabs.active?' reading':'')}>
         <div className="tab-row">
           <TabBar tabs={tabs} home={library?t('Files','文件'):t('Messages','消息')} select={select} split={split}/>
           {wide&&tabs.active&&<button className="icon" title={expanded?t('Show conversation','显示聊天'):t('Expand preview','展开预览')} onClick={()=>setExpanded(!expanded)}><Icon name={expanded?'panel':'fit'}/></button>}

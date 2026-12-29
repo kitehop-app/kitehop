@@ -70,9 +70,8 @@ dialog:has(.manage) header h2 { max-height:3.66em; overflow:auto }
 .search-field input { padding:3px 4px; flex:1; min-width:min(92px,90%); margin:0; border:0; box-shadow:none; background:none; font-size:13px }
 .search-field button { font-size:12px; font-weight:550; color:var(--accent); border-radius:7px; gap:4px; padding:4px 7px; background:var(--wash) }
 .filter-options { display:flex; flex-wrap:wrap; align-items:center; margin-top:7px; gap:4px }
-.filter-options button { font-weight:505; font-size:12px; color:var(--muted); padding:5px 9px; gap:6px; border-radius:8px }
-.filter-options button[aria-pressed=true],.search-toggle[aria-pressed=true] { color:var(--accent); background:var(--active) }
-.filter-options input { width:auto; max-width:100%; padding:4px 8px; font-size:12px; margin:0 }
+.filter-options > button { font-weight:505; font-size:12px; color:var(--muted); padding:5px 9px; gap:6px; border-radius:8px }
+.filter-options > button[aria-pressed=true],.search-toggle[aria-pressed=true] { color:var(--accent); background:var(--active) }
 dialog:has(.search-results) { width:min(600px,calc(100vw - 26px)); height:min(650px,86dvh) }
 dialog:has(.search-results)[open] { display:flex; flex-direction:column }
 dialog .search-box { padding:12px 3px 10px; background:none; overflow:visible; max-height:none }
@@ -111,6 +110,12 @@ article.found { background:var(--wash); box-shadow:0 0 0 5px var(--wash); border
   .drawer-open .scrim { display:block; position:fixed; inset:0; background:var(--scrim); z-index:3; width:100%; border-radius:0 }
   .drawer-open aside { z-index:4 }
 }
+/* The custom caption remains usable above the drawer's dismiss target.
+   On compact windows the drawer may extend underneath all three buttons. */
+.windows .drawer-open + .caption { z-index:6 }
+@media(max-width:525px) {
+  .windows .drawer-open .sidebar-head { padding-top:calc(var(--caption-height) + 8px); min-height:90px }
+}
 @media(max-width:575px) {
   .has-chats .top { padding-inline:9px; gap:5px }
   .conversation .scroll { padding-inline:12px }
@@ -120,8 +125,8 @@ article.found { background:var(--wash); box-shadow:0 0 0 5px var(--wash); border
   .conversation .attachment-draft { flex-wrap:wrap }
   .conversation .attachment-draft .file-label { min-width:100px }
   .search-box { padding-inline:10px }
-  .filter-options button { padding:4px 6px }
-  .filter-options svg { display:none }
+  .filter-options > button { padding:4px 6px }
+  .filter-options > button svg { display:none }
   .tab-row { padding-right:0 }
   .windows .tab-row { padding-right:calc(var(--caption-width) + 8px) }
   .windows .tab:not(.home-tab) { min-width:102px }

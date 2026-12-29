@@ -6,7 +6,7 @@ import {Modal} from './dialog'
 import {describe,useT} from './language'
 import {useLifetime} from './live'
 
-export type Panel={kind:'menu'|'new'|'choose'|'join'|'rename'|'discard'|'members'|'devices'} | {kind:'invite',chat:string}
+export type Panel={kind:'menu'|'new'|'choose'|'join'|'rename'|'discard'|'members'} | {kind:'devices',edit?:string} | {kind:'invite',chat:string}
 interface Props {
   panel:Panel
   status:Status
@@ -17,7 +17,7 @@ interface Props {
   saved:(notice:string)=>void
 }
 
-function DeviceLabel({device:d,name,self,rooms}:{device:Device,name:string,self?:boolean,rooms?:string}){
+export function DeviceLabel({device:d,name,self,rooms}:{device:Device,name:string,self?:boolean,rooms?:string}){
   const t=useT()
   const glyph=self?'laptop':/iphone|android|pixel|手机|ipad/i.test(d.name)?'phone':/macbook|laptop/i.test(d.name)?'laptop':'desktop'
   return <>
@@ -28,7 +28,7 @@ function DeviceLabel({device:d,name,self,rooms}:{device:Device,name:string,self?
   </>
 }
 
-function deviceList(status:Status) {
+export function deviceList(status:Status) {
   const self=status.devices.find(d=>d.id===status.id)||
     {id:status.id,name:status.name,current:true,online:true,removed:status.removed}
   return [self,...status.devices.filter(d=>d.id!==status.id&&d.current&&!d.removed)]
@@ -41,16 +41,17 @@ export function Manage({panel,status,primary,show,pair,forget,saved}:Props){
   const editing=kind==='rename'
   const target=panel.kind==='invite'?entries.find(c=>c.id===panel.chat):current
   const base=entries.find(c=>c.primary)
-  const [name,setName]=useState(editing?current?.name||'':'')
+  const everyone=deviceList(primary)
+  const initial=panel.kind==='devices'?panel.edit:undefined
+  const [name,setName]=useState(editing?current?.name||'':everyone.find(d=>d.id===initial)?.name||'')
   const [icon,setIcon]=useState(editing?current?.icon||'chat':'home')
-  const [alias,rename]=useState<string>()
+  const [alias,rename]=useState(initial)
   const [chosen,choose]=useState<string[]>([])
   const [confirm,check]=useState(false)
   const [busy,wait]=useState(false)
   const [error,fail]=useState<unknown>()
   const life=useLifetime()
   const close=()=>{if(!busy)show()}
-  const everyone=deviceList(primary)
   const names=holderNames(everyone)
   const custom=entries.filter(c=>!c.primary&&c.grouped&&!c.incoming)
   const all=kind==='devices'||!current||current.primary
@@ -127,7 +128,7 @@ export function Manage({panel,status,primary,show,pair,forget,saved}:Props){
           <label>{t('Name on this computer','本机显示名称')}<input autoFocus autoComplete="off" value={name} onChange={e=>setName(e.target.value)}/></label>
           {problem?<p role="alert">{problem}</p>:<p>{t('Only visible here. The name on other devices stays the same.','仅在这台电脑显示，其他设备上的名称不变。')}</p>}
           <footer>{editingDevice.original_name&&editingDevice.name!==editingDevice.original_name&&<button type="button" className="quiet" disabled={busy} onClick={()=>void submit(true)}>{t('Restore original','恢复原名')}</button>}
-            <button type="button" className="button" disabled={busy} onClick={()=>{rename(undefined);fail(undefined)}}>{cancel}</button>
+            <button type="button" className="button" disabled={busy} onClick={()=>{if(initial)close();else{rename(undefined);fail(undefined)}}}>{cancel}</button>
             <button className="button primary" disabled={busy||!!problem||name.trim()===editingDevice.name}>{save}</button></footer>
         </>}
       </form>:kind==='menu'?<div className="chat-actions">

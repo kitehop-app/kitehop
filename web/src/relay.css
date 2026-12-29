@@ -1,6 +1,4 @@
-dialog .relay { margin-top:20px }
 .relay button[role=switch] { width:100%; gap:12px; padding:14px 18px; text-align:left; font-weight:530; border:1px solid var(--hair); border-radius:15px; background:var(--surface); box-shadow:var(--shadow) }
-dialog .relay button[role=switch] { background:var(--panel) }
 .relay button[role=switch]:hover { background:var(--hover) }
 .relay button[aria-disabled=true] { cursor:progress }
 .relay button small { margin-left:auto; white-space:nowrap; font-weight:500 }
