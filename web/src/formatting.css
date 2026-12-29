@@ -35,6 +35,6 @@
   article:not(:hover):not(:focus-within) .message-actions .danger { opacity:0 }
 }
 .message-copy:not(:disabled):hover { color:var(--accent); background:var(--active) }
-.album .message-copy { position:absolute; bottom:6px; right:6px; background:#101216bf; color:white; border-radius:14px }
-.album .message-copy:not(:disabled):hover { color:white; background:#272832 }
+.album .message-copy { position:absolute; bottom:6px; right:6px; background:#121212bf; color:white; border-radius:14px }
+.album .message-copy:not(:disabled):hover { color:white; background:#282828 }
 .album .message-copy:focus-visible { outline-offset:-2px }

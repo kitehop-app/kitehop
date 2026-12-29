@@ -26,7 +26,6 @@
 .type.sheet,.type.table { color:light-dark(#137499,#8bdafe) }
 .type.pdf,.type.audio { color:light-dark(#ca4e59,#ffa0ab) }
 .settings-link { margin:auto 0 0 }
-.settings-link.selected,.settings-link.selected:not(:disabled):hover { color:var(--accent); background:var(--active) }
 .settings-scroll { overflow:auto; flex:1 }
 .settings-inner { max-width:680px; padding:clamp(22px,4vw,48px) clamp(20px,4vw,46px); margin:auto }
 .settings-inner h2 { display:flex; align-items:center; gap:10px; font-size:16px; margin-bottom:13px; letter-spacing:-.02em }
@@ -39,8 +38,8 @@
 .option-list button+button { border-top:1px solid var(--hair) }
 .option-list small { font-weight:400; display:block; margin-top:3px; overflow-wrap:anywhere }
 .option-list i { display:grid; place-items:center; width:19px; height:19px; border:1.5px solid var(--hair); background:transparent; flex:none }
-.option-list [aria-pressed=true] { color:var(--accent); background:var(--wash) }
-.option-list [aria-pressed=true] i { background:var(--primary); color:white; border:0 }
+.option-list [aria-pressed=true] { background:var(--wash) }
+.option-list [aria-pressed=true] i { background:var(--primary); color:var(--send-ink); border:0 }
 .licenses { color:var(--muted); font-size:12px }
 .licenses summary { cursor:pointer }
 .licenses pre { max-height:180px; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere }
@@ -154,11 +153,11 @@ article.grouped { padding-top:2px }
 .album .file-open img { position:absolute; inset:0; width:100%; height:100%; border-radius:inherit; object-fit:cover }
 .album .fallback { display:flex; gap:5px; padding:8px; align-items:center; color:var(--muted); font-size:12px }
 .album bdi { white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
-.album .viewing,.file-card .details { position:absolute; color:white; background:#101216b3; display:grid; place-items:center; width:26px; height:24px; border-radius:14px }
+.album .viewing,.file-card .details { position:absolute; color:white; background:#121212b3; display:grid; place-items:center; width:26px; height:24px; border-radius:14px }
 .album .viewing { bottom:7px; left:7px }
 .file-card .details { right:6px; top:6px }
 .compact-file .details { right:9px; top:calc(50% - 14px); height:28px; background:var(--note); color:var(--muted) }
-.file-card .details:not(:disabled):hover { color:white; background:#272832 }
+.file-card .details:not(:disabled):hover { color:white; background:#282828 }
 .file-card .file-open:is([aria-pressed=true],:focus-visible)::after { content:""; position:absolute; inset:0; box-shadow:inset 0 0 0 2px var(--accent); border-radius:inherit; pointer-events:none }
 .album .file-open:has(img) .fallback { visibility:hidden }
 .album.count-1:has(img) { width:fit-content; min-width:64px; max-width:min(88%,292px); height:auto; min-height:64px; grid-template-columns:minmax(0,1fr) }
