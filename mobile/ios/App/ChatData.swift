@@ -14,6 +14,10 @@ struct Chat: Decodable, Identifiable, Hashable, Sendable {
     let authorName: String?
     let members: [String]?
     let pendingDevices: [String]?
+    var dissolved: Bool? = nil
+    var canDissolve: Bool? = nil
+
+    var isDissolved: Bool { dissolved == true }
 
     var title: String { primary ? String(localized: "All Devices") : name }
     var path: String { "/chats/\(id)" }
@@ -99,7 +103,7 @@ struct ChatDirectory: Equatable, Sendable {
     var canAddDevices: Bool { !status.removed && local?.active == true }
 
     func canManage(_ chat: Chat) -> Bool {
-        canAddDevices && membership(chat) != nil
+        !chat.isDissolved && canAddDevices && membership(chat) != nil
     }
 
     func canAdd(to chat: Chat, removed: Bool) -> Bool {
@@ -110,7 +114,7 @@ struct ChatDirectory: Equatable, Sendable {
     func rooms(for id: String) -> [Chat] {
         chats.filter { chat in
             if chat.primary && !chat.grouped { return canAddDevices && chat.incoming != true && id == status.id }
-            return members(chat).contains { $0.id == id }
+            return !chat.isDissolved && members(chat).contains { $0.id == id }
         }
     }
 

@@ -137,7 +137,11 @@ struct Conversation: View {
                 Color.clear.frame(height: NavigationFade.depth + 6).allowsHitTesting(false)
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                if active {
+                if active && chat.isDissolved {
+                    Label("Dissolved · Read only on this device", systemImage: "lock")
+                        .font(.subheadline).foregroundStyle(Color.muted).padding()
+                        .frame(maxWidth: .infinity).background(.regularMaterial)
+                } else if active {
                     Composer(chat: chat)
                         .frame(maxWidth: 760).disabled(loader.failed || loader.loading)
                         .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { top in
@@ -174,12 +178,14 @@ struct Conversation: View {
                 Button { nav.stack.append(.history(chat.id)) } label: {
                     Image(systemName: "magnifyingglass").accessibilityLabel("Search this chat")
                 }.disabled(!active)
-                Button {
-                    if chat.primary { nav.pairing = true }
-                    else { nav.stack.append(.invite(chat.id, nil)) }
-                } label: {
-                    Image(systemName: "plus").accessibilityLabel(chat.primary ? LocalizedStringKey("Add Device") : "Invite Devices")
-                }.disabled(!directory.canAdd(to: chat, removed: loader.batch.removed))
+                if !chat.isDissolved {
+                    Button {
+                        if chat.primary { nav.pairing = true }
+                        else { nav.stack.append(.invite(chat.id, nil)) }
+                    } label: {
+                        Image(systemName: "plus").accessibilityLabel(chat.primary ? LocalizedStringKey("Add Device") : "Invite Devices")
+                    }.disabled(!directory.canAdd(to: chat, removed: loader.batch.removed))
+                }
             }
         }
         .task(id: model.directory == nil ? nil : request) {
@@ -232,7 +238,7 @@ private struct MessageBubble: View {
                                 Text(verbatim: safeName(name)).font(.headline).lineLimit(2)
                                 Text(verbatim: item.file?.formatted ?? "").font(.footnote).foregroundStyle(Color.muted)
                             }
-                            Image(systemName: item.file?.complete == true ? "chevron.right" : "arrow.down.circle")
+                            Image(systemName: item.file?.complete == true ? "chevron.right" : item.chat.isDissolved ? "lock" : "arrow.down.circle")
                                 .foregroundStyle(Color.muted)
                         }.padding(14).background(Color.field, in: RoundedRectangle(cornerRadius: 18))
                     }
@@ -331,6 +337,8 @@ private struct Composer: View {
     }
 
     private func send() {
+        guard let directory = model.directory, let current = directory.chat(chat.id),
+              current.device == chat.device, directory.canManage(current) else { return }
         let text = draft
         let request: DeviceRequest
         if let attachment {
@@ -339,6 +347,9 @@ private struct Composer: View {
             request = .api(chat.path + "/messages", ChatInput(text: text))
         }
         model.submit(request, returning: Receipt.self) { [attachment] _ in
+            if let current = model.directory?.chat(chat.id), current.device == chat.device,
+               let target = model.directory?.shareTarget(for: current),
+               directory.shareTarget(for: chat)?.id == target.id { ShareSuggestions.sent(target) }
             if model.drafts[chat.id] == text { model.drafts[chat.id] = nil }
             if self.attachment === attachment { self.attachment = nil }
         }

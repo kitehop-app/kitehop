@@ -25,7 +25,18 @@ final class SampleModel: ObservableObject {
     }
     // Keep the existing view hierarchy during suspension. Only an open store
     // supplies a live directory for operations, relay and incoming notices.
-    @Published private(set) var displayedDirectory: ChatDirectory? { didSet { updateRelay() } }
+    @Published private(set) var displayedDirectory: ChatDirectory? {
+        didSet {
+            updateRelay()
+            guard let current = displayedDirectory else { return }
+            for id in drafts.keys {
+                if let chat = current.chat(id), !chat.isDissolved,
+                   (chat.primary ? current.status : current.otherStatus[id])?.removed != true,
+                   oldValue == nil || oldValue?.chat(id)?.device == chat.device { continue }
+                drafts[id] = nil
+            }
+        }
+    }
     var directory: ChatDirectory? { status == nil ? nil : displayedDirectory }
     var showsActivity: Bool { busy && status != nil }
     private(set) var historySession = 0

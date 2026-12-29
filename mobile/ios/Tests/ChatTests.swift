@@ -23,6 +23,89 @@ final class ChatTests: XCTestCase {
         return try JSONDecoder.mobile().decode(type, from: data)
     }
 
+    func testPairingPollDefersOnlyBusyDirectory() throws {
+        func failure(_ text: String) -> NSError {
+            NSError(domain: "go", code: 1, userInfo: [NSLocalizedDescriptionKey: text])
+        }
+        XCTAssertNil(try DeviceStore.polledDirectory { throw failure("busy") })
+        XCTAssertThrowsError(try DeviceStore.polledDirectory { throw failure("storage") })
+        XCTAssertThrowsError(try DeviceStore.polledDirectory { throw CancellationError() })
+    }
+
+    func testDissolveKeepsLocalHistoryUntilExplicitDeletion() async throws {
+        let store = isolatedDevice()
+        _ = try await store.run(.open, peers: [])
+        let chat = try await request(Chat.self, store, "/chats", ChatInput(name: "Archive", icon: "home", devices: []))
+        let phrase = "Archive this"
+        _ = try await request(Receipt.self, store, chat.path + "/messages", ChatInput(text: phrase))
+        let file = try Attachment(name: "sample.txt")
+        let content = Data("sample data".utf8)
+        try content.write(to: file.url)
+        _ = try await store.exchange(.sendFile(chat: chat.id, file: file.url, caption: ""))
+        let original = try await store.poll(peers: [])
+        XCTAssertEqual(original.directory?.chat(chat.id)?.canDissolve, true)
+        let input = ChatInput(device: chat.device)
+        _ = try await request(ChatRemoval.Result.self, store, chat.path + "/dissolve", input)
+        try await store.close()
+        let reopened = try await store.run(.open, peers: [])
+        let directory = try XCTUnwrap(reopened.directory)
+        let archived = try XCTUnwrap(directory.chat(chat.id))
+        XCTAssertTrue(archived.isDissolved)
+        XCTAssertTrue(directory.visibleChat(archived))
+        XCTAssertNil(directory.shareTarget(for: archived))
+        let matches = try await request(Page.self, store, HistoryFilter(query: phrase).path(chat: chat))
+        XCTAssertEqual(matches.messages.first?.text, phrase)
+        let files = try await request(FileState.List.self, store, chat.path + "/files")
+        let local = try XCTUnwrap(files.files.first)
+        XCTAssertTrue(local.complete)
+        let exported = try Attachment(name: "export.txt")
+        _ = try await store.exchange(.export(chat: chat.id, message: local.id, destination: exported.url))
+        XCTAssertEqual(try Data(contentsOf: exported.url), content)
+        do {
+            _ = try await store.exchange(.api(chat.path + "/messages", ChatInput(text: "Must fail")))
+            XCTFail("Wrote to a dissolved chat")
+        } catch {}
+        _ = try await request(ChatRemoval.Result.self, store, chat.path + "/leave", input)
+        let final = try await store.poll(peers: [])
+        XCTAssertNil(final.directory?.chat(chat.id))
+        XCTAssertEqual(final.directory?.primary.id, directory.primary.id)
+    }
+
+    func testShareSheetDeliveryOnlyReachesSelectedChat() async throws {
+        let store = isolatedDevice()
+        _ = try await store.run(.open, peers: [])
+        let first = try await request(Chat.self, store, "/chats", ChatInput(name: "Home", icon: "home", devices: []))
+        let second = try await request(Chat.self, store, "/chats", ChatInput(name: "Office", icon: "book", devices: []))
+        let update = try await store.poll(peers: [])
+        let book = try XCTUnwrap(update.directory)
+        let room = try XCTUnwrap(book.chat(first.id))
+        let target = try XCTUnwrap(book.shareTarget(for: room))
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let folder = try ShareQueue(container: root)
+        try folder.publish(book.shareTargets)
+        try folder.enqueue(.text("A link"), for: target)
+        let attachment = try Attachment(name: "report.pdf")
+        try Data("PDF test".utf8).write(to: attachment.url)
+        try folder.enqueue(.file(attachment.url), for: target)
+        let entries = try folder.entries()
+        XCTAssertEqual(entries.count, 2)
+        for entry in entries {
+            _ = try await store.exchange(.deliverShare(folder, entry))
+            do {
+                _ = try await store.exchange(.deliverShare(folder, entry))
+                XCTFail("Delivered a completed entry twice")
+            } catch {}
+        }
+        let page = try await request(Page.self, store, HistoryFilter().path(chat: first))
+        XCTAssertEqual(page.messages.count, 2)
+        XCTAssertEqual(page.messages.compactMap(\.file), ["report.pdf"])
+        XCTAssertTrue(page.messages.contains { $0.text == "A link" })
+        let other = try await request(Page.self, store, HistoryFilter().path(chat: second))
+        XCTAssertTrue(other.messages.isEmpty)
+        XCTAssertTrue(try folder.entries().isEmpty)
+    }
+
     func testNativeChatIsolationAndPersistence() async throws {
         let store = isolatedDevice()
         let opened = try await store.run(.open, peers: [])

@@ -116,6 +116,7 @@ struct DevicesPage: View {
 }
 
 struct MembersPage: View {
+    @State private var removal: ChatRemoval?
     @EnvironmentObject private var nav: Navigation
     let chat: Chat
     let directory: ChatDirectory
@@ -133,12 +134,22 @@ struct MembersPage: View {
             if directory.canManage(chat) && !pending.isEmpty {
                 DeviceList(title: "Invitation pending", peers: pending, directory: directory)
             }
-            Button(chat.primary ? LocalizedStringKey("Add Device") : "Invite Devices") {
-                if chat.primary { nav.pairing = true }
-                else { nav.stack.append(.invite(chat.id, nil)) }
-            }.buttonStyle(PrimaryButtonStyle()).disabled(!directory.canManage(chat))
+            if chat.isDissolved {
+                Label("Dissolved · Read only on this device", systemImage: "lock").foregroundStyle(Color.muted)
+            } else {
+                Button(chat.primary ? LocalizedStringKey("Add Device") : "Invite Devices") {
+                    if chat.primary { nav.pairing = true }
+                    else { nav.stack.append(.invite(chat.id, nil)) }
+                }.buttonStyle(PrimaryButtonStyle()).disabled(!directory.canManage(chat))
+            }
+            if !directory.removals(for: chat).isEmpty {
+                Panel {
+                    ChatRemovalButtons(chat: chat, directory: directory, removal: $removal, inPanel: true)
+                }
+            }
         }
         .navigationTitle(chat.title)
+        .confirmChatRemoval($removal)
     }
 }
 

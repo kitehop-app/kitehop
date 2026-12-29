@@ -407,6 +407,7 @@ extension PresentationTests {
         await waitForOperation(model)
         XCTAssertEqual(model.displayedDirectory, revoked)
         XCTAssertNil(model.directory?.membership(try XCTUnwrap(book.chat("room"))))
+        XCTAssertNil(model.drafts["room"])
     }
 
     @MainActor

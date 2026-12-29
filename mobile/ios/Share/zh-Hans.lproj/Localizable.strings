@@ -1,0 +1,13 @@
+"Saved for KiteHop" = "已存入 KiteHop";
+"Open KiteHop to send." = "打开 KiteHop 即可发送。";
+"1 device" = "1 台设备";
+"%lld devices" = "%lld 台设备";
+"Choose a chat" = "选择聊天";
+"KiteHop will send this item the next time you open the app. If the chat’s members change, it won’t be sent." = "下次打开 KiteHop 时会发送此内容。如果聊天成员有变，发送将取消。";
+"Cancel" = "取消";
+"Done" = "完成";
+"Send" = "发送";
+"Choose a single file, picture, link or text selection." = "请一次选择一份文件、图片、链接或文本。";
+"Open KiteHop and connect a device, then share again." = "请先打开 KiteHop 并连接设备，然后再分享。";
+"This chat has changed. Choose a chat to continue." = "此聊天已变更，请重新选择聊天。";
+"Couldn’t save this item. Check storage and try again." = "未能保存此内容，请检查存储空间后重试。";

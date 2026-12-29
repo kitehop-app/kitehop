@@ -106,9 +106,10 @@ final class HistoryLoader: ObservableObject {
             paging = false
             selected = nil
         } else {
-            let valid = Dictionary(uniqueKeysWithValues: request.chats.map { ($0.id, $0.device) })
-            batch.items.removeAll { valid[$0.chat.id] != $0.chat.device }
-            if let item = selected, valid[item.chat.id] != item.chat.device { selected = nil }
+            let valid = Dictionary(uniqueKeysWithValues: request.chats.map { ($0.id, $0) })
+            batch.items.removeAll { valid[$0.chat.id]?.device != $0.chat.device }
+            if let item = selected, valid[item.chat.id]?.device != item.chat.device ||
+                valid[item.chat.id]?.isDissolved != item.chat.isDissolved { selected = nil }
         }
         previous = request
     }

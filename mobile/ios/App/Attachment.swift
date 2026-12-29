@@ -211,10 +211,15 @@ struct MessageReader: View {
                             ShareLink(item: exported.url) { Label("Save or Share", systemImage: "square.and.arrow.up") }
                                 .buttonStyle(SecondaryButtonStyle())
                         }
+                    } else if model.displayedDirectory?.chat(item.chat.id)?.isDissolved == true {
+                        Label("This file wasn’t saved on this device before the chat was dissolved.", systemImage: "lock")
+                            .font(.subheadline).foregroundStyle(Color.muted)
                     } else if fileState?.state == "downloading" {
                         ProgressView("Downloading…")
                     } else {
                         Button("Download") {
+                            guard let directory = model.directory, let chat = directory.chat(item.chat.id),
+                                  chat.device == item.chat.device, directory.canManage(chat) else { return }
                             let path = item.chat.path + "/files/" + item.message.id + "/fetch"
                             model.submit(.api(path, ChatInput(device: item.chat.device)), returning: Receipt.self) { _ in }
                         }.buttonStyle(PrimaryButtonStyle()).disabled(model.busy)

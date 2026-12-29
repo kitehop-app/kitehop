@@ -84,9 +84,18 @@ actor DeviceStore: SampleStore {
         catch { throw Failure.address }
     }
 
+    // The primary identity can commit before its new membership snapshot
+    // becomes readable. Keep the pairing progress, never a partial directory.
+    static func polledDirectory(_ read: () throws -> ChatDirectory) throws -> ChatDirectory? {
+        do { return try read() }
+        catch let error as NSError where error.domain == "go" && error.localizedDescription == "busy" {
+            return nil
+        }
+    }
+
     func poll(peers: [String]) throws -> Update {
         guard let device else { throw Failure.storage }
-        var update = Update(snapshot: try read(device), directory: try directoryView())
+        var update = Update(snapshot: try read(device), directory: try Self.polledDirectory { try directoryView() })
         do { try candidates.refresh(peers) { try device.setPeers($0) } }
         catch { update.peerError = true }
         return update
@@ -145,6 +154,7 @@ actor DeviceStore: SampleStore {
 enum DeviceRequest: Sendable {
     case api(String, ChatInput? = nil)
     case relay(Bool)
+    case deliverShare(ShareQueue, ShareQueue.Entry)
     case copy(ClipboardValue)
     case takeCopy
     case sendFile(chat: String, file: URL, caption: String)
@@ -152,13 +162,13 @@ enum DeviceRequest: Sendable {
 }
 
 extension DeviceStore {
-    private func directoryView() throws -> ChatDirectory {
+    private func directoryView(reuseMemberships: Bool = true) throws -> ChatDirectory {
         let decoder = JSONDecoder.mobile()
         let list = try decoder.decode(ChatDirectory.List.self, from: exchange(.api("/chats")))
         guard let primary = list.chats.first(where: \.primary) else { throw Failure.storage }
         let status = try decoder.decode(DeviceStatus.self, from: exchange(.api(primary.path + "/status")))
         var directory = try ChatDirectory(chats: list.chats, status: status)
-        try directory.loadMemberships(previous: previous) { chat in
+        try directory.loadMemberships(previous: reuseMemberships ? previous : nil) { chat in
             try decoder.decode(DeviceStatus.self, from: exchange(.api(chat.path + "/status")))
         }
         try Task.checkCancellation()
@@ -168,9 +178,19 @@ extension DeviceStore {
 
     func exchange(_ request: DeviceRequest) throws -> Data {
         try Task.checkCancellation()
+        return try perform(request)
+    }
+
+    // A share checks cancellation immediately before claiming the item.
+    // Once claimed, finish the synchronous send and record its receipt.
+    private func perform(_ request: DeviceRequest) throws -> Data {
         guard let device else { throw Failure.storage }
         var error: NSError?
         switch request {
+        case let .deliverShare(queue, entry):
+            // Check again on the service actor immediately before consuming the item.
+            try queue.deliver(entry, directory: directoryView(reuseMemberships: false), send: perform)
+            return Data()
         case let .relay(enabled):
             try device.setRelay(enabled)
             return Data()

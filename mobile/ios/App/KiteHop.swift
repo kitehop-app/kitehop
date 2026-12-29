@@ -21,6 +21,20 @@ final class Navigation: ObservableObject {
     @Published var stack: [Route] = []
     @Published var pairing = false
 
+    func reconcile(with directory: ChatDirectory) {
+        if let index = stack.firstIndex(where: { route in
+            switch route {
+            case let .conversation(id), let .members(id), let .history(id?):
+                return directory.chat(id) == nil
+            case let .invite(id?, _):
+                return directory.chat(id)?.isDissolved != false
+            default: return false
+            }
+        }) {
+            stack.removeSubrange(index...)
+        }
+    }
+
     func open(_ chat: Chat) {
         tab = .messages
         stack = [.conversation(chat.id)]
@@ -31,6 +45,7 @@ private struct KiteHopView: View {
     @Environment(\.scenePhase) private var phase
     @StateObject private var model = SampleModel()
     @StateObject private var nav = Navigation()
+    @StateObject private var inbox = ShareInbox()
     @AppStorage("appearance") private var appearance = "system"
     @AppStorage(ScenePrivacyCover.preference) private var privacyCover = false
     @State private var firstLaunch = true
@@ -74,7 +89,8 @@ private struct KiteHopView: View {
         }
         .overlay(alignment: .top) {
             if phase == .active, let incoming, !nav.stack.contains(.conversation(incoming.id)), let directory = model.directory,
-               let chat = directory.chat(incoming.id), directory.membership(chat) != nil, chat.lastMessage?.id == incoming.lastMessage?.id {
+               let chat = directory.chat(incoming.id), !chat.isDissolved, directory.membership(chat) != nil,
+               chat.lastMessage?.id == incoming.lastMessage?.id {
                 Button {
                     self.incoming = nil
                     nav.open(chat)
@@ -94,11 +110,12 @@ private struct KiteHopView: View {
             nav.pairing = false
         }
         .onChange(of: model.directory) { directory in
+            if let directory { nav.reconcile(with: directory) }
             defer { previous = directory }
             guard phase == .active, let previous, let directory, previous.status.id == directory.status.id else { incoming = nil; return }
             if let incoming, directory.chat(incoming.id).flatMap(directory.membership) == nil { self.incoming = nil }
             if let chat = directory.chats.first(where: { chat in
-                guard directory.membership(chat) != nil, let last = chat.lastMessage, last.author != chat.device,
+                guard !chat.isDissolved, directory.membership(chat) != nil, let last = chat.lastMessage, last.author != chat.device,
                       let old = previous.chat(chat.id), old.grouped, old.incoming != true, old.device == chat.device, old.lastMessage?.id != last.id,
                       (old.lastMessage?.timeMs ?? 0) <= last.timeMs else { return false }
                 return !nav.stack.contains(.conversation(chat.id))
@@ -113,6 +130,10 @@ private struct KiteHopView: View {
         .environmentObject(model).environmentObject(nav)
         .tint(.hop)
         .preferredColorScheme(appearance == "system" ? nil : appearance == "dark" ? .dark : .light)
+        .task(id: phase == .active ? model.directory?.shareSnapshot : nil) {
+            guard phase == .active, model.directory != nil else { return }
+            await inbox.watch(model: model)
+        }
         .onAppear { observe(phase) }
         .onChange(of: phase) { observe($0) }
     }
@@ -146,7 +167,7 @@ private struct KiteHopView: View {
 
     @ViewBuilder private func home(_ tab: MainTab, _ directory: ChatDirectory) -> some View {
         switch tab {
-        case .messages: Conversations(directory: directory)
+        case .messages: Conversations(inbox: inbox, directory: directory)
         case .devices: DevicesPage(directory: directory)
         case .settings: SettingsPage(directory: directory)
         }
@@ -155,7 +176,7 @@ private struct KiteHopView: View {
     @ViewBuilder private func destination(_ route: Route, _ directory: ChatDirectory) -> some View {
         switch route {
         case .conversation(let id):
-            if let chat = directory.chat(id) { Conversation(chat: chat, directory: directory).id(chat.id) }
+            if let chat = directory.chat(id) { Conversation(chat: chat, directory: directory).id([chat.id, chat.device]) }
             else { Text("This chat is unavailable.") }
         case .history(let id):
             HistoryPage(directory: directory, scope: id)
@@ -210,6 +231,8 @@ extension Chat {
 }
 
 private struct Conversations: View {
+    @State private var removal: ChatRemoval?
+    @ObservedObject var inbox: ShareInbox
     @EnvironmentObject private var model: SampleModel
     @EnvironmentObject private var nav: Navigation
     let directory: ChatDirectory
@@ -229,6 +252,7 @@ private struct Conversations: View {
                     .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).padding(.horizontal, 14)
                     .foregroundStyle(Color.muted).background(Color.field, in: RoundedRectangle(cornerRadius: 13))
             }.buttonStyle(.plain)
+            ShareReview(inbox: inbox)
             ForEach(directory.chats) { chat in
                 NavigationLink(value: Route.conversation(chat.id)) {
                     HStack(spacing: 14) {
@@ -252,17 +276,22 @@ private struct Conversations: View {
                     }.frame(minHeight: 73).contentShape(Rectangle())
                         .overlay(alignment: .bottom) { Rectangle().fill(Color.primary.opacity(0.1)).frame(height: 0.5).padding(.leading, 68).offset(y: 8) }
                 }.buttonStyle(.plain)
+                    .contextMenu {
+                        ChatRemovalButtons(chat: chat, directory: directory, removal: $removal)
+                    }
             }
             if !directory.primary.grouped && directory.canAddDevices {
                 Button { nav.pairing = true } label: { Label("Add Device", systemImage: "plus.circle") }
                     .buttonStyle(SecondaryButtonStyle()).padding(.top, 14)
             }
-        }
+        }.confirmChatRemoval($removal)
     }
 
     @ViewBuilder private func summary(_ chat: Chat) -> some View {
         if chat.grouped && chat.incoming != true && !directory.visibleChat(chat) {
             Text("This chat is unavailable.")
+        } else if chat.isDissolved {
+            Label("Dissolved · Read only on this device", systemImage: "lock")
         } else if let draft = model.drafts[chat.id], !draft.isEmpty {
             HStack(spacing: 4) { Text("Draft").foregroundStyle(Color.hop); Text(verbatim: draft) }
         } else if let message = chat.lastMessage {
