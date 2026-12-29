@@ -284,11 +284,15 @@ func (c *connection) serve() error {
 			return wire.Membership
 		}
 		version := wire.Purpose(c.conn.ConnectionState().NegotiatedProtocol)
-		if version == wire.SyncChats {
+		if version == wire.SyncChats || version == wire.SyncDeparture {
+			departures := version == wire.SyncDeparture
 			host, _, _ := net.SplitHostPort(c.conn.RemoteAddr().String())
 			c.chat = make(chan *pb.ChatControl, 8)
 			c.wg.Go(func() {
-				m.cfg.Chats(c.ctx, m.id, c.peer, host, c.chat, func(msg *pb.ChatControl) error {
+				m.cfg.Chats(c.ctx, m.id, c.peer, host, departures, c.chat, func(msg *pb.ChatControl) error {
+					if !departures && msg.Step >= pb.ChatControl_LEAVE {
+						return nil // retain for a later session after the peer upgrades
+					}
 					return s.Send(&pb.Packet{Body: &pb.Packet_Chat{Chat: msg}})
 				})
 			})

@@ -38,6 +38,23 @@ func (b *Budget) Account() *Account {
 	return &Account{budget: b, wake: make(chan struct{}, 1)}
 }
 
+// Release drops the final charge only after the conversation has stopped
+// and its local files have been erased. Detaching a manager alone must not
+// do this: the files can still exist in a local history.
+func (a *Account) Release() {
+	if a == nil {
+		return
+	}
+	b := a.budget
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if a.used != 0 {
+		b.used -= a.used
+		a.used = 0
+		b.resume()
+	}
+}
+
 // Ready seals the initial roster. Each registered conversation must also
 // have measured its own history before automatic transfers can start.
 func (b *Budget) Ready() {

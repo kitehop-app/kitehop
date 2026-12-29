@@ -439,3 +439,37 @@ func TestBudgetLocalLimitCannotBeFixedByAnotherChat(t *testing.T) {
 	}
 	next(t, full, a, false)
 }
+
+func TestReleaseDeletedAccountWakesBlockedConversationOnce(t *testing.T) {
+	b := NewBudget()
+	removed := b.Account()
+	one, _ := withBudget(removed, Limit-100, quotaFile(60, 60))
+	two, _ := withBudget(b.Account(), 10, quotaFile(50, 0))
+	usage(t, one, Limit-40)
+	usage(t, two, Limit-30)
+	b.Ready()
+	one.DetachBudget()
+	next(t, two, a, false)
+	removed.Release()
+	select {
+	case <-two.account.wake:
+	default:
+		t.Fatal("deleting a history did not wake the waiting chat")
+	}
+	removed.Release()
+	usage(t, two, 10)
+	next(t, two, a, true)
+}
+
+func TestDeleteBeforeFirstMeasurementUnblocksOtherDownloads(t *testing.T) {
+	b := NewBudget()
+	removed := b.Account()
+	one, _ := withBudget(removed, 0)
+	two, _ := withBudget(b.Account(), 0, quotaFile(50, 0))
+	usage(t, two, 0)
+	b.Ready()
+	next(t, two, a, false)
+	one.DetachBudget()
+	removed.Release()
+	next(t, two, a, true)
+}

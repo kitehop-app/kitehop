@@ -43,7 +43,7 @@ func (n *Node) change(ctx context.Context, address string, action func(context.C
 		return home.ErrBusy
 	}
 	defer n.changing.Unlock()
-	if n.ctx.Err() != nil {
+	if n.network.Err() != nil {
 		return net.ErrClosed
 	}
 	if _, grouped := n.Group(); grouped {
@@ -55,7 +55,7 @@ func (n *Node) change(ctx context.Context, address string, action func(context.C
 	key := n.h.Key()
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	stop := context.AfterFunc(n.ctx, cancel)
+	stop := context.AfterFunc(n.network, cancel)
 	defer stop()
 	err := action(ctx)
 	_, grouped := n.Group()
@@ -104,15 +104,28 @@ func (n *Node) Abandon(ctx context.Context) error {
 // Pin the writer for this operation. A request spanning multiple operations
 // must never silently start using a different database after a switch.
 func (n *Node) acquire(ctx context.Context) (*runtime, error) {
+	return n.pin(ctx, true)
+}
+
+// Only explicit read paths may run against a detached local history.
+func (n *Node) acquireRead(ctx context.Context) (*runtime, error) {
+	return n.pin(ctx, false)
+}
+
+func (n *Node) pin(ctx context.Context, write bool) (*runtime, error) {
 	n.mu.RLock()
 	defer n.mu.RUnlock()
 	if n.run == nil || n.ctx.Err() != nil || n.stale(ctx) {
 		return nil, net.ErrClosed
 	}
-	if n.run.syncer == nil {
+	if n.run.files == nil || write && n.network.Err() != nil {
 		return nil, home.ErrState
 	}
-	n.run.wg.Add(1)
+	if write {
+		n.run.wg.Add(1)
+	} else {
+		n.run.readers.Add(1)
+	}
 	return n.run, nil
 }
 
@@ -134,11 +147,11 @@ func (n *Node) CloseWindow() {
 }
 
 func (n *Node) Devices() []link.Device {
-	r, err := n.acquire(context.Background())
+	r, err := n.acquireRead(context.Background())
 	if err != nil {
 		return nil
 	}
-	defer r.wg.Done()
+	defer r.readers.Done()
 	return r.links.Devices()
 }
 
@@ -187,25 +200,24 @@ func (n *Node) Recent(ctx context.Context, before *store.Cursor, limit int) ([]M
 }
 
 func (n *Node) history(ctx context.Context, after *store.Cursor, limit int, reverse bool) ([]Message, error) {
-	r, err := n.acquire(ctx)
+	r, err := n.acquireRead(ctx)
 	if err != nil {
 		return nil, err
 	}
-	defer r.wg.Done()
-	var rows []store.Record
+	defer r.readers.Done()
+	db := r.home.Config().Store
+	page := db.History
 	if reverse {
-		reachable := r.links.Members().Reachable
-		rows, err = r.home.Config().Store.Recent(ctx, after, limit, func(id ID) bool { return reachable[id] })
-	} else {
-		rows, err = r.syncer.History(ctx, after, limit)
+		page = db.Recent
 	}
+	members := r.links.Members()
+	rows, err := page(ctx, after, limit, func(id ID) bool { return members.Reachable[id] })
 	if err != nil {
 		return nil, err
 	}
-	removed := r.links.Members().Removed
 	out := make([]Message, 0, len(rows))
 	for _, row := range rows {
-		m, err := message(row, removed[row.Author])
+		m, err := message(row, members.Removed[row.Author])
 		if err != nil {
 			return nil, err
 		}
@@ -217,11 +229,11 @@ func (n *Node) history(ctx context.Context, after *store.Cursor, limit int, reve
 // Message looks up a change by ID, including arrivals older than the last
 // history cursor. A deleted, incomplete or no longer visible item returns nil.
 func (n *Node) Message(ctx context.Context, id ID) (*Message, error) {
-	r, err := n.acquire(ctx)
+	r, err := n.acquireRead(ctx)
 	if err != nil {
 		return nil, err
 	}
-	defer r.wg.Done()
+	defer r.readers.Done()
 	row, err := r.home.Config().Store.Get(ctx, id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil

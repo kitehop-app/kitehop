@@ -311,6 +311,11 @@ func TestPairScopedJoinRejectsDuplicateBeforeDigits(t *testing.T) {
 	if chats := list(t, fresh); !chats[1].Grouped || chats[0].Grouped {
 		t.Fatal("wrong membership")
 	}
+	legacy := list(t, fresh)[1]
+	if legacy.CanDissolve {
+		t.Fatal("direct join cannot dissolve another installation's primary")
+	}
+	request(t, fresh, "POST", a+"/dissolve", confirm(legacy), "forbidden")
 	b := joinPath()
 	begin(old, oldPrimary+"/add", "")
 	dup := begin(fresh, b+"/join", old.Addr())

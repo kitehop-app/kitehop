@@ -23,9 +23,10 @@ import (
 // The first entry always names the original in-place installation. Names
 // are local display labels. Only the random ID is used to resolve a path.
 type location struct {
-	ID   string
-	Name string
-	Icon string `json:",omitempty"`
+	Dissolved bool `json:",omitempty"`
+	ID        string
+	Name      string
+	Icon      string `json:",omitempty"`
 	// Only the primary entry stores local display names. Each other chat
 	// maps independently verified signing identities to paired devices.
 	Aliases  map[string]string `json:",omitempty"`
@@ -36,8 +37,9 @@ type location struct {
 }
 
 type catalog struct {
-	Entries []location
-	Retire  *discard `json:",omitempty"`
+	Departures map[string]departure `json:",omitempty"`
+	Entries    []location
+	Retire     *discard `json:",omitempty"`
 }
 
 type discard struct {
@@ -63,8 +65,16 @@ func validName(name string) bool {
 }
 
 func (c catalog) valid() bool {
+	for b, d := range c.Departures {
+		if !validDevice(b) || !d.valid() {
+			return false
+		}
+	}
 	seen := make(map[string]bool)
 	for i, e := range c.Entries {
+		if e.Dissolved && (i == 0 || e.Incoming != nil || len(e.Invites) != 0) {
+			return false
+		}
 		if !validID(e.ID) || seen[e.ID] || (i != 0 || e.Name != "") && !validName(e.Name) {
 			return false
 		}
@@ -200,7 +210,9 @@ func (k *keyspace) discard(id string) *discard {
 // The edit lock protects the one pending transaction. Only this new
 // namespace records its credential names before writing them to the OS.
 func (s *Server) stage(ctx context.Context, d *discard) error {
-	if err := s.save(ctx, catalog{Entries: s.catalog.Entries, Retire: d}); err != nil {
+	next := s.catalog
+	next.Retire = d
+	if err := s.save(ctx, next); err != nil {
 		return err
 	}
 	s.catalog.Retire = d
@@ -228,6 +240,10 @@ func (s *Server) finishCleanup(ctx context.Context) error {
 	}
 	if err := s.cleanup(s.catalog.Retire); err != nil {
 		return err
+	}
+	if s.released != nil {
+		s.released.ReleaseDownloads()
+		s.released = nil
 	}
 	return s.stage(ctx, nil)
 }

@@ -65,7 +65,18 @@ func (n *Node) emit(e Event) {
 		return
 	default:
 	}
-	skew := e.Message.ClockSkew
+	n.replaceWithRefresh(e.Message.ClockSkew)
+}
+
+// After the last writer drains, discard its queued IDs and discovery
+// notices. A single refresh re-reads the offline device and file snapshots.
+func (n *Node) refreshLocal() {
+	n.eventMu.Lock()
+	defer n.eventMu.Unlock()
+	n.replaceWithRefresh(false)
+}
+
+func (n *Node) replaceWithRefresh(skew bool) {
 	for {
 		select {
 		case dropped := <-n.events:

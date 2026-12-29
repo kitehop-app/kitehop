@@ -44,11 +44,11 @@ func (n *Node) SendFile(ctx context.Context, src io.Reader, name, caption string
 }
 
 func (n *Node) Files(ctx context.Context) ([]transfer.File, uint64, error) {
-	r, err := n.acquire(ctx)
+	r, err := n.acquireRead(ctx)
 	if err != nil {
 		return nil, 0, err
 	}
-	defer r.wg.Done()
+	defer r.readers.Done()
 	return r.files.Files(ctx)
 }
 
@@ -73,11 +73,11 @@ func (n *Node) ClearFile(ctx context.Context, id ID) error {
 // Read one verified part per acquisition so a blocked writer cannot hold
 // an identity open. Bind the context before reading the first part.
 func (n *Node) FilePart(ctx context.Context, id ID, index *uint32) ([]byte, error) {
-	r, err := n.acquire(ctx)
+	r, err := n.acquireRead(ctx)
 	if err != nil {
 		return nil, err
 	}
-	defer r.wg.Done()
+	defer r.readers.Done()
 	db := r.home.Config().Store
 	f, err := db.FileState(ctx, id)
 	if err != nil {

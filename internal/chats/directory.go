@@ -117,11 +117,11 @@ func readChange(r io.Reader, op string) (change, string) {
 		}
 		value, str := v.(string)
 		switch {
-		case k == "name" && op != "/invite" && str:
+		case k == "name" && op != "/invite" && !isDeparture(op) && str:
 			in.name = strings.TrimSpace(value)
 		case k == "icon" && (op == "/chats" || op == "/name") && str && validIcon(value):
 			in.icon = value
-		case k == "device" && op == "/alias" && str && validDevice(value):
+		case k == "device" && (op == "/alias" || isDeparture(op)) && str && validDevice(value):
 			in.device = value
 		case k == "join" && op == "/chats":
 			b, ok := v.(bool)
@@ -146,6 +146,12 @@ func readChange(r io.Reader, op string) (change, string) {
 	}
 	if t, err := d.Token(); err != nil || t != json.Delim('}') || d.Decode(new(any)) != io.EOF {
 		return in, "input"
+	}
+	if isDeparture(op) {
+		if in.device == "" {
+			return in, "input"
+		}
+		return in, ""
 	}
 	if in.join && seen["devices"] || op == "/alias" && (in.device == "" || !seen["name"]) || op == "/invite" && len(in.devices) == 0 {
 		return in, "input"

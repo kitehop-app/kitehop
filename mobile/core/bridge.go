@@ -34,7 +34,7 @@ func permitted(method, path string) bool {
 		return false
 	}
 	switch method + " " + route {
-	case "GET status", "GET history", "GET files", "GET preferences", "POST preferences", "POST messages", "POST name", "POST alias", "POST invite":
+	case "GET status", "GET history", "GET files", "GET preferences", "POST preferences", "POST messages", "POST name", "POST alias", "POST invite", "POST leave", "POST dissolve":
 		return true
 	}
 	resource, tail, _ := strings.Cut(route, "/")

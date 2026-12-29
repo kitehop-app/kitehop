@@ -334,6 +334,9 @@ const (
 	ChatControl_READY     ChatControl_Step = 4
 	ChatControl_ADDRESS   ChatControl_Step = 5
 	ChatControl_WITHDRAWN ChatControl_Step = 6 // no grant is outstanding for this candidate
+	ChatControl_LEAVE     ChatControl_Step = 7 // member_proof signs this action; no address
+	ChatControl_DISSOLVE  ChatControl_Step = 8 // sender is the signing member
+	ChatControl_DEPARTED  ChatControl_Step = 9 // echo the receipt on this connection only
 )
 
 // Enum value maps for ChatControl_Step.
@@ -346,6 +349,9 @@ var (
 		4: "READY",
 		5: "ADDRESS",
 		6: "WITHDRAWN",
+		7: "LEAVE",
+		8: "DISSOLVE",
+		9: "DEPARTED",
 	}
 	ChatControl_Step_value = map[string]int32{
 		"NONE":      0,
@@ -355,6 +361,9 @@ var (
 		"READY":     4,
 		"ADDRESS":   5,
 		"WITHDRAWN": 6,
+		"LEAVE":     7,
+		"DISSOLVE":  8,
+		"DEPARTED":  9,
 	}
 )
 
@@ -1346,8 +1355,8 @@ func (*Packet_Clipboard) isPacket_Body() {}
 
 func (*Packet_Chat) isPacket_Body() {}
 
-// Only on a negotiated 2.0 primary sync connection. Never stored in a
-// shared message log or forwarded by intermediary devices.
+// Only on a negotiated primary sync connection. Invitations are direct.
+// A signed dissolution can be relayed by other members on sync 2.1.
 type ChatControl struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Step          ChatControl_Step       `protobuf:"varint,1,opt,name=step,proto3,enum=kitehop.v1.ChatControl_Step" json:"step,omitempty"`
@@ -2117,7 +2126,7 @@ const file_proto_kitehop_v1_kitehop_v1_proto_rawDesc = "" +
 	"\fpair_matched\x18\x12 \x01(\v2\x17.kitehop.v1.PairMatchedH\x00R\vpairMatched\x125\n" +
 	"\tclipboard\x18\x13 \x01(\v2\x15.kitehop.v1.ClipboardH\x00R\tclipboard\x12-\n" +
 	"\x04chat\x18\x14 \x01(\v2\x17.kitehop.v1.ChatControlH\x00R\x04chatB\x06\n" +
-	"\x04body\"\xe3\x03\n" +
+	"\x04body\"\x8b\x04\n" +
 	"\vChatControl\x120\n" +
 	"\x04step\x18\x01 \x01(\x0e2\x1c.kitehop.v1.ChatControl.StepR\x04step\x12\x18\n" +
 	"\abinding\x18\x02 \x01(\fR\abinding\x12\x16\n" +
@@ -2132,7 +2141,7 @@ const file_proto_kitehop_v1_kitehop_v1_proto_rawDesc = "" +
 	" \x03(\v2\x12.kitehop.v1.RecordR\arecords\x12,\n" +
 	"\x05links\x18\v \x03(\v2\x16.kitehop.v1.DeviceLinkR\x05links\x12!\n" +
 	"\fmember_proof\x18\f \x01(\fR\vmemberProof\x12\x1c\n" +
-	"\tcandidate\x18\r \x01(\fR\tcandidate\"Y\n" +
+	"\tcandidate\x18\r \x01(\fR\tcandidate\"\x80\x01\n" +
 	"\x04Step\x12\b\n" +
 	"\x04NONE\x10\x00\x12\t\n" +
 	"\x05OFFER\x10\x01\x12\n" +
@@ -2141,7 +2150,10 @@ const file_proto_kitehop_v1_kitehop_v1_proto_rawDesc = "" +
 	"\x05GRANT\x10\x03\x12\t\n" +
 	"\x05READY\x10\x04\x12\v\n" +
 	"\aADDRESS\x10\x05\x12\r\n" +
-	"\tWITHDRAWN\x10\x06\"\x96\x01\n" +
+	"\tWITHDRAWN\x10\x06\x12\t\n" +
+	"\x05LEAVE\x10\a\x12\f\n" +
+	"\bDISSOLVE\x10\b\x12\f\n" +
+	"\bDEPARTED\x10\t\"\x96\x01\n" +
 	"\n" +
 	"DeviceLink\x12\x18\n" +
 	"\aprimary\x18\x01 \x01(\fR\aprimary\x12\x16\n" +

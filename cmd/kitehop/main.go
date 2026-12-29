@@ -23,6 +23,7 @@ var version = "dev"
 type command struct {
 	history         string
 	primary         bool
+	dissolved       bool
 	name, arg, path string
 	chat, op, label string
 	n               int
@@ -238,6 +239,15 @@ func execute(ctx context.Context, cmd command) error {
 		if cmd.name == "chat" {
 			return c.editChat(ctx, cmd, chat)
 		}
+		if chat.Dissolved {
+			cmd.dissolved = true
+			switch cmd.name {
+			case "", "devices", "log", "copy", "save":
+				cmd.follow = false // Local history cannot receive new messages.
+			default:
+				return problem("read_only")
+			}
+		}
 		st, err = c.chatStatus(ctx, chat)
 		if err != nil {
 			return err
@@ -261,7 +271,7 @@ func execute(ctx context.Context, cmd command) error {
 			notice(tr("Stopped.", "服务已停止。"))
 		}
 	case "", "devices":
-		c.status(st, cmd.name == "devices", cmd.label)
+		c.status(st, cmd.name == "devices", cmd.label, cmd.dissolved)
 	case "init":
 		err = c.action(ctx, "POST", "/init", &api.Input{Name: cmd.arg})
 		if err == nil {

@@ -42,7 +42,7 @@ func (n *Node) RejoinToken() string {
 }
 
 func (n *Node) tokenLocked() string {
-	if n.run == nil || n.run.syncer == nil || !n.run.links.Members().Removed[n.h.Key().ID()] {
+	if n.run == nil || n.run.syncer == nil || n.network.Err() != nil || !n.run.links.Members().Removed[n.h.Key().ID()] {
 		return ""
 	}
 	return n.token
@@ -153,7 +153,7 @@ func (n *Node) recover(ctx context.Context, action func(context.Context, *runtim
 	n.mu.RLock()
 	old, stale := n.run, n.stale(ctx)
 	n.mu.RUnlock()
-	if n.ctx.Err() != nil || old == nil {
+	if n.network.Err() != nil || old == nil {
 		return net.ErrClosed
 	}
 	if stale || old.syncer == nil || !old.links.Members().Removed[old.home.Key().ID()] {
@@ -161,7 +161,7 @@ func (n *Node) recover(ctx context.Context, action func(context.Context, *runtim
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	stop := context.AfterFunc(n.ctx, cancel)
+	stop := context.AfterFunc(n.network, cancel)
 	defer stop()
 	err := action(ctx, old)
 	n.mu.Lock()

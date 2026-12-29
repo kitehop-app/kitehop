@@ -2,6 +2,8 @@ package link
 
 import (
 	"context"
+	"crypto/tls"
+	"net"
 	"slices"
 	"testing"
 
@@ -74,7 +76,7 @@ func TestHistoryFollowsSurvivingPaths(t *testing.T) {
 
 func TestHistoryRequiresAllPurposes(t *testing.T) {
 	n := newNode(t, key(t), nil)
-	v2 := []wire.Purpose{wire.SyncChats, wire.FileHistory, wire.PairHistory, wire.ResultHistory}
+	v2 := []wire.Purpose{wire.SyncDeparture, wire.SyncChats, wire.FileHistory, wire.PairHistory, wire.ResultHistory}
 	complete := func(want bool) {
 		t.Helper()
 		for _, v := range v2 {
@@ -86,13 +88,32 @@ func TestHistoryRequiresAllPurposes(t *testing.T) {
 		}
 	}
 	complete(false)
-	n.cfg.Chats = func(context.Context, ID, ID, string, <-chan *pb.ChatControl, func(*pb.ChatControl) error) {}
+	n.cfg.Chats = func(context.Context, ID, ID, string, bool, <-chan *pb.ChatControl, func(*pb.ChatControl) error) {}
 	complete(false)
 	n.cfg.Clipboard = &relay.Exchange{}
 	complete(false)
 	n.cfg.Relay = relay.New()
 	defer n.cfg.Relay.Close()
 	complete(true)
+	peer := newNode(t, key(t), nil)
+	for _, want := range []wire.Purpose{wire.SyncChats, wire.SyncDeparture} {
+		clientCfg := peer.tlsConfig(wire.Sync)
+		clientCfg.NextProtos = []string{string(wire.SyncChats)}
+		if want == wire.SyncDeparture {
+			clientCfg.NextProtos = append(clientCfg.NextProtos, string(want))
+		}
+		x, y := net.Pipe()
+		client, server := tls.Client(x, clientCfg), tls.Server(y, n.tlsConfig(""))
+		done := make(chan error, 1)
+		go func() { done <- server.HandshakeContext(t.Context()) }()
+		err := client.HandshakeContext(t.Context())
+		x.Close()
+		serverErr := <-done
+		y.Close()
+		if err != nil || serverErr != nil || client.ConnectionState().NegotiatedProtocol != string(want) {
+			t.Fatalf("TLS negotiation for %v: %v %v %s", want, err, serverErr, client.ConnectionState().NegotiatedProtocol)
+		}
+	}
 }
 
 func TestRemovedLeafDoesNotGrowNewHeaders(t *testing.T) {

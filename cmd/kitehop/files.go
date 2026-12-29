@@ -67,6 +67,9 @@ func (c *client) file(ctx context.Context, cmd command, st api.Status) error {
 		return nil
 	}
 	if !f.Complete || f.Size == nil {
+		if cmd.dissolved {
+			return problem("local_file_missing")
+		}
 		return problem("unavailable")
 	}
 	req, err := http.NewRequestWithContext(ctx, "GET", "http://localhost/files/"+f.ID+"/content?device="+url.QueryEscape(st.ID), nil)

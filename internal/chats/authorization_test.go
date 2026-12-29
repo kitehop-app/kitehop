@@ -161,7 +161,7 @@ func TestRecoverInvitationAfterLostGrant(t *testing.T) {
 		return s.handleInvitation(ctx, to, from, "127.0.0.1", msg)
 	}
 	chat := call[Chat](t, a, "POST", "/chats", `{"name":"Share","devices":["`+bi+`"]}`)
-	offers, _ := a.notices(ai, bi)
+	offers, _ := a.notices(ai, bi, nil)
 	if len(offers) != 1 {
 		t.Fatal("missing invitation")
 	}
@@ -178,7 +178,7 @@ func TestRecoverInvitationAfterLostGrant(t *testing.T) {
 	}
 	b = start(t, bc)
 	b.reconcile()
-	retry, _ := b.notices(bi, ai)
+	retry, _ := b.notices(bi, ai, nil)
 	if len(retry) != 1 || node.ID(retry[0].Sender) != node.ID(accept.Sender) {
 		t.Fatal("candidate changed while grant was in flight")
 	}
@@ -191,6 +191,20 @@ func TestRecoverInvitationAfterLostGrant(t *testing.T) {
 	got := list(t, b)[1]
 	if final.ID != chat.ID || len(final.Members) != 1 || len(final.PendingDevices) != 0 || got.ID != slot.ID || got.Device != slot.Device || !got.Grouped || got.Incoming {
 		t.Fatal("lost grant created an orphan or duplicate")
+	}
+	// A normal association or a signed leave cannot be repurposed to
+	// dissolve a chat. Only the secondary chat's current member can do so.
+	secondary := a.active[chat.ID].app.Node()
+	binding := node.ID(grant.Binding)
+	proof, err := secondary.SignDeparture(binding, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, wrong := range [][]byte{proof, grant.MemberProof} {
+		msg := &pb.ChatControl{Step: pb.ChatControl_DISSOLVE, Binding: grant.Binding, Sender: grant.Sender, MemberProof: wrong}
+		if reply := b.handleInvitation(ctx, bi, ai, "127.0.0.1", msg); reply != nil || list(t, b)[1].Dissolved {
+			t.Fatal("unrelated proof dissolved chat")
+		}
 	}
 	// A committed grant cannot be revoked by a stale withdrawal packet.
 	withdrawn := proto.CloneOf(offers[0])
@@ -207,7 +221,7 @@ func TestRecoverInvitationAfterLostGrant(t *testing.T) {
 	second := call[Chat](t, a, "POST", "/chats", `{"name":"Second","devices":["`+bi+`"]}`)
 	find := func(s *Server, from, to string, step pb.ChatControl_Step) *pb.ChatControl {
 		t.Helper()
-		items, _ := s.notices(from, to)
+		items, _ := s.notices(from, to, nil)
 		for _, m := range items {
 			if m.Step == step {
 				return m
@@ -263,6 +277,51 @@ func TestRecoverInvitationAfterLostGrant(t *testing.T) {
 	send(b, ai, bi, release)
 	if entries := list(t, b); len(entries) != 2 || entries[1].ID != slot.ID {
 		t.Fatal("incorrect candidate cleanup")
+	}
+	third := call[Chat](t, a, "POST", "/chats", `{"name":"Closing","devices":["`+bi+`"]}`)
+	candidate := send(b, ai, bi, find(a, ai, bi, pb.ChatControl_OFFER))
+	request(t, a, "POST", "/chats/"+third.ID+"/dissolve", confirm(third), "")
+	for _, enabled := range []bool{false, true} {
+		var sent map[string]string
+		if enabled {
+			sent = map[string]string{}
+		}
+		items, _ := a.notices(ai, bi, sent)
+		receipt := slices.IndexFunc(items, func(p *pb.ChatControl) bool { return p.Step == pb.ChatControl_DISSOLVE })
+		if (receipt >= 0) != enabled {
+			t.Fatal("wrong negotiated notice capability")
+		}
+		if enabled {
+			if reply := b.handleInvitation(ctx, bi, ai, "127.0.0.1", items[receipt]); reply != nil {
+				t.Fatal("candidate accepted a dissolution without a grant")
+			}
+			sent[deviceString(node.ID(candidate.Binding))] = ""
+			batch, _ := a.notices(ai, bi, sent)
+			for _, p := range batch {
+				if p.Step == pb.ChatControl_DISSOLVE {
+					t.Fatal("replayed a confirmed receipt")
+				}
+			}
+		}
+	}
+	release = send(a, bi, ai, candidate)
+	if release == nil || release.Step != pb.ChatControl_WITHDRAWN {
+		t.Fatal("in-flight acceptance not released")
+	}
+	send(b, ai, bi, release)
+	if len(list(t, b)) != 2 {
+		t.Fatal("candidate slot survived dissolution")
+	}
+	// A genuine signature issued before removal no longer authorizes
+	// dissolution once the recipient has observed the revocation.
+	signed, err := b.active[slot.ID].app.Node().SignDeparture(binding, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request(t, a, "DELETE", "/chats/"+chat.ID+"/devices/"+slot.Device, "", "")
+	stale := &pb.ChatControl{Step: pb.ChatControl_DISSOLVE, Binding: grant.Binding, Sender: accept.Sender, MemberProof: signed}
+	if ack := a.handleInvitation(ctx, ai, bi, "127.0.0.1", stale); ack != nil || list(t, a)[1].Dissolved {
+		t.Fatal("removed device dissolved chat")
 	}
 	request(t, a, "POST", path+"/invite", `{"devices":["`+bi+`"]}`, "device")
 }

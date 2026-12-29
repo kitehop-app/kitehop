@@ -63,6 +63,9 @@ func (m *Manager) protocols(purpose wire.Purpose) []string {
 			continue
 		}
 		if scoped || m.cfg.Store == nil && m.cfg.EnrollScoped && (p == wire.Pair || p == wire.Result) {
+			if p == wire.Sync {
+				protos = append(protos, string(wire.SyncDeparture))
+			}
 			v := map[wire.Purpose]wire.Purpose{wire.Sync: wire.SyncChats, wire.File: wire.FileHistory, wire.Pair: wire.PairHistory, wire.Result: wire.ResultHistory}
 			protos = append(protos, string(v[p]))
 		}
