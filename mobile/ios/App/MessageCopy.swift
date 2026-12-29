@@ -69,6 +69,10 @@ struct MessageCopyButton: View {
     private var copying: Bool { request != nil }
     @State private var copied = false
     private var action: MessageCopy { MessageCopy(item, attachment: file != nil) }
+    private var label: LocalizedStringKey {
+        if copying { return "Copying…" }
+        return copied ? "Copied" : action.title
+    }
     private var available: Bool {
         action != .image || file != nil || (complete ?? item.file?.complete) == true
     }
@@ -84,15 +88,19 @@ struct MessageCopyButton: View {
                 request = ImageCopyOrder.shared.begin(message: item.id, changeCount: UIPasteboard.general.changeCount)
             }
         } label: {
-            if copying { ProgressView().controlSize(.small).frame(minHeight: 44) }
-            else {
-                Label(copied ? LocalizedStringKey("Copied") : action.title,
-                      systemImage: copied ? "checkmark" : "doc.on.doc")
-                    .font(.footnote.weight(.medium)).foregroundStyle(available ? Color.controlInk : .muted)
-                    .frame(minHeight: 44).contentShape(Rectangle())
+            Group {
+                if copying { ProgressView().controlSize(.mini) }
+                else {
+                    Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(available ? Color.controlInk : .muted)
+                }
             }
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain).disabled(!available || copying)
+        .accessibilityLabel(label)
         .onChange(of: phase) { if $0 != .active { cancel() } }
         .onChange(of: item.id) { _ in cancel() }
         .onDisappear { cancel() }

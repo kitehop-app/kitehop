@@ -43,6 +43,31 @@ final class MessageRenderingTests: XCTestCase {
         XCTAssertEqual(MessageRenderer.selection(in: emoji, range: chosen), "👨‍👩‍👧‍👦 中")
     }
 
+    @MainActor func testFormulaCopyOffersSymbolsOnlyForSingleGlyphsAndRetainsTheOriginal() throws {
+        for (source, symbol) in [(#"$\delta$"#, "δ"), (#"\[\Delta\]"#, "Δ"), (#"\(\alpha\)"#, "α"), (#"$\infty$"#, "∞")] {
+            let text = render(source)
+            let item = try XCTUnwrap(images(text).first as? EquationImage)
+            XCTAssertEqual(item.symbol, symbol)
+            XCTAssertEqual(item.accessibilityLabel, symbol)
+            XCTAssertEqual(item.source, source)
+            XCTAssertEqual(MessageRenderer.selection(in: text, range: NSRange(location: 0, length: 1)), source)
+        }
+        for source in [#"$\delta + \beta$"#, #"$$\frac{1}{2}$$"#, #"$a_b$"#,
+                       #"$\mathbb{R}$"#, #"$\mathcal{L}$"#, #"$\mathfrak{g}$"#] {
+            let item = try XCTUnwrap(images(render(source)).first as? EquationImage)
+            XCTAssertNil(item.symbol)
+            XCTAssertEqual(item.accessibilityLabel, source)
+            XCTAssertEqual(item.source, source)
+        }
+    }
+
+    @MainActor func testCopyFromMixedSelectionRetainsOnlyTheSelectedTextAndFormula() throws {
+        let text = render(#"👋 **结果** $\delta$ 和 $\alpha$ end"#)
+        let chosen = (text.string as NSString).range(of: "结果 \u{fffc} 和")
+        XCTAssertEqual(MessageRenderer.selection(in: text, range: chosen), #"结果 $\delta$ 和"#)
+        XCTAssertEqual(images(render(#"δ `$\delta$`"#)).count, 0)
+    }
+
     @MainActor func testStructuredEquationsRenderAndCopyVerbatim() throws {
         for latex in [
             #"\begin{pmatrix} 1 & 2 \\ 3 & 4 \end{pmatrix}"#,

@@ -84,6 +84,9 @@
 "Confirm the match on your new device." = "请在新设备上确认数字一致。";
 "Connected" = "已连接";
 "Copy" = "复制";
+"Copy %@" = "复制 %@";
+"Copy LaTeX" = "复制 LaTeX";
+"Copying…" = "正在复制…";
 "Could not load history. Retrying…" = "暂时无法加载聊天记录，正在重试…";
 "Could not open this attachment." = "无法打开这个附件。";
 "Create Chat" = "创建聊天";

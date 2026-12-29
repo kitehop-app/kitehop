@@ -114,15 +114,30 @@ struct FormulaSource {
     }
 }
 
-private final class EquationImage: NSTextAttachment {
+final class EquationImage: NSTextAttachment {
     let source: String
+    let symbol: String?
 
-    init(source: String, image: UIImage, descent: CGFloat) {
+    init(source: String, image: UIImage, descent: CGFloat, list: DisplayList) {
         self.source = source
+        self.symbol = Self.plainSymbol(in: list)
         super.init(data: nil, ofType: nil)
         self.image = image
         bounds = CGRect(x: 0, y: -descent, width: image.size.width, height: image.size.height)
-        accessibilityLabel = source
+        accessibilityLabel = symbol ?? source
+    }
+
+    // A styled alphabet may use an ordinary letter's code for a different
+    // symbol. Keep only the source action for those fonts and for composites.
+    private static func plainSymbol(in list: DisplayList) -> String? {
+        guard list.items.count == 1,
+              case .glyphPath(_, _, _, let font, let code, _) = list.items[0],
+              font == FontId.mathItalic.rawValue || font == FontId.mainRegular.rawValue,
+              let scalar = Unicode.Scalar(code) else { return nil }
+        switch scalar.properties.generalCategory {
+        case .uppercaseLetter, .lowercaseLetter, .mathSymbol: return String(scalar)
+        default: return nil
+        }
     }
 
     required init?(coder: NSCoder) { nil }
@@ -268,7 +283,7 @@ enum MessageRenderer {
         else { return nil }
         budget -= Int(pixels)
         let image = UIImage(cgImage: bitmap, scale: scale, orientation: .up)
-        return EquationImage(source: formula.original, image: image, descent: metrics.height - metrics.baseline)
+        return EquationImage(source: formula.original, image: image, descent: metrics.height - metrics.baseline, list: list)
     }
 
     static func selection(in text: NSAttributedString, range: NSRange) -> String? {
@@ -282,7 +297,7 @@ enum MessageRenderer {
     }
 }
 
-private final class SelectableTextView: UITextView {
+private final class SelectableTextView: UITextView, UITextViewDelegate {
     struct Content: Equatable {
         let text: String
         let outgoing: Bool
@@ -292,6 +307,25 @@ private final class SelectableTextView: UITextView {
         let bold: Bool
     }
     var displayed: Content?
+
+    // UIKit handles a long press on an attachment separately from selection.
+    func textView(_ textView: UITextView, menuConfigurationFor textItem: UITextItem,
+                  defaultMenu: UIMenu) -> UITextItem.MenuConfiguration? {
+        guard case .textAttachment(let attachment) = textItem.content,
+              let equation = attachment as? EquationImage else { return .init(menu: defaultMenu) }
+        func copyAction(_ title: String, text: String) -> UIAction {
+            UIAction(title: title, image: UIImage(systemName: "doc.on.doc")) { _ in
+                UIPasteboard.general.string = text
+            }
+        }
+        var actions: [UIAction] = []
+        if let symbol = equation.symbol {
+            actions.append(copyAction(String(localized: "Copy \(symbol)"), text: symbol))
+        }
+        actions.append(copyAction(String(localized: "Copy LaTeX"), text: equation.source))
+        return .init(preview: nil, menu: UIMenu(children: actions))
+    }
+
     override func copy(_ sender: Any?) {
         if let selection = MessageRenderer.selection(in: attributedText, range: selectedRange) {
             UIPasteboard.general.string = selection
@@ -310,6 +344,7 @@ struct MessageText: UIViewRepresentable {
 
     func makeUIView(context: Context) -> UITextView {
         let view = SelectableTextView()
+        view.delegate = view
         view.isEditable = false
         view.isSelectable = true
         view.isScrollEnabled = document

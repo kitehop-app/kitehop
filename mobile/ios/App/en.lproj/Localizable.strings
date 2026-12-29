@@ -84,6 +84,9 @@
 "Confirm the match on your new device." = "Confirm the match on your new device.";
 "Connected" = "Connected";
 "Copy" = "Copy";
+"Copy %@" = "Copy %@";
+"Copy LaTeX" = "Copy LaTeX";
+"Copying…" = "Copying…";
 "Could not load history. Retrying…" = "Could not load history. Retrying…";
 "Could not open this attachment." = "Could not open this attachment.";
 "Create Chat" = "Create Chat";
