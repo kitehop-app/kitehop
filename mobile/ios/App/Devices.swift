@@ -39,8 +39,9 @@ struct DeviceRow: View {
     var local: Bool { peer.id == directory.status.id }
 
     var body: some View {
-        HStack(spacing: 12) {
-            Image(systemName: peer.symbol).font(.title3).frame(width: 40, height: 40)
+        HStack(spacing: PanelLabelStyle.device.spacing) {
+            Image(systemName: peer.symbol).font(.title3).dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                .frame(width: PanelLabelStyle.device.iconWidth, height: PanelLabelStyle.device.iconWidth)
                 .background(Color.field, in: RoundedRectangle(cornerRadius: 13))
                 .overlay(alignment: .bottomTrailing) {
                     if !local {
@@ -76,7 +77,7 @@ private struct DeviceList: View {
     var body: some View {
         Panel(title: title) {
             ForEach(peers) { peer in
-                if peer.id != peers.first?.id { Divider().padding(.leading, 52) }
+                if peer.id != peers.first?.id { Divider().padding(.leading, PanelLabelStyle.device.textInset) }
                 if directory.status.devices.contains(where: { $0.id == peer.id && $0.active }) {
                     NavigationLink(value: Route.device(peer.id)) { DeviceRow(peer: peer, directory: directory) }
                         .buttonStyle(.plain)
@@ -158,15 +159,15 @@ struct DeviceDetail: View {
             }.frame(maxWidth: .infinity).padding(.vertical, 20)
             Panel {
                 Button { rename = true } label: {
-                    HStack { Label("Rename", systemImage: "pencil"); Spacer(); MoreIndicator() }
-                        .frame(minHeight: 58).contentShape(Rectangle())
+                    PanelActionLabel(title: "Rename", icon: "pencil")
+                        .labelStyle(PanelLabelStyle.device)
                 }.buttonStyle(.plain)
             }
             Panel(title: "Chats") {
                 ForEach(directory.rooms(for: peer.id)) { chat in
                     NavigationLink(value: Route.conversation(chat.id)) {
-                        HStack(spacing: 12) {
-                            ChatIcon(icon: chat.glyph, size: 40)
+                        HStack(spacing: PanelLabelStyle.device.spacing) {
+                            ChatIcon(icon: chat.glyph, size: PanelLabelStyle.device.iconWidth)
                             Text(verbatim: chat.title).font(.headline)
                             Spacer()
                             MoreIndicator()

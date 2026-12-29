@@ -81,7 +81,33 @@ enum MainTab: Int, CaseIterable {
     }
 }
 
-struct FloatingTabs: View {
+struct HomeTabs<Content: View>: View {
+    @Binding var selection: MainTab
+    @ViewBuilder var content: (MainTab) -> Content
+    @Environment(\.horizontalSizeClass) private var pageSize
+
+    var body: some View {
+        if #available(iOS 26, *) {
+            TabView(selection: $selection) {
+                ForEach(MainTab.allCases, id: \.self) { tab in
+                    Tab(value: tab) {
+                        content(tab).environment(\.horizontalSizeClass, pageSize)
+                    } label: {
+                        Label(tab.label, systemImage: tab.icon)
+                    }
+                    .accessibilityIdentifier("tab.\(tab)")
+                }
+            }
+            .tabViewStyle(.tabBarOnly)
+            // Keep the native bar at the bottom on iPad without compacting the pages.
+            .environment(\.horizontalSizeClass, .compact)
+        } else {
+            content(selection).safeAreaInset(edge: .bottom) { LegacyTabs(selection: $selection) }
+        }
+    }
+}
+
+private struct LegacyTabs: View {
     @Binding var selection: MainTab
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var opaque
@@ -144,8 +170,6 @@ private struct BarGlass: ViewModifier {
     @ViewBuilder func body(content: Content) -> some View {
         if opaque {
             content.background(Color.panel, in: Capsule())
-        } else if #available(iOS 26, *) {
-            content.glassEffect(.regular.interactive(), in: Capsule())
         } else {
             content.background(.regularMaterial, in: Capsule())
                 .overlay(Capsule().stroke(Color.primary.opacity(0.13), lineWidth: 0.5))
@@ -205,10 +229,55 @@ struct Panel<Content: View>: View {
     }
 }
 
-struct MoreIndicator: View {
+struct PanelLabelStyle: LabelStyle {
+    static let standardWidth: CGFloat = 28
+    private static let avatarWidth: CGFloat = 40
+    static let device = PanelLabelStyle(iconWidth: avatarWidth)
+
+    let iconWidth: CGFloat
+    let spacing: CGFloat = 12
+    var textInset: CGFloat { iconWidth + spacing }
+
+    init(iconWidth: CGFloat) {
+        self.iconWidth = min(iconWidth, Self.avatarWidth)
+    }
+
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: spacing) {
+            // Keep symbols within the device avatar column, even at accessibility sizes.
+            configuration.icon.dynamicTypeSize(...DynamicTypeSize.xxxLarge).frame(width: iconWidth)
+            configuration.title.multilineTextAlignment(.leading)
+                .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
+        }
+    }
+}
+
+extension View {
+    func panelRow() -> some View {
+        padding(.vertical, 10).frame(minHeight: 58).contentShape(Rectangle())
+    }
+}
+
+struct PanelActionLabel: View {
+    let title: LocalizedStringKey
+    let icon: String
+    var external = false
+
     var body: some View {
-        Image(systemName: "chevron.right").font(.caption.bold())
-            .foregroundStyle(.tertiary).accessibilityHidden(true)
+        HStack(spacing: 8) {
+            Label(title, systemImage: icon)
+            Spacer(minLength: 0)
+            MoreIndicator(external: external)
+        }.panelRow()
+    }
+}
+
+struct MoreIndicator: View {
+    var external = false
+
+    var body: some View {
+        Image(systemName: external ? "arrow.up.forward" : "chevron.forward").font(.caption.bold())
+            .foregroundStyle(.secondary).accessibilityHidden(true)
     }
 }
 

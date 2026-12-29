@@ -112,12 +112,11 @@ struct ChatEditor: View {
                     } label: {
                         DeviceRow(peer: peer, directory: directory, selected: included)
                     }.buttonStyle(.plain).accessibilityAddTraits(included ? .isSelected : [])
-                    Divider().padding(.leading, 52)
+                    Divider().padding(.leading, PanelLabelStyle.device.textInset)
                 }
                 Button { nav.pairing = true } label: {
-                    HStack {
-                        Label("Pair a new device", systemImage: "plus.circle"); Spacer(); MoreIndicator()
-                    }.frame(minHeight: 58).contentShape(Rectangle())
+                    PanelActionLabel(title: "Pair a new device", icon: "plus.circle")
+                        .labelStyle(PanelLabelStyle.device)
                 }.buttonStyle(.plain).disabled(!directory.canAddDevices)
             }
             if recipients.contains(where: { !$0.online }) {

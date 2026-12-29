@@ -5,6 +5,9 @@ struct SettingsPage: View {
     @AppStorage("appearance") private var appearance = "system"
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.openURL) private var openURL
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @ScaledMetric(relativeTo: .body) private var iconWidth = PanelLabelStyle.standardWidth
+    private var labels: PanelLabelStyle { PanelLabelStyle(iconWidth: iconWidth) }
     @State private var jumping = false
     @State private var askRelay = false
     let directory: ChatDirectory
@@ -33,9 +36,7 @@ struct SettingsPage: View {
             }.padding(.vertical, 9)
             Panel(title: "General") {
                 if let preference = directory.status.preferences?.presentation {
-                    HStack {
-                        Label("In-app previews", systemImage: "bell")
-                        Spacer()
+                    pickerRow("In-app previews", icon: "bell") {
                         Picker("In-app previews", selection: Binding(get: { preference }, set: { newValue in
                             model.submit(.api(directory.primary.path + "/preferences", ChatInput(preview: newValue)),
                                          returning: DeviceStatus.Preferences.self) { _ in }
@@ -44,18 +45,16 @@ struct SettingsPage: View {
                             Text("Source only").tag("source")
                             Text("Full content").tag("full")
                         }.labelsHidden().disabled(model.busy)
-                    }.frame(minHeight: 58)
-                    Divider()
+                    }
+                    Divider().padding(.leading, labels.textInset)
                 }
-                HStack {
-                    Label("Appearance", systemImage: "circle.lefthalf.filled")
-                    Spacer()
+                pickerRow("Appearance", icon: "circle.lefthalf.filled") {
                     Picker("Appearance", selection: $appearance) {
                         Text("System").tag("system")
                         Text("Light").tag("light")
                         Text("Dark").tag("dark")
                     }.labelsHidden()
-                }.frame(minHeight: 58)
+                }
             }
             Text("Previews appear only while KiteHop is active, for new messages from other chats.")
                 .font(.footnote).foregroundStyle(Color.muted)
@@ -64,7 +63,7 @@ struct SettingsPage: View {
                     if enabled { askRelay = true } else { model.setRelay(false) }
                 })) {
                     Label("Clipboard Relay", systemImage: "arrow.left.arrow.right")
-                }.tint(.amber).frame(minHeight: 58)
+                }.tint(.amber).panelRow()
                     .accessibilityIdentifier("settings.relay")
                     .alert("Enable Clipboard Relay?", isPresented: $askRelay) {
                         Button("Enable and Open Settings") {
@@ -80,11 +79,7 @@ struct SettingsPage: View {
             if model.relayEnabled {
                 Panel {
                     Button(action: openPasteSettings) {
-                        HStack(spacing: 10) {
-                            Label("Paste settings", systemImage: "doc.on.clipboard")
-                            Spacer()
-                            Image(systemName: "arrow.up.forward").foregroundStyle(Color.muted).accessibilityHidden(true)
-                        }.frame(minHeight: 54).contentShape(Rectangle())
+                        PanelActionLabel(title: "Paste settings", icon: "doc.on.clipboard", external: true)
                     }.buttonStyle(.plain)
                 }
                 Text(verbatim: pasteHelp)
@@ -95,12 +90,23 @@ struct SettingsPage: View {
             }
             Panel(title: "More") {
                 link("Privacy & Sync", icon: "lock", route: .privacy)
-                Divider()
+                Divider().padding(.leading, labels.textInset)
                 link("About KiteHop", icon: "shippingbox", route: .about)
-                Divider()
+                Divider().padding(.leading, labels.textInset)
                 link("Diagnostics", icon: "waveform.path.ecg", route: .diagnostics)
             }
-        }
+        }.labelStyle(labels)
+    }
+
+    private func pickerRow<Control: View>(_ title: LocalizedStringKey, icon: String,
+                                          @ViewBuilder control: () -> Control) -> some View {
+        let stacked = typeSize.isAccessibilitySize
+        let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())
+        return layout {
+            Label(title, systemImage: icon).frame(maxWidth: .infinity, alignment: .leading)
+            // The menu button supplies the gap between its leading edge and the text.
+            control().padding(.leading, stacked ? labels.iconWidth : 0)
+        }.panelRow()
     }
 
     private func openPasteSettings() {
@@ -110,8 +116,7 @@ struct SettingsPage: View {
 
     private func link(_ title: LocalizedStringKey, icon: String, route: Route) -> some View {
         NavigationLink(value: route) {
-            HStack { Label(title, systemImage: icon); Spacer(); MoreIndicator() }
-                .frame(minHeight: 58).contentShape(Rectangle())
+            PanelActionLabel(title: title, icon: icon)
         }.buttonStyle(.plain)
     }
 }

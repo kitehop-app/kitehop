@@ -40,7 +40,7 @@ private struct KiteHopView: View {
         NavigationStack(path: $nav.stack) {
             Group {
                 if let directory = model.directory {
-                    home(directory).safeAreaInset(edge: .bottom) { FloatingTabs(selection: $nav.tab) }
+                    HomeTabs(selection: $nav.tab) { tab in home(tab, directory) }
                 } else if let problem = model.problem {
                     VStack(spacing: 18) {
                         Image("Amber").resizable().scaledToFit().frame(width: 64)
@@ -137,8 +137,8 @@ private struct KiteHopView: View {
         if phase == .background { nav.pairing = false }
     }
 
-    @ViewBuilder private func home(_ directory: ChatDirectory) -> some View {
-        switch nav.tab {
+    @ViewBuilder private func home(_ tab: MainTab, _ directory: ChatDirectory) -> some View {
+        switch tab {
         case .messages: Conversations(directory: directory)
         case .devices: DevicesPage(directory: directory)
         case .settings: SettingsPage(directory: directory)

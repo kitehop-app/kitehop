@@ -2,6 +2,7 @@ import SwiftUI
 
 struct DiagnosticsView: View {
     @EnvironmentObject private var model: SampleModel
+    @ScaledMetric(relativeTo: .body) private var iconWidth = PanelLabelStyle.standardWidth
 
     var body: some View {
         List {
@@ -18,9 +19,13 @@ struct DiagnosticsView: View {
         .navigationTitle("Diagnostics")
     }
 
+    private func statusLabel(_ title: LocalizedStringKey, _ icon: String) -> some View {
+        Label(title, systemImage: icon).labelStyle(PanelLabelStyle(iconWidth: iconWidth))
+    }
+
     @ViewBuilder private func identity(_ s: Snapshot) -> some View {
         Section("This device") {
-            Label(LocalizedStringKey(s.grouped ? "Paired" : "Not paired"), systemImage: s.grouped ? "link" : "link.badge.plus")
+            statusLabel(s.grouped ? "Paired" : "Not paired", s.grouped ? "link" : "link.badge.plus")
             LabeledContent("Listening port", value: String(s.port))
             LabeledContent("Connected via mutual TLS", value: String(s.online))
             identifier("Device ID", s.id)
@@ -31,12 +36,12 @@ struct DiagnosticsView: View {
         if let check = model.check {
             Section("SQLite check") {
                 switch check.result {
-                case .identityOnly: Label("Device ID unchanged", systemImage: "checkmark.circle")
-                case .matched: Label("Device ID, message ID, sender and text match", systemImage: "checkmark.circle")
+                case .identityOnly: statusLabel("Device ID unchanged", "checkmark.circle")
+                case .matched: statusLabel("Device ID, message ID, sender and text match", "checkmark.circle")
                 case .changedIdentity:
-                    Label("Device ID changed", systemImage: "exclamationmark.triangle")
+                    statusLabel("Device ID changed", "exclamationmark.triangle")
                     identifier("Previous device ID", check.previousID)
-                case .missingMessage: Label("The message was missing or different after reopening", systemImage: "exclamationmark.triangle")
+                case .missingMessage: statusLabel("The message was missing or different after reopening", "exclamationmark.triangle")
                 }
                 LabeledContent("Previous port", value: String(check.previousPort))
                 if let id = check.messageID { identifier("Checked message ID", id) }
