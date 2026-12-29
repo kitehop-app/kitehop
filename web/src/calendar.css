@@ -1,0 +1,28 @@
+.filter-options > button[aria-expanded=true] { color:var(--accent); background:var(--active) }
+.calendar {
+  --day:clamp(29px,5dvh,36px);
+  position:fixed; z-index:12; width:min(302px,calc(100vw - 20px));
+  max-height:calc(100dvh - 20px); overflow:auto; overscroll-behavior:contain;
+  background:var(--surface); color:var(--ink); border:1px solid var(--hair); border-radius:18px;
+  padding:12px 13px 9px; box-shadow:0 14px 45px var(--dialog-shadow),var(--shadow);
+  user-select:none; -webkit-user-select:none; font-variant-numeric:tabular-nums;
+}
+.calendar-title,.calendar-actions { display:flex; align-items:center; gap:3px }
+.calendar-title button { width:32px; height:32px }
+.calendar-title button:first-child { width:auto; padding:0 8px; margin-right:auto; font-size:15px; font-weight:650; letter-spacing:-.025em }
+.calendar-title button:first-child svg { color:var(--muted) }
+.calendar-title button[aria-expanded=true] svg { transform:rotate(180deg) }
+.calendar-grid,.calendar-months { display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); place-items:center; margin-block:7px 11px }
+.calendar-grid span { color:var(--muted); font-size:11px; line-height:28px; font-weight:560 }
+.calendar-grid button { font-size:13px; font-weight:500; width:min(100%,var(--day)); height:var(--day); border-radius:50% }
+.calendar-grid .adjacent { color:var(--muted); opacity:.72 }
+.calendar-grid button[aria-current=date] { color:var(--accent); box-shadow:inset 0 0 0 1px var(--accent); font-weight:650 }
+.calendar button[aria-pressed=true],.calendar button[aria-pressed=true]:hover { color:var(--send-ink); background:var(--primary); font-weight:650 }
+.calendar button:focus-visible { outline:2px solid var(--accent); outline-offset:-2px }
+.calendar button[aria-pressed=true]:focus-visible { outline-color:var(--send-ink); outline-offset:-4px }
+.calendar-months { grid-template-columns:repeat(3,1fr); height:calc(6 * var(--day) + 28px) }
+.calendar-months button { width:90%; height:38px }
+.calendar-actions { justify-content:space-between; border-top:1px solid var(--hair); padding-top:7px }
+.calendar-actions button { color:var(--muted); font-size:13px; padding:6px 10px }
+.calendar-actions button:last-child { color:var(--accent); background:var(--wash) }
+.calendar-actions button:last-child:hover { background:var(--active) }

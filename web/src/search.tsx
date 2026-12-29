@@ -1,6 +1,7 @@
 import {useLayoutEffect,useRef,useState} from 'react'
 import {client,content,holderNames,searchScope,type Chat,type Message,type Status} from './api'
 import {Icon} from './art'
+import {DateFilter} from './DateFilter'
 import {chatName,useChats} from './chats'
 import {Modal} from './dialog'
 import {format,symbol,hasFilters,historyPath,type Search,type SearchKind} from './formats'
@@ -8,14 +9,12 @@ import {describe,useT} from './language'
 
 export function SearchBox({value,change,close}:{value:Search,change:(next:Search)=>void,close?:()=>void}) {
   const t=useT()
-  const [calendar,toggle]=useState(false)
   const input=useRef<HTMLInputElement>(null)
   const labels={files:t('Files','文件'),media:t('Photos & videos','图片与视频'),links:t('Links','链接'),music:t('Music','音乐')}
   const icons={files:'folder',media:'image',links:'link',music:'music'} as const
   const {text,kind,date}=value
   function update(next:Partial<Search>){
     change({...value,...next})
-    toggle(false)
     input.current?.focus()
   }
   return <div className="search-box">
@@ -36,8 +35,7 @@ export function SearchBox({value,change,close}:{value:Search,change:(next:Search
     <div className="filter-options">
       {(Object.keys(labels) as SearchKind[]).map(key=><button key={key} aria-pressed={kind===key} onClick={()=>update({kind:kind===key?undefined:key})}>
         <Icon name={icons[key]} size={15}/>{labels[key]}</button>)}
-      <button aria-expanded={calendar} aria-pressed={!!date} onClick={()=>toggle(!calendar)}><Icon name="calendar" size={15}/>{t('Date','日期')}</button>
-      {calendar&&<input type="date" min="1970-01-01" aria-label={t('Message date','消息日期')} value={date||''} onChange={e=>change({...value,date:e.target.value||undefined})}/>}
+      <DateFilter value={date} select={date=>update({date})}/>
     </div>
   </div>
 }

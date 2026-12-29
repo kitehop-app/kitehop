@@ -142,7 +142,7 @@ export type SearchKind = 'files' | 'media' | 'links' | 'music'
 export interface Search {text:string, kind?:SearchKind, date?:string}
 export const hasFilters=({text,kind,date}:Search)=>!!(text.trim()||kind||date)
 
-// HTML date inputs use the local calendar, while message timestamps are UTC.
+// Use the local day for both message matching and history requests.
 export function localDate(ms:number) {
   const d=new Date(ms)
   return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')
@@ -169,8 +169,7 @@ export function historyPath(query:Search,before?:string) {
   if(before)params.set('before',before)
   if(query.date) {
     const day=new Date(query.date+'T00:00:00')
-    // Date inputs emit intermediate years during keyboard editing. An
-    // invalid range must never become an unbounded request (to=0).
+    // An invalid range must never become an unbounded request (to=0).
     if(day.getFullYear()<1970 || localDate(day.getTime())!==query.date)return
     params.set('from',String(Math.max(0,day.getTime())))
     day.setDate(day.getDate()+1)
