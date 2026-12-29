@@ -453,3 +453,59 @@ func TestThirdAttemptAndPromptLifetime(t *testing.T) {
 	n.check(t, true, false, 2)
 	wantCode(t, dial(t.Context(), n.Key(), l, wire.Pair, nil, waitPacket), wire.Busy)
 }
+
+type restoringInviter struct{ *interaction }
+
+func (restoringInviter) CanRestore() bool { return true }
+
+func TestRestoreIsExplicitAndBoundToCommit(t *testing.T) {
+	for _, tc := range []struct {
+		name                       string
+		supported, request, cancel bool
+	}{
+		{"requested", true, true, false},
+		{"normal", true, false, false},
+		{"declined", true, true, true},
+		{"unsupported", false, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			old, incoming := fresh(t, "Owner"), fresh(t, "")
+			ui := user()
+			var offer OldUI = ui
+			if tc.supported {
+				offer = restoringInviter{ui}
+			}
+			if tc.cancel {
+				ui.confirm = func(context.Context) (bool, error) { return false, nil }
+			}
+			server := NewServer(old.Home, offer)
+			must(t, server.OpenWindow(t.Context()))
+			l := listen(t, handlers(old, server), "")
+			ctx := t.Context()
+			if tc.request {
+				ctx = RequestRestore(ctx)
+			}
+			err := Join(ctx, incoming.Home, l.addr, "Phone", ui)
+			out := await(t, ui.old)
+			if tc.cancel || !tc.supported {
+				if err == nil || out.Status == Added || out.Restore || l.Members().Current[incoming.Key().ID()] {
+					t.Fatal("failed attempt created a request")
+				}
+				if !tc.supported && (!errors.Is(err, ErrRestoreUnavailable) || ui.confirmations.Load() != 0) {
+					t.Fatalf("no support: %v", err)
+				}
+				if _, pending := incoming.Pending(); pending {
+					t.Fatal("unexpected pending result")
+				}
+				return
+			}
+			must(t, err)
+			if out.Status != Added || out.Restore != tc.request || !l.Members().Current[incoming.Key().ID()] {
+				t.Fatal("wrong admission")
+			}
+			if out.Restore && (out.AddedID != incoming.Key().ID() || out.Inviter != old.Key().ID()) {
+				t.Fatal("wrong binding")
+			}
+		})
+	}
+}

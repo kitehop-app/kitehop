@@ -8,6 +8,7 @@ struct PairingView: View {
     @State private var setup = Setup.nearby
     @State private var history: String?
     @State private var began = false
+    @State private var restore = false
     @State private var initialDevices = Set<String>()
 
     var body: some View {
@@ -28,12 +29,24 @@ struct PairingView: View {
                     } else if began && ["added", "joined"].contains(status.step) {
                         Image(systemName: "checkmark.circle.fill").font(.system(size: 60)).foregroundStyle(Color.hop)
                         Text("Paired").font(.title.bold())
-                        if let directory = model.directory {
+                        if status.restore == true, status.step == "added" {
+                            if !status.error.isEmpty || status.replacement == nil {
+                                Text("Paired, but the restore request could not be saved. The previous device is unchanged.")
+                                    .foregroundStyle(.red)
+                            } else if let directory = model.directory {
+                                RestoreInbox(directory: directory, target: status.replacement)
+                                    .id([directory.primary.device, directory.primary.path, status.replacement ?? ""])
+                            }
+                        } else if status.restore == true {
+                            Text("On the other device, confirm which old device to replace and which chats to restore. Keep both apps open.")
+                        } else if let directory = model.directory {
                             let added = directory.paired.filter { !initialDevices.contains($0.id) }
                             if added.count == 1, let peer = added.first { Text(verbatim: peer.title).font(.headline) }
                             Text("\(directory.paired.count + 1) devices").foregroundStyle(Color.muted)
                         }
-                        Text("New messages in All Devices go to every paired device. Invite devices separately to other chats.")
+                        if status.restore != true {
+                            Text("New messages in All Devices go to every paired device. Invite devices separately to other chats.")
+                        }
                         Button("Done") { dismiss() }.buttonStyle(PrimaryButtonStyle())
                     } else {
                         if status.step == "failed", status.error != "canceled" { failure(status.error) }
@@ -98,16 +111,39 @@ struct PairingView: View {
                 Text("On your other device, tap + in Devices and choose what to share. Keep both devices on the same network.")
                     .font(.subheadline).foregroundStyle(Color.muted)
             }.multilineTextAlignment(.center)
+            identityChoice
             VStack(spacing: 7) {
                 Button {
                     if model.discoveryFailed || model.peerError { model.scan() }
-                    model.perform(.nearby(name: model.deviceName))
+                    model.perform(.nearby(name: model.deviceName, restore: restore))
                 } label: {
                     Label("Find nearby device", systemImage: "magnifyingglass")
                 }.buttonStyle(PrimaryButtonStyle())
                 Button("Can’t find your device?") { setup = .manual }
                     .buttonStyle(SecondaryButtonStyle())
             }
+            if !restore {
+                startHere
+            }
+        }.frame(maxWidth: 475).frame(maxWidth: .infinity)
+    }
+
+    private var identityChoice: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Picker("Device identity", selection: $restore) {
+                Text("New identity").tag(false)
+                Text("Restore identity").tag(true)
+            }.pickerStyle(.segmented)
+            if restore {
+                Text("After pairing, confirm the old device and choose chats on your other device. Each selected chat includes its available history.")
+            } else {
+                Text("Add this as a separate device. Existing devices stay paired.")
+            }
+        }.font(.subheadline).foregroundStyle(Color.muted)
+    }
+
+    private var startHere: some View {
+        VStack(spacing: 20) {
             Divider()
             Button {
                 history = nil
@@ -132,7 +168,8 @@ struct PairingView: View {
         Text("Connect manually").font(.title2.bold()).padding(.top)
         Text("Check that both devices are on the same network and that KiteHop can access your local network.")
             .foregroundStyle(Color.muted)
-        Panel { AddressForm(paired: false) }
+        identityChoice
+        Panel { AddressForm(paired: false, restore: restore) }
         Button("Try nearby again") {
             model.scan()
             setup = .nearby
@@ -233,6 +270,7 @@ struct PairingView: View {
         switch code {
         case "canceled": text = "Pairing canceled."
         case "timeout": text = "Pairing timed out. Make sure the other device is waiting, then try again."
+        case "restore_unavailable": text = "Update KiteHop on the other device and start pairing from Devices to restore an identity."
         case "storage": text = "Check local storage and Keychain access."
         case "not_committed": text = "The other device did not finish pairing. Start again."
         default: text = "Could not pair. Discard any digits and start again on both devices."
@@ -259,6 +297,7 @@ private struct DigitsEntry: View {
 struct AddressForm: View {
     @EnvironmentObject private var model: SampleModel
     let paired: Bool
+    var restore = false
     @State private var address = ""
     private var target: String { address.trimmingCharacters(in: .whitespacesAndNewlines) }
 
@@ -285,7 +324,7 @@ struct AddressForm: View {
             TextField("Address and port", text: $address).textFieldStyle(.roundedBorder).tint(.hop)
                 .keyboardType(.asciiCapable).autocorrectionDisabled().textInputAutocapitalization(.never)
             Button(LocalizedStringKey(paired ? "Connect" : "Start pairing")) {
-                model.perform(paired ? .connect(target) : .pair(address: target, name: model.deviceName))
+                model.perform(paired ? .connect(target) : .pair(address: target, name: model.deviceName, restore: restore))
             }.buttonStyle(PrimaryButtonStyle()).disabled(target.isEmpty)
         }.padding(.vertical)
     }

@@ -89,7 +89,7 @@ func (a *attempt) Write(b []byte) (int, error) {
 	case "matched":
 		d.state = progress{Step: "matched", Token: ev.Prompt}
 	case "added":
-		d.state = progress{Step: "added"}
+		d.state = progress{Step: "added", Restore: ev.Restore, Replacement: ev.ID, Error: ev.Error}
 	case "network":
 	default:
 		d.state = progress{Step: "failed", Error: ev.Error}

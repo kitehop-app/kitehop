@@ -14,16 +14,19 @@ import (
 )
 
 type progress struct {
-	Step  string `json:"step"`
-	Code  string `json:"code"`
-	Token string `json:"token"`
-	Error string `json:"error"`
+	Step        string `json:"step"`
+	Restore     bool   `json:"restore,omitempty"`
+	Replacement string `json:"replacement,omitempty"`
+	Code        string `json:"code"`
+	Token       string `json:"token"`
+	Error       string `json:"error"`
 }
 
 // A single attempt owns its digits, confirmation and cancellation. The
 // confirmation nonce never belongs to the next connection or a retry.
 type attempt struct {
 	adding   bool
+	restore  bool
 	device   *Device
 	ctx      context.Context
 	cancel   context.CancelFunc
@@ -37,16 +40,22 @@ type attempt struct {
 // Join starts one attempt at a user-selected destination and returns
 // immediately. An empty address queries an existing pending result only.
 func (d *Device) Join(address, name string) error {
-	return d.startJoin(address, name, false)
+	return d.startJoin(address, name, false, false)
 }
 
 // JoinNearby starts a user-requested search using only SetPeers candidates.
 // Discovery cannot approve a match or replace an unresolved enrollment.
 func (d *Device) JoinNearby(name string) error {
-	return d.startJoin("", name, true)
+	return d.startJoin("", name, true, false)
 }
 
-func (d *Device) startJoin(address, name string, nearby bool) error {
+// RequestRestore asks the approving device to offer a separate, explicit
+// choice of replacement and chats. An empty address uses nearby discovery.
+func (d *Device) RequestRestore(address, name string) error {
+	return d.startJoin(address, name, address == "", true)
+}
+
+func (d *Device) startJoin(address, name string, nearby, restore bool) error {
 	if d.closed() {
 		return errClosed
 	}
@@ -76,6 +85,9 @@ func (d *Device) startJoin(address, name string, nearby bool) error {
 		address = addr
 	}
 	ctx, cancel := context.WithTimeout(d.ctx, 5*time.Minute)
+	if restore {
+		ctx = pair.RequestRestore(ctx)
+	}
 	a := &attempt{device: d, ctx: ctx, cancel: cancel, answer: make(chan bool, 1)}
 	d.active = a
 	d.state = progress{Step: "connecting"}
@@ -142,7 +154,7 @@ func (a *attempt) Result(out pair.Outcome) {
 	d := a.device
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	a.result = out.Status
+	a.result, a.restore = out.Status, out.Restore
 	// Join still has to publish the active runtime after the callback.
 	d.state = progress{Step: "connecting"}
 }
@@ -191,9 +203,11 @@ func (a *attempt) finish(err error) {
 	state := progress{Step: "failed", Error: "unavailable"}
 	switch {
 	case joined && a.result == pair.Joined && (err == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)):
-		state = progress{Step: "joined"}
+		state = progress{Step: "joined", Restore: a.restore}
 	case joined || errors.Is(err, home.ErrKey) || errors.Is(err, errStorage):
 		state.Error = "storage"
+	case errors.Is(err, pair.ErrRestoreUnavailable):
+		state.Error = "restore_unavailable"
 	case a.result == pair.NotCommitted:
 		state.Error = "not_committed"
 	case errors.Is(a.ctx.Err(), context.DeadlineExceeded) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, wire.Timeout):

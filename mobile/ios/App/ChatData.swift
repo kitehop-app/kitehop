@@ -229,6 +229,11 @@ struct ChatInput: Encodable, Sendable {
     var device: String?
     var text: String?
     var preview: String?
+    var replacement: String?
+    var previous: String?
+    var chats: [String]?
+    var dismiss: Bool?
+    var stop: Bool?
 }
 
 struct Receipt: Decodable, Sendable {

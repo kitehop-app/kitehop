@@ -114,9 +114,20 @@ func TestWaitBeforeSendAndQueryExclusion(t *testing.T) {
 // Run both real handlers and cut the response before the client accepts it.
 func pendingCommit(t *testing.T, d, n *device, u *interaction) home.Pending {
 	t.Helper()
-	_, l := start(t, d, u)
+	return interruptedCommit(t, d, n, u, false)
+}
+
+func interruptedCommit(t *testing.T, d, n *device, u *interaction, restore bool) home.Pending {
+	t.Helper()
+	var inviter OldUI = u
+	if restore {
+		inviter = restoringInviter{u}
+	}
+	server := NewServer(d.Home, inviter)
+	must(t, server.OpenWindow(t.Context()))
+	l := listen(t, handlers(d, server), "")
 	err := n.WithEnrollment(false, func(k *record.Key, _ home.Pending) error {
-		c := &client{key: k, h: n.Home, ui: u, address: l.addr, name: "new"}
+		c := &client{key: k, h: n.Home, ui: u, address: l.addr, name: "new", restore: restore}
 		return dial(t.Context(), k, l, wire.Pair, nil, intercept(c.pair, func(p *pb.Packet) error {
 			if p.GetPairResult() != nil {
 				return wire.PairFailed
@@ -322,4 +333,19 @@ func TestRejectIncompleteOrUnboundResult(t *testing.T) {
 	listen(t, handlers(d, NewServer(d.Home, u)), p.Address)
 	must(t, Query(t.Context(), n.Home, u))
 	n.check(t, true, false, 2)
+}
+
+func TestRestoreChoiceSurvivesInterruptedResponse(t *testing.T) {
+	for _, restore := range []bool{true, false} {
+		d, n := fresh(t, "Host"), fresh(t, "")
+		u := user()
+		p := interruptedCommit(t, d, n, u, restore)
+		n.reopen(t)
+		l := listen(t, handlers(d, NewServer(d.Home, u)), p.Address)
+		must(t, Query(t.Context(), n.Home, u))
+		if out := await(t, u.new); out.Status != Joined || out.Restore != restore {
+			t.Fatal("query lost the original choice")
+		}
+		l.stop()
+	}
 }

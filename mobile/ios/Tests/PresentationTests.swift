@@ -433,6 +433,28 @@ extension PresentationTests {
     }
 
     @MainActor
+    func testInactiveRecoveryInvalidatesReadsWithoutAcceptingWrites() async throws {
+        let book = try directory()
+        let model = SampleModel(store: ResumeStore([book]))
+        model.observe(.active)
+        defer { model.observe(.inactive) }
+        model.perform(.open)
+        await waitForOperation(model)
+        let first = model.readSession
+        let write = model.revision
+        model.observe(.inactive)
+        XCTAssertFalse(model.foreground)
+        XCTAssertNotNil(model.directory)
+        model.submit(.api("/chats"), returning: Receipt.self) { _ in XCTFail("Inactive write") }
+        XCTAssertFalse(model.busy)
+        XCTAssertEqual(model.revision, write)
+        model.observe(.active)
+        XCTAssertTrue(model.foreground)
+        XCTAssertNotEqual(model.readSession, first)
+        XCTAssertEqual(model.directory, book)
+    }
+
+    @MainActor
     func testRapidResumeKeepsThePageButRequiresALiveSession() async throws {
         let book = try directory()
         let revoked = try directory(removed: true)

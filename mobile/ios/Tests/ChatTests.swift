@@ -209,11 +209,11 @@ extension ChatTests {
         throw WaitError.timedOut
     }
 
-    private func pair(_ old: DeviceStore, _ new: DeviceStore, history: String) async throws {
+    private func pair(_ old: DeviceStore, _ new: DeviceStore, history: String, restore: Bool = false) async throws {
         _ = try await old.run(.add(name: "Tablet", history: history), peers: [])
         let ready = try await wait(old) { $0.step == "waiting_join" }
         let endpoint = "127.0.0.1:\(ready.port)"
-        _ = try await new.run(.pair(address: endpoint, name: "Phone"), peers: [])
+        _ = try await new.run(.pair(address: endpoint, name: "Phone", restore: restore), peers: [])
         let display = try await wait(new) { $0.step == "code" }
         let prompt = try await wait(old) { $0.step == "digits" }
         _ = try await old.run(.digits(token: prompt.token, value: display.code), peers: [])
@@ -229,6 +229,48 @@ extension ChatTests {
         _ = try await new.run(.confirm(token: confirmation.token, accept: true), peers: [])
         _ = try await wait(old) { $0.step == "added" && $0.online > 0 }
         _ = try await wait(new) { $0.step == "joined" && $0.online > 0 }
+    }
+
+    func testRecoveryRequiresTheApprovingDeviceToChooseAPreviousIdentity() async throws {
+        let host = isolatedDevice()
+        let previous = isolatedDevice()
+        let fresh = isolatedDevice()
+        let book = try await host.run(.open, peers: [])
+        let primary = try XCTUnwrap(book.directory?.primary)
+        let previousID = try await previous.run(.open, peers: []).snapshot.id
+        let newID = try await fresh.run(.open, peers: []).snapshot.id
+        try await pair(host, previous, history: "all")
+        let ordinary = try await host.poll(peers: []).snapshot
+        XCTAssertNil(ordinary.replacement)
+        try await previous.close()
+        _ = try await wait(host) { $0.online == 0 }
+        try await pair(host, fresh, history: "new", restore: true)
+        let status = try await host.poll(peers: []).snapshot
+        XCTAssertEqual(status.replacement, newID)
+        XCTAssertEqual(status.restore, true)
+        let path = primary.path + "/restore"
+        let data = try await host.exchange(.api(path))
+        let requests = try JSONDecoder.mobile().decode(RestoreRequest.List.self, from: data).requests
+        let request = try XCTUnwrap(requests.first)
+        XCTAssertEqual(request.replacement, newID)
+        XCTAssertEqual(request.state, "choose")
+        XCTAssertNil(request.approval(owner: primary.device, previous: newID, rooms: []))
+        XCTAssertNil(request.approval(owner: primary.device, previous: previousID, rooms: ["unknown"]))
+        let approval = try XCTUnwrap(request.approval(owner: primary.device, previous: previousID, rooms: []))
+        XCTAssertEqual(approval.chats, [])
+        _ = try await host.exchange(.api(path, approval))
+        let deadline = ContinuousClock.now + .seconds(10)
+        repeat {
+            let response = try await host.exchange(.api(path))
+            let result = try JSONDecoder.mobile().decode(RestoreRequest.List.self, from: response)
+            if result.requests.first?.state == "complete" {
+                let current = try await host.poll(peers: []).directory
+                XCTAssertEqual(current?.paired.map(\.id), [newID])
+                return
+            }
+            try await Task.sleep(for: .milliseconds(100))
+        } while ContinuousClock.now < deadline
+        throw WaitError.timedOut
     }
 
     func testNearbyWaitsForDiscoveryAndRequiresConsent() async throws {

@@ -57,10 +57,11 @@ final class SampleModel: ObservableObject {
     private let work = DeviceWork()
     private var polling: Task<Void, Never>?
     private let bonjour = Bonjour()
-    private var revision = 0
-    private var readSession = 0
+    // Every write advances this before awaiting work, even if busy resets in the same frame.
+    @Published private(set) var revision = 0
+    @Published private(set) var readSession = 0
     private var draftOwner: String?
-    private var foreground = false
+    @Published private(set) var foreground = false
     private var started = false
 
     init(store: any SampleStore = DeviceStore()) {

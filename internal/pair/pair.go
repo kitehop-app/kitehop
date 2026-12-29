@@ -27,6 +27,10 @@ type Outcome struct {
 	Status  Status
 	Name    string // Adder on Joined, new member on Added.
 	Members int
+	// Restore survives a result query. Only the inviter gets both IDs,
+	// after commit. The peer cannot nominate an old identity or chat.
+	Restore          bool
+	Inviter, AddedID link.ID
 }
 
 // Input must bind its field to this invocation, clearing and invalidating it

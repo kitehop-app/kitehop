@@ -42,6 +42,10 @@ Run `kitehop` to see **My devices**. The background service starts when needed. 
 
 Every paired device joins **All devices**. At each pairing you choose whether to share the history available to the inviting device or just new messages. For new messages only, update KiteHop on every device first. An offline device starts sharing with the newcomer once it learns about the pairing. Scripts can use `kitehop add --history all` or `kitehop add --history new`.
 
+After reinstalling on iPhone or iPad, open **Devices → +**. Choose **New identity** to keep the other devices as they are. To replace a previous installation, choose **Restore identity** and pair with an updated computer or Apple mobile device. On that device, check the name and identifier of the offline device to replace. Select the shared chats you want to restore and confirm. Each selected chat shares its available history. **All devices** uses the separate history choice made during pairing.
+
+Keep both apps open. The old identity is removed from **All devices** and the selected chats once the replacements are ready. Other chats keep their members. You can check progress in **Devices**. Stopping recovery does not undo access or removals that have already taken effect.
+
 To share only selected files with a work computer, open **Messages**, choose **+** and create a chat. Pick a name, icon and the devices to invite. You can start with just this device. Offline devices join when they reconnect. Invitees can read existing messages and files in that chat.
 
 On the command line, use `kitehop chat create Work` and `kitehop chats` to find its local ID. Run `kitehop --chat ID add` there and `kitehop chat join Work` on the other computer. With multiple chats, put `--chat ID` before commands such as `send`, `log`, `devices` and `rejoin`. IDs are local to each computer.
@@ -125,6 +129,10 @@ KiteHop 用来在你自己的多台设备之间互传文件、文字和图片。
 ## 分开使用不同的聊天
 
 新配对的设备会加入**所有设备**。每次配对时，可以同步邀请设备有权查看的历史，也可以只同步新消息。若选择后者，请先更新所有设备上的 KiteHop。离线设备得知这次配对后，新发的消息才会同步给新设备。脚本可以用 `kitehop add --history all` 或 `kitehop add --history new` 明确选择。
+
+在 iPhone 或 iPad 上重装后，打开**设备 → ＋**。选择**新身份**可以单独添加这台设备。要替换旧设备，选择**恢复原身份**，然后与已更新的电脑、iPhone 或 iPad 配对。在对方设备上核对旧设备的名称和标识，勾选要恢复的共同群聊并确认。勾选的群聊会同步可用历史，**所有设备**仍按本次配对时的选择同步。
+
+请保持两端应用打开。等新设备加入所选群聊后，旧身份会从**所有设备**和这些群聊中移除，未选群聊的成员保持不变。可以从**设备**页查看进度。停止恢复不会撤销已授予的权限或已经完成的移除。
 
 如需单独给工作电脑发文件，在**消息**页点 **＋** 创建聊天，选择图标、填写名称并勾选要邀请的设备。可以先只选本机，离线设备重连后会加入。受邀设备可以查看这个聊天已有的消息和文件。
 

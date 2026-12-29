@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"net/http"
 	"slices"
@@ -103,8 +104,23 @@ func (d *dialog) serve(w http.ResponseWriter) {
 
 // oldUI routes the node's inbound callbacks only to the open window.
 type oldUI struct {
-	mu     sync.Mutex
-	active *dialog
+	mu      sync.Mutex
+	active  *dialog
+	enabled bool
+	restore func(string, string) error
+}
+
+// SetRestoreHandler is installed only on the primary invitation service.
+func (s *Server) SetRestoreHandler(f func(owner, replacement string) error) {
+	s.old.mu.Lock()
+	defer s.old.mu.Unlock()
+	s.old.restore = f
+}
+
+func (o *oldUI) CanRestore() bool {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.active != nil && o.enabled && o.restore != nil
 }
 
 func (o *oldUI) current() *dialog {
@@ -136,12 +152,24 @@ func (o *oldUI) Matched(ctx context.Context) error {
 }
 
 func (o *oldUI) Result(out pair.Outcome) {
-	if d := o.current(); d != nil {
-		if out.Status == pair.Added {
-			d.post(Event{Type: "added", Name: out.Name})
-		} else {
-			d.post(Event{Type: "error", Error: "mismatch"})
+	o.mu.Lock()
+	d, save := o.active, o.restore
+	o.mu.Unlock()
+	ev := Event{Type: "error", Error: "mismatch"}
+	if out.Status == pair.Added {
+		ev = Event{Type: "added", Name: out.Name, Restore: out.Restore}
+		if out.Restore {
+			// A committed admission can outlive its dialog. Record the request
+			// even if the stream ended while the write was in progress.
+			ev.ID = hex.EncodeToString(out.AddedID[:])
+			if save == nil || save(hex.EncodeToString(out.Inviter[:]), ev.ID) != nil {
+				// Pairing succeeded. Do not prompt for a second enrollment.
+				ev.Error = "storage"
+			}
 		}
+	}
+	if d != nil {
+		d.post(ev)
 	}
 }
 
@@ -176,6 +204,7 @@ func (s *Server) add(w http.ResponseWriter, r *http.Request) {
 		fail(w, problem(err))
 		return
 	}
+	s.old.enabled = r.URL.Path == "/pair-device"
 	s.old.active = d
 	s.old.mu.Unlock()
 	d.serve(w)

@@ -34,7 +34,7 @@ func permitted(method, path string) bool {
 		return false
 	}
 	switch method + " " + route {
-	case "GET status", "GET history", "GET files", "GET preferences", "POST preferences", "POST messages", "POST name", "POST alias", "POST invite", "POST leave", "POST dissolve":
+	case "GET status", "GET history", "GET files", "GET preferences", "POST preferences", "POST messages", "POST name", "POST alias", "GET restore", "POST restore", "POST invite", "POST leave", "POST dissolve":
 		return true
 	}
 	resource, tail, _ := strings.Cut(route, "/")
@@ -114,6 +114,9 @@ func (d *Device) Request(method, path, body string) (string, error) {
 	}
 	u, err := url.ParseRequestURI(path)
 	if err != nil || u.EscapedPath() != u.Path || !permitted(method, u.Path) || u.RawQuery != "" && !(method == "GET" && strings.HasSuffix(u.Path, "/history")) {
+		return "", errInput
+	}
+	if strings.HasSuffix(u.Path, "/restore") && path != "/chats/"+d.server.PrimaryID()+"/restore" {
 		return "", errInput
 	}
 	if path == "/chats" && method == "GET" {

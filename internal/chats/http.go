@@ -52,7 +52,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		r = r.Clone(r.Context())
 		r.URL.Path, r.URL.RawPath = p, ""
 	}
-	if p == "/chats" || id != "" && (p == "/" || p == "/name" || p == "/invite" || p == "/alias" || isDeparture(p)) {
+	if p == "/chats" || id != "" && (p == "/" || p == "/name" || p == "/invite" || p == "/alias" || p == "/restore" || isDeparture(p)) {
 		reply, code := s.manage(w, r, id)
 		if code != "" {
 			fail(w, code)
@@ -165,9 +165,55 @@ func (s *Server) release(chat *service, p string) {
 	}
 }
 
+// Control messages and housekeeping are retryable. A user action may
+// arrive after the new members are visible but before the final address
+// update releases the catalog. Wait for that update, never for a competing
+// local edit, an active pairing dialog, or an in-flight upload.
+func (s *Server) beginControl() bool {
+	select {
+	case s.control <- struct{}{}:
+		return true
+	default:
+		return false
+	}
+}
+
+func (s *Server) endControl() { <-s.control }
+
+func (s *Server) beginEdit(ctx context.Context, join bool) bool {
+	select {
+	case <-ctx.Done():
+		return false
+	case <-s.ctx.Done():
+		return false
+	case s.control <- struct{}{}:
+	}
+	defer s.endControl()
+	if ctx.Err() != nil || s.ctx.Err() != nil || join && !s.joining.TryLock() {
+		return false
+	}
+	if s.edit.TryLock() {
+		return true
+	}
+	if join {
+		s.joining.Unlock()
+	}
+	return false
+}
+
+func (s *Server) endEdit(join bool) {
+	s.edit.Unlock()
+	if join {
+		s.joining.Unlock()
+	}
+}
+
 func (s *Server) manage(w http.ResponseWriter, r *http.Request, id string) (any, string) {
 	if r.URL.RawQuery != "" {
 		return nil, "input"
+	}
+	if r.URL.Path == "/restore" {
+		return s.restore(w, r, id)
 	}
 	var in change
 	switch {
@@ -185,16 +231,11 @@ func (s *Server) manage(w http.ResponseWriter, r *http.Request, id string) (any,
 	}
 	// A fresh membership must not appear between a joining device's
 	// duplicate check and its final pairing decision.
-	if id == "" && !in.join || isDeparture(r.URL.Path) {
-		if !s.joining.TryLock() {
-			return nil, "busy"
-		}
-		defer s.joining.Unlock()
-	}
-	if !s.edit.TryLock() {
+	join := id == "" && !in.join || isDeparture(r.URL.Path)
+	if !s.beginEdit(r.Context(), join) {
 		return nil, "busy"
 	}
-	defer s.edit.Unlock()
+	defer s.endEdit(join)
 	if s.ctx.Err() != nil {
 		return nil, "busy"
 	}

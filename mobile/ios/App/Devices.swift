@@ -99,6 +99,9 @@ struct DevicesPage: View {
                 Button { nav.pairing = true } label: { PlusIcon(label: "Add Device") }
                     .accessibilityIdentifier("devices.add").disabled(!directory.canAddDevices)
             }
+            if directory.primary.grouped && directory.canAddDevices {
+                RestoreInbox(directory: directory).id([directory.primary.device, directory.primary.path])
+            }
             if let local = directory.local {
                 DeviceList(title: "This device", peers: [local], directory: directory)
             }

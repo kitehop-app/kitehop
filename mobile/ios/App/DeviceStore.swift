@@ -16,8 +16,8 @@ actor DeviceStore: SampleStore {
         case acknowledge(String)
         case add(name: String, history: String)
         case digits(token: String, value: String)
-        case nearby(name: String)
-        case pair(address: String, name: String)
+        case nearby(name: String, restore: Bool = false)
+        case pair(address: String, name: String, restore: Bool = false)
         case checkPairing(name: String)
         case confirm(token: String, accept: Bool)
         case cancel
@@ -121,12 +121,14 @@ actor DeviceStore: SampleStore {
             try instance.startAdd(name, history: history)
         case let .digits(token, value):
             try instance.submitDigits(token, digits: value)
-        case let .nearby(name):
+        case let .nearby(name, restore):
             peerError = try !candidates.discover(peers) { try instance.setPeers($0) }
-            try instance.joinNearby(name)
-        case let .pair(address, name):
+            if restore { try instance.requestRestore("", name: name) }
+            else { try instance.joinNearby(name) }
+        case let .pair(address, name, restore):
             try select(address, on: instance)
-            try instance.join(address, name: name)
+            if restore { try instance.requestRestore(address, name: name) }
+            else { try instance.join(address, name: name) }
         case let .checkPairing(name):
             try instance.join("", name: name)
         case let .confirm(token, accept):

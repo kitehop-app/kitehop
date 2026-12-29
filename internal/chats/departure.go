@@ -20,13 +20,14 @@ type departure struct {
 	Proof                []byte
 	Dissolve             bool
 	Targets              []string
+	Withdrawals          []string `json:",omitempty"` // replies only, never proactive departure notices
 }
 
 func (d departure) valid() bool {
 	if !validDevice(d.Owner) || !validDevice(d.Local) || !validDevice(d.Signer) || len(d.Proof) < 8 || len(d.Proof) > 72 || !d.Dissolve && d.Local != d.Signer {
 		return false
 	}
-	for _, target := range d.Targets {
+	for _, target := range slices.Concat(d.Targets, d.Withdrawals) {
 		if !validDevice(target) {
 			return false
 		}
@@ -145,6 +146,14 @@ func (s *Server) commitDeparture(ctx context.Context, i int, binding string, d d
 	// WITHDRAWN. Only current signers can broadcast a dissolution.
 	if c.Owner == d.Owner {
 		d.Targets = slices.Clone(c.Invites)
+		d.Withdrawals = slices.Clone(c.Withdrawals)
+		// A candidate can reply after the local slot has been erased.
+		// Remember the recipient so that this exact late ACCEPT is released.
+		for peer, plan := range s.catalog.Restores {
+			if slot, ok := plan.Chats[c.ID]; ok && slot.Ready == "" && slot.Binding == binding && s.ownsRestore(plan) && !slices.Contains(d.Withdrawals, peer) {
+				d.Withdrawals = append(d.Withdrawals, peer)
+			}
+		}
 	}
 	if c.Owner == d.Owner && d.Signer == d.Local {
 		for member, target := range c.Peers {
@@ -162,6 +171,7 @@ func (s *Server) commitDeparture(ctx context.Context, i int, binding string, d d
 		return s.erase(ctx, i, next)
 	}
 	c.Invites = nil
+	c.Withdrawals = nil
 	c.Dissolved = true
 	next.Entries = slices.Clone(next.Entries)
 	next.Entries[i] = c

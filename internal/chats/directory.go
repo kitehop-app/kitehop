@@ -215,11 +215,12 @@ func (s *Server) modify(ctx context.Context, i int, op string, in change) (any, 
 		c.Owner = primary
 		// describe excludes revoked invitations immediately, even before
 		// the next catalog cleanup. Only live invitations are idempotent.
-		c.Invites = chat.PendingDevices
+		c.Invites = pendingInvites(c, primary, chat.Device, s.primary.Node().Devices(), s.active[c.ID].app.Node().Devices())
 		for _, id := range in.devices {
-			if slices.Contains(c.Invites, id) || slices.Contains(chat.Members, id) {
+			if slices.Contains(chat.PendingDevices, id) || slices.Contains(chat.Members, id) {
 				continue
 			}
+			c = s.releaseRestorePin(c, id, false)
 			for member, mapped := range c.Peers {
 				if mapped == id && !current(s.active[c.ID].app.Node(), member) {
 					return nil, "device"

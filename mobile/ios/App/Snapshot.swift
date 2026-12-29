@@ -21,6 +21,8 @@ struct Snapshot: Decodable, Equatable, Sendable {
     let token: String
     let error: String
     let messages: [SampleMessage]
+    var restore: Bool?
+    var replacement: String?
 
     var pairing: Bool {
         ["searching", "connecting", "code", "confirm", "waiting_join", "digits", "matched"].contains(step)

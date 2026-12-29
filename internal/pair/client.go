@@ -19,6 +19,16 @@ import (
 
 var ErrDuplicate = errors.New("pair: already joined on this device")
 
+var ErrRestoreUnavailable = errors.New("pair: inviter cannot process a restore request")
+
+type restoreKey struct{}
+
+// RequestRestore applies to this join attempt only. It cannot grant access
+// or change membership on the inviting device.
+func RequestRestore(ctx context.Context) context.Context {
+	return context.WithValue(ctx, restoreKey{}, true)
+}
+
 type scopedKey struct{}
 
 // ScopedEnrollment enables the newer pairing protocol only for a client
@@ -77,6 +87,7 @@ func Query(ctx context.Context, h *home.Home, ui NewUI) error {
 }
 
 type client struct {
+	restore       bool
 	destination   func(link.ID, [32]byte) bool
 	h             *home.Home
 	ui            NewUI
@@ -92,6 +103,7 @@ func (n *client) run(ctx context.Context, query bool) error {
 	}
 	return n.h.WithEnrollment(query, func(key *record.Key, p home.Pending) error {
 		n.key = key
+		n.restore, _ = ctx.Value(restoreKey{}).(bool)
 		scoped, _ := ctx.Value(scopedKey{}).(bool)
 		cfg := link.Config{Key: key, EnrollScoped: scoped}
 		purpose := wire.Pair
@@ -158,6 +170,9 @@ func (n *client) pair(ctx context.Context, s *link.Session) error {
 	if p.GetPairMatched() == nil {
 		return wire.Protocol
 	}
+	if n.restore && !p.GetPairMatched().GetCanRestore() {
+		return ErrRestoreUnavailable
+	}
 	if !time.Now().Before(s.Started.Add(window)) {
 		return wire.Timeout
 	}
@@ -168,12 +183,12 @@ func (n *client) pair(ctx context.Context, s *link.Session) error {
 	if !ok {
 		return wire.PairFailed
 	}
-	n.pending = home.Pending{Address: n.address, Context: binding,
+	n.pending = home.Pending{Address: n.address, Context: binding, Restore: n.restore,
 		Attempt: home.Attempt{OldID: s.Peer, NewID: n.key.ID(), Commitment: c}}
 	if err := n.h.Wait(ctx, n.pending); err != nil {
 		return failure(err)
 	}
-	if err := s.Send(&pb.Packet{Body: &pb.Packet_PairConfirm{PairConfirm: n.name}}); err != nil {
+	if err := s.Send(&pb.Packet{Body: &pb.Packet_PairConfirm{PairConfirm: n.name}, RequestRestore: n.restore}); err != nil {
 		return err
 	}
 	return n.result(ctx, s)
@@ -294,6 +309,6 @@ func (n *client) accept(ctx context.Context, id [16]byte, rows []*pb.Record) err
 	if err := n.h.Join(ctx, n.pending.Attempt, g, d); err != nil {
 		return failure(err)
 	}
-	n.outcome = Outcome{Status: Joined, Name: adder, Members: len(d.Members.Current)}
+	n.outcome = Outcome{Status: Joined, Name: adder, Members: len(d.Members.Current), Restore: n.pending.Restore}
 	return nil
 }
