@@ -132,19 +132,28 @@ struct Conversation: View {
             .modifier(ReadingPosition(viewport: viewport, newest: loader.batch.items.last?.id))
             .id(loader.batch.items.isEmpty)
             .safeAreaInset(edge: .top, spacing: 0) {
-                Color.clear.frame(height: NavigationFade.depth + 6).allowsHitTesting(false)
+                Color.clear.frame(height: 26).allowsHitTesting(false).accessibilityHidden(true)
             }
-            .safeAreaInset(edge: .bottom, spacing: 0) {
+            .conversationBar {
                 if active && chat.isDissolved {
                     Label("Dissolved · Read only on this device", systemImage: "lock")
                         .font(.subheadline).foregroundStyle(Color.muted).padding()
-                        .frame(maxWidth: .infinity).background(.regularMaterial)
+                        .frame(maxWidth: .infinity)
+                        .background {
+                            if #available(iOS 26, *) {
+                                ConversationFade(edge: .bottom)
+                            } else {
+                                Color.clear.background(.regularMaterial)
+                            }
+                        }
                 } else if active {
                     Composer(chat: chat)
                         .frame(maxWidth: 760).disabled(loader.failed || loader.loading)
                         .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { top in
                             if viewport.moveInput(to: top) { scroll.scrollTo("bottom", anchor: .bottom) }
                         }
+                        .frame(maxWidth: .infinity)
+                        .background { ConversationFade(edge: .bottom) }
                 }
             }
             .onChange(of: phase == .active && model.directory != nil) { _, live in
@@ -153,7 +162,8 @@ struct Conversation: View {
             }
         }
         .toolbarBackground(.hidden, for: .navigationBar)
-        .overlay(alignment: .top) { NavigationFade() }
+        // The zero-height anchor expands only into the status and navigation bars.
+        .overlay(alignment: .top) { ConversationFade(edge: .top).frame(height: 0) }
         .toolbar {
             ToolbarItem(placement: .principal) {
                 Button { nav.stack.append(.members(chat.id)) } label: {
@@ -190,20 +200,57 @@ struct Conversation: View {
     }
 }
 
-// The background reaches behind the actual navigation and status bars.
-// Fade just below the controls, leaving the scrollable content interactive.
-private struct NavigationFade: View {
-    static let depth: CGFloat = 20
+private extension View {
+    @ViewBuilder func conversationBar<Bar: View>(@ViewBuilder _ controls: () -> Bar) -> some View {
+        if #available(iOS 26, *) {
+            safeAreaBar(edge: .bottom, spacing: 0) { controls() }
+                .scrollEdgeEffectStyle(.soft, for: .vertical)
+        } else {
+            safeAreaInset(edge: .bottom, spacing: 0) { controls() }
+        }
+    }
+}
+
+// Use just one blur behind the controls. The decorative layers never
+// change the space reserved for the keyboard or the first and last messages.
+private struct ConversationFade: View {
+    let edge: VerticalEdge
     @Environment(\.accessibilityReduceTransparency) private var opaque
 
     var body: some View {
-        VStack(spacing: 0) {
-            Color.canvas.frame(height: 1).background(Color.canvas, ignoresSafeAreaEdges: .top)
-            if !opaque {
-                LinearGradient(colors: [.canvas, .clear], startPoint: .top, endPoint: .bottom)
-                    .frame(height: Self.depth - 1)
+        GeometryReader { bounds in
+            if opaque {
+                Color.canvas
+            } else if edge == .top {
+                LinearGradient(stops: [
+                    .init(color: .canvas.opacity(0.85), location: 0),
+                    .init(color: .canvas.opacity(0.60), location: 0.50),
+                    .init(color: .canvas.opacity(0.25), location: 0.85),
+                    .init(color: .canvas.opacity(0), location: 1)
+                ], startPoint: .top, endPoint: .bottom)
+                .frame(height: bounds.size.height)
+                .background {
+                    if #unavailable(iOS 26) {
+                        Rectangle().fill(.thinMaterial)
+                            .mask(LinearGradient(colors: [.black, .black.opacity(0.8), .clear],
+                                                 startPoint: .top, endPoint: .bottom))
+                    }
+                }
+            } else {
+                let rise: CGFloat = 26
+                let height = bounds.size.height + rise
+                LinearGradient(stops: [
+                    .init(color: .canvas.opacity(0), location: 0),
+                    .init(color: .canvas.opacity(0.48), location: rise / height),
+                    .init(color: .canvas.opacity(0.73), location: 1)
+                ], startPoint: .top, endPoint: .bottom)
+                .frame(height: height)
+                .offset(y: -rise)
             }
-        }.allowsHitTesting(false).accessibilityHidden(true)
+        }
+        .ignoresSafeArea(.container, edges: edge == .top ? .top : .bottom)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }
 
