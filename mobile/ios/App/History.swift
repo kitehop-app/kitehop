@@ -209,7 +209,7 @@ struct HistoryPage: View {
                 AttachmentIcon(name: file)
             } else {
                 Image(systemName: filter.category == .link ? "link" : "text.bubble")
-                    .font(.title3).frame(width: 38, height: 42).foregroundStyle(Color.hop)
+                    .font(.title3).frame(width: 38, height: 42).foregroundStyle(Color.controlInk)
             }
             VStack(alignment: .leading, spacing: 7) {
                 Text(verbatim: item.message.summary).font(.headline).lineLimit(2)

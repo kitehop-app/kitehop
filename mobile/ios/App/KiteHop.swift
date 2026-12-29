@@ -60,7 +60,7 @@ private struct KiteHopView: View {
                         .id(directory.status.id)
                 } else if let problem = model.problem {
                     VStack(spacing: 18) {
-                        Image("Amber").resizable().scaledToFit().frame(width: 64)
+                        Image("KiteMark").resizable().scaledToFit().frame(width: 64)
                         Text(problem).multilineTextAlignment(.center)
                         Button("Try again") { model.perform(.open) }
                             .buttonStyle(PrimaryButtonStyle()).disabled(model.busy)
@@ -124,11 +124,11 @@ private struct KiteHopView: View {
         .onChange(of: nav.stack) { stack in
             if let incoming, stack.contains(.conversation(incoming.id)) { self.incoming = nil }
         }
-        .background(ScenePrivacyCover(mode: privacyCover ? .scene : .off))
+        .background(ScenePrivacyCover(mode: privacyCover ? .scene : .off, appearance: appearance))
         .operationAlert(model)
         .sheet(isPresented: $nav.pairing) { PairingView() }
         .environmentObject(model).environmentObject(nav)
-        .tint(.hop)
+        .tint(.controlInk)
         .preferredColorScheme(appearance == "system" ? nil : appearance == "dark" ? .dark : .light)
         .task(id: phase == .active ? model.directory?.shareSnapshot : nil) {
             guard phase == .active, model.directory != nil else { return }
@@ -140,7 +140,7 @@ private struct KiteHopView: View {
 
     private func notice(_ chat: Chat, style: String) -> some View {
         HStack {
-            Image("Amber").resizable().scaledToFit().frame(width: 36)
+            Image("KiteMark").resizable().scaledToFit().frame(width: 36)
             VStack(alignment: .leading, spacing: 4) {
                 if style != "source" && style != "full" {
                     Text("New message").font(.headline)
@@ -208,20 +208,11 @@ struct ChatIcon: View {
     let icon: String
     var size: CGFloat = 54
 
-    private var tint: Color {
-        switch icon {
-        case "all": return .onAmber
-        case "briefcase", "travel", "camera", "book": return .sky
-        case "school", "game", "heart", "music": return .iris
-        default: return .hop
-        }
-    }
-
     var body: some View {
         Image(systemName: icon == "all" ? "macbook.and.iphone" : Self.symbols[icon] ?? "bubble.left")
-            .font(.system(size: size * 0.42, weight: .medium)).foregroundStyle(tint)
+            .font(.system(size: size * 0.42, weight: .medium)).foregroundStyle(icon == "all" ? Color.onControl : .controlInk)
             .frame(width: size, height: size)
-            .background(icon == "all" ? Color.amber : tint.opacity(0.15), in: RoundedRectangle(cornerRadius: size * 0.31))
+            .background(icon == "all" ? Color.hop : .field, in: RoundedRectangle(cornerRadius: size * 0.31))
             .accessibilityHidden(true)
     }
 }

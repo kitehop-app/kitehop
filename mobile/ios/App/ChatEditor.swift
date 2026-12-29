@@ -83,13 +83,13 @@ struct ChatEditor: View {
             } else {
                 HStack(spacing: 12) {
                     ChatIcon(icon: icon)
-                    TextField("Chat name", text: $name).autocorrectionDisabled()
+                    TextField("Chat name", text: $name).autocorrectionDisabled().tint(.hop)
                         .padding().background(Color.field, in: RoundedRectangle(cornerRadius: 16))
                 }
                 if !cleanName.isEmpty && (cleanName.utf8.count > 128 || cleanName.hasHiddenCharacters) {
-                    Text("Use a shorter name without control characters.").font(.footnote).foregroundStyle(Color.hop)
+                    Text("Use a shorter name without control characters.").font(.footnote).foregroundStyle(.red)
                 } else if directory.chats.contains(where: { $0.title.normalizedName == cleanName.normalizedName }) {
-                    Text("A chat already has this name.").font(.footnote).foregroundStyle(Color.hop)
+                    Text("A chat already has this name.").font(.footnote).foregroundStyle(.red)
                 }
                 Panel(title: "Choose an icon") {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 44))], spacing: 10) {

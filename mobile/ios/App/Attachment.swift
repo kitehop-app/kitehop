@@ -74,10 +74,9 @@ struct AttachmentIcon: View {
 
     var body: some View {
         let ext = (name as NSString).pathExtension.uppercased()
-        let color: Color = ext == "PDF" ? .red : ext.hasPrefix("XLS") ? .green : ext == "ZIP" ? .orange : .blue
-        Image(systemName: "doc.fill").font(.system(size: 39)).foregroundStyle(color)
+        Image(systemName: "doc.fill").font(.system(size: 39)).foregroundStyle(Color.controlInk)
             .overlay(alignment: .bottom) {
-                Text(verbatim: String(ext.prefix(3))).font(.caption2.bold()).foregroundStyle(.white).padding(.bottom, 6)
+                Text(verbatim: String(ext.prefix(3))).font(.caption2.bold()).foregroundStyle(Color.onControl).padding(.bottom, 6)
             }.frame(width: 38, height: 44).accessibilityHidden(true)
     }
 }
@@ -232,7 +231,7 @@ struct MessageReader: View {
                 }
             }
             .navigationTitle("Message").navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { SheetButton("Done", icon: "checkmark") { dismiss() } } }
+            .toolbar { ToolbarItem(placement: .navigationBarTrailing) { SheetButton("Done", icon: "checkmark") { dismiss() } } }
             .quickLookPreview($session.preview)
         }.operationAlert(model)
         .task(id: Refresh(active: phase == .active, revision: model.directory?.chat(item.chat.id)?.revision)) {

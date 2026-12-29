@@ -22,14 +22,21 @@ struct ScenePrivacyCover: UIViewRepresentable {
     static let preference = "privacyCover"
     enum Mode { case off, scene, digits }
     let mode: Mode
+    var appearance = "system"
 
     func makeUIView(context: Context) -> Observer { Observer() }
-    func updateUIView(_ view: Observer, context: Context) { view.mode = mode }
+    func updateUIView(_ view: Observer, context: Context) {
+        view.appearance = appearance == "dark" ? .dark : appearance == "light" ? .light : .unspecified
+        view.mode = mode
+    }
     static func dismantleUIView(_ view: Observer, coordinator: ()) { view.detach() }
 
     final class Observer: UIView {
         private(set) var cover: UIWindow?
         private var inactive = false
+        var appearance: UIUserInterfaceStyle = .unspecified {
+            didSet { if appearance != oldValue { cover?.overrideUserInterfaceStyle = appearance } }
+        }
         var mode: Mode = .off {
             didSet { if mode != oldValue { refresh() } }
         }
@@ -68,6 +75,7 @@ struct ScenePrivacyCover: UIViewRepresentable {
             }
             guard cover == nil else { return }
             let curtain = PrivacyWindow(windowScene: scene)
+            curtain.overrideUserInterfaceStyle = appearance
             curtain.windowLevel = .alert + 1
             curtain.isUserInteractionEnabled = false
             curtain.accessibilityViewIsModal = true
@@ -87,33 +95,40 @@ private final class PrivacyWindow: UIWindow {
 }
 
 private final class PrivacyBrand: UIView {
-    static let background = UIColor(red: 1, green: 190 / 255, blue: 77 / 255, alpha: 1)
-    private let rabbit = UIImageView(image: UIImage(named: "Rabbit")?.withRenderingMode(.alwaysTemplate))
-    private let wordmark = UIImageView(image: UIImage(named: "Wordmark")?.withRenderingMode(.alwaysTemplate))
+    static let background = UIColor(named: "KiteCanvas") ?? .systemBackground
+    private let mark = UIImageView(image: UIImage(named: "KiteMark"))
+    private let name = UIView()
+    private let wordmark = UIImageView(image: UIImage(named: "KiteWordmark"))
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         backgroundColor = Self.background
-        tintColor = UIColor(red: 39 / 255, green: 33 / 255, blue: 34 / 255, alpha: 1)
-        tintAdjustmentMode = .normal
         isAccessibilityElement = true
         accessibilityLabel = "KiteHop"
-        for image in [rabbit, wordmark] {
-            image.contentMode = .scaleAspectFit
-            addSubview(image)
-        }
+        mark.contentMode = .scaleAspectFit
+        name.clipsToBounds = true
+        addSubview(mark)
+        name.addSubview(wordmark)
+        addSubview(name)
     }
 
     required init?(coder: NSCoder) { nil }
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        // The stacked mark uses a 404 × 344 artboard. The rabbit asset has
-        // transparent padding, so align its artwork, not its bounding box.
-        let scale = min(0.72, bounds.width * 0.54 / 404, bounds.height * 0.55 / 344)
-        rabbit.frame = CGRect(x: bounds.midX - 109.5 * scale, y: bounds.midY - 178 * scale,
-                              width: 221 * scale, height: 221 * scale)
-        wordmark.frame = CGRect(x: bounds.midX - 189 * scale, y: bounds.midY + 62 * scale,
-                                width: 378 * scale, height: 102 * scale)
+        // The supplied horizontal lockup includes the kite on its left.
+        // Show only the lettering below the separate mark in this layout.
+        let artwork = CGSize(width: 498.6, height: 124)
+        let letters = CGRect(x: 110, y: 22, width: artwork.width - 110, height: artwork.height - 22)
+        let width = min(236, bounds.width * 0.48, bounds.height * 0.65)
+        let scale = width / letters.width
+        let side = width * 0.56
+        let gap = width * 0.075
+        let height = letters.height * scale
+        let top = bounds.midY - (side + gap + height) / 2
+        mark.frame = CGRect(x: bounds.midX - side / 2, y: top, width: side, height: side)
+        name.frame = CGRect(x: bounds.midX - width / 2, y: mark.frame.maxY + gap, width: width, height: height)
+        wordmark.frame = CGRect(x: -letters.minX * scale, y: -letters.minY * scale,
+                                width: artwork.width * scale, height: artwork.height * scale)
     }
 }

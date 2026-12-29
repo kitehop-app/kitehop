@@ -61,11 +61,11 @@ enum ShareSuggestions {
                                          speakableGroupName: INSpeakableString(spokenPhrase: target.title),
                                          conversationIdentifier: target.id, serviceName: nil, sender: nil, attachments: nil)
         let avatar = UIGraphicsImageRenderer(size: CGSize(width: 180, height: 180)).pngData { context in
-            UIColor(red: 1, green: 0.76, blue: 0.36, alpha: 1).setFill()
+            UIColor(white: 0.16, alpha: 1).setFill()
             context.fill(CGRect(x: 0, y: 0, width: 180, height: 180))
             let config = UIImage.SymbolConfiguration(pointSize: 71, weight: .medium)
             if let symbol = UIImage(systemName: target.symbol, withConfiguration: config) {
-                symbol.withTintColor(.black, renderingMode: .alwaysOriginal)
+                symbol.withTintColor(.white, renderingMode: .alwaysOriginal)
                     .draw(at: CGPoint(x: 90 - symbol.size.width / 2, y: 90 - symbol.size.height / 2))
             }
         }

@@ -59,7 +59,7 @@ struct SearchControls: View {
             NavigationStack {
                 ScrollView {
                     DatePicker("Date", selection: $date, displayedComponents: .date)
-                        .datePickerStyle(.graphical).padding()
+                        .datePickerStyle(.graphical).tint(.hop).padding()
                     Button("Any date") { filter.day = nil; calendarOpen = false }.buttonStyle(SecondaryButtonStyle())
                 }
                 .navigationTitle("Find by Date").navigationBarTitleDisplayMode(.inline)
@@ -67,7 +67,7 @@ struct SearchControls: View {
                     ToolbarItem(placement: .cancellationAction) {
                         SheetButton("Cancel", icon: "xmark") { calendarOpen = false }
                     }
-                    ToolbarItem(placement: .confirmationAction) {
+                    ToolbarItem(placement: .navigationBarTrailing) {
                         SheetButton("Done", icon: "checkmark") { filter.day = date; calendarOpen = false }
                     }
                 }
@@ -100,7 +100,7 @@ struct SearchControls: View {
 
     private var input: some View {
         HStack(spacing: 6) {
-            TextField("Search", text: $filter.query).focused($focused)
+            TextField("Search", text: $filter.query).focused($focused).tint(.hop)
                 .textInputAutocapitalization(.never).autocorrectionDisabled().submitLabel(.search)
             if !filter.query.isEmpty {
                 Button { filter.query = "" } label: {

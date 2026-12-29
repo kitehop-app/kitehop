@@ -222,7 +222,7 @@ private struct MessageBubble: View {
             HStack(spacing: 7) {
                 if item.mine { Text(item.message.date, style: .time) }
                 Image(systemName: item.mine ? "iphone" : "desktopcomputer")
-                    .foregroundStyle(item.mine ? Color.hop : .sky)
+                    .foregroundStyle(item.mine ? Color.controlInk : .muted)
                 Text(verbatim: item.author).fontWeight(.semibold).lineLimit(1)
                 if !item.mine { Text(item.message.date, style: .time) }
             }.font(.footnote).foregroundStyle(Color.muted).padding(.top, 5)
@@ -246,9 +246,9 @@ private struct MessageBubble: View {
             }
             if let text = item.message.text, !text.isEmpty {
                 Text(verbatim: text).textSelection(.enabled)
-                    .foregroundStyle(item.mine ? Color.onAmber : .primary)
+                    .foregroundStyle(item.mine ? Color.white : .primary)
                     .padding(.horizontal, 15).padding(.vertical, 11)
-                    .background(item.mine ? Color.amber : .field, in: RoundedRectangle(cornerRadius: 19))
+                    .background(item.mine ? Color.outgoingBubble : .field, in: RoundedRectangle(cornerRadius: 19))
                     .contextMenu { Button("Copy") { UIPasteboard.general.string = text } }
             }
         }
@@ -272,7 +272,7 @@ private struct Composer: View {
     var body: some View {
         VStack(spacing: 4) {
             if tooLong {
-                Text("Shorten the message before sending.").font(.footnote).foregroundStyle(Color.hop)
+                Text("Shorten the message before sending.").font(.footnote).foregroundStyle(.red)
                     .padding(.horizontal, 14).padding(.top, 8)
             }
             if importing { ProgressView().padding(.top, 10) }
@@ -299,12 +299,12 @@ private struct Composer: View {
                 // Keep focus while the store reopens. Only actions require a live session.
                 TextField(destination, text: Binding(get: { draft }, set: { model.drafts[chat.id] = $0 }),
                           prompt: Text(destination).foregroundColor(.primary.opacity(0.68)), axis: .vertical)
-                    .textFieldStyle(.plain).lineLimit(1...5)
+                    .textFieldStyle(.plain).lineLimit(1...5).tint(.hop)
                     .padding(.vertical, 9).frame(maxWidth: .infinity, minHeight: 44)
                     .accessibilityHint(chat.primary ? Text("Visible to all paired devices") : Text(verbatim: chat.title))
                 Button(action: send) {
-                    Image(systemName: "arrow.up").font(.title3.bold()).foregroundStyle(Color.onAmber)
-                        .frame(width: 40, height: 40).background(Color.amber, in: Circle())
+                    Image(systemName: "arrow.up").font(.title3.bold()).foregroundStyle(Color.onControl)
+                        .frame(width: 40, height: 40).background(Color.controlInk, in: Circle())
                         .frame(width: 44, height: 44).contentShape(Circle())
                 }.disabled(model.busy || tooLong || (attachment == nil && draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
                     .accessibilityLabel("Send")

@@ -67,7 +67,8 @@ struct ChatRemovalButtons: View {
             } label: {
                 let label = Label(action.title, systemImage: action.icon)
                 if inPanel {
-                    label.labelStyle(PanelLabelStyle.device).frame(maxWidth: .infinity, alignment: .leading).panelRow()
+                    label.labelStyle(PanelLabelStyle.device).foregroundStyle(.red)
+                        .frame(maxWidth: .infinity, alignment: .leading).panelRow()
                 } else { label }
             }
         }

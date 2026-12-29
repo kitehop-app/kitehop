@@ -40,7 +40,7 @@ private struct ShareView: View {
             Group {
                 if saved {
                     VStack(spacing: 16) {
-                        Image(systemName: "checkmark.circle.fill").font(.system(size: 56)).foregroundStyle(.orange)
+                        Image("KiteMark").resizable().scaledToFit().frame(width: 66).accessibilityHidden(true)
                         Text("Saved for KiteHop").font(.title2.bold())
                         Text("Open KiteHop to send.").foregroundStyle(.secondary)
                     }.multilineTextAlignment(.center).padding()
@@ -56,8 +56,8 @@ private struct ShareView: View {
                                         HStack(spacing: 12) {
                                             Image(systemName: target.symbol).font(.title3)
                                                 .frame(width: iconSize, height: iconSize)
-                                                .foregroundStyle(.black)
-                                                .background(Color.orange.opacity(0.85), in: RoundedRectangle(cornerRadius: 13))
+                                                .foregroundStyle(Color.controlInk)
+                                                .background(Color.field, in: RoundedRectangle(cornerRadius: 13))
                                             VStack(alignment: .leading, spacing: 4) {
                                                 Text(verbatim: target.title).font(.headline)
                                                 Group {
@@ -67,7 +67,7 @@ private struct ShareView: View {
                                             }
                                             Spacer()
                                             if selection == target {
-                                                Image(systemName: "checkmark.circle.fill").foregroundStyle(.orange)
+                                                Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.hop)
                                             }
                                         }.contentShape(Rectangle())
                                     }.buttonStyle(.plain).accessibilityAddTraits(selection == target ? .isSelected : [])
@@ -76,11 +76,17 @@ private struct ShareView: View {
                                 Text("KiteHop will send this item the next time you open the app. If the chat’s members change, it won’t be sent.")
                             }
                         }
-                    }.disabled(saving)
+                    }.scrollContentBackground(.hidden).disabled(saving)
                 }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Color.canvas.ignoresSafeArea())
             .navigationTitle("KiteHop").navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .principal) {
+                    Image("KiteWordmark").resizable().scaledToFit().frame(maxWidth: 105, maxHeight: 28)
+                        .accessibilityLabel("KiteHop")
+                }
                 if !saved {
                     ToolbarItem(placement: .cancellationAction) {
                         Button { context.cancelRequest(withError: CocoaError(.userCancelled)) } label: {
@@ -88,7 +94,7 @@ private struct ShareView: View {
                         }.disabled(saving)
                     }
                 }
-                ToolbarItem(placement: .confirmationAction) {
+                ToolbarItem(placement: .navigationBarTrailing) {
                     if saved {
                         Button("Done") { context.completeRequest(returningItems: []) }
                     } else if saving {
@@ -99,6 +105,7 @@ private struct ShareView: View {
                 }
             }.interactiveDismissDisabled(saving)
         }
+        .tint(.controlInk)
         .onAppear {
             guard let input, ShareImport.item(input) != nil else {
                 error = "Choose a single file, picture, link or text selection."

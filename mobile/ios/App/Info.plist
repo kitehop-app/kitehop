@@ -31,9 +31,9 @@
     <key>UILaunchScreen</key>
     <dict>
         <key>UIColorName</key>
-        <string>LaunchAmber</string>
+        <string>KiteCanvas</string>
         <key>UIImageName</key>
-        <string>LaunchMark</string>
+        <string>KiteMark</string>
     </dict>
     <key>UIApplicationSceneManifest</key>
     <dict>

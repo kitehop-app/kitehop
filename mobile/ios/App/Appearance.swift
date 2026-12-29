@@ -1,47 +1,46 @@
 import SwiftUI
 
-extension Color {
-    private static func adaptive(_ light: Int, _ dark: Int) -> Color {
-        Color(uiColor: UIColor { traits in
-            let rgb = traits.userInterfaceStyle == .dark ? dark : light
-            return UIColor(red: CGFloat(rgb >> 16) / 255, green: CGFloat(rgb >> 8 & 255) / 255,
-                           blue: CGFloat(rgb & 255) / 255, alpha: 1)
-        })
-    }
-    static let canvas = adaptive(0xfafaf9, 0x1b1c20)
-    static let panel = adaptive(0xffffff, 0x24252a)
-    static let field = adaptive(0xededef, 0x2a2b31)
-    static let muted = adaptive(0x666973, 0xa1a3ad)
-    static let hop = adaptive(0x975100, 0xffca73)
-    static let amber = adaptive(0xffc566, 0xffca73)
-    static let onAmber = adaptive(0x211500, 0x271b0b)
-    static let sky = adaptive(0x2c56a1, 0xacc6ff)
-    static let iris = adaptive(0x7042aa, 0xc9b6ff)
-}
-
 struct PrimaryButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var enabled
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label.font(.headline)
-            .foregroundStyle(enabled ? Color.onAmber : .muted)
+            .foregroundStyle(enabled ? Color.onControl : .muted)
             .padding(.horizontal).frame(maxWidth: .infinity, minHeight: 51)
-            .background(enabled ? Color.amber : .field, in: RoundedRectangle(cornerRadius: 17))
+            .background(enabled ? Color.controlInk : .field, in: RoundedRectangle(cornerRadius: 17))
             .opacity(configuration.isPressed ? 0.7 : 1)
     }
 }
 
 struct SecondaryButtonStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.isEnabled) private var enabled
 
     func makeBody(configuration: Configuration) -> some View {
-        let tint: Color = configuration.role == .destructive ? .red : .hop
+        let tint: Color = configuration.role == .destructive ? .red : .controlInk
         configuration.label
             .font(.subheadline.weight(.semibold)).multilineTextAlignment(.center)
             .foregroundStyle(enabled ? tint : .muted)
             .padding(.horizontal, 16).padding(.vertical, 7).frame(minHeight: 44)
-            .background(tint.opacity(configuration.isPressed ? 0.2 : 0.1), in: Capsule())
+            .modifier(ActionGlass(shape: Capsule(), fallback: tint.opacity(configuration.isPressed ? 0.2 : 0.09)))
             .contentShape(Capsule())
+            .opacity(reduceMotion && configuration.isPressed ? 0.7 : 1)
+    }
+}
+
+private struct ActionGlass<S: Shape>: ViewModifier {
+    @Environment(\.isEnabled) private var enabled
+    @Environment(\.accessibilityReduceTransparency) private var opaque
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let shape: S
+    let fallback: Color
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if #available(iOS 26, *), !opaque {
+            content.glassEffect(.regular.interactive(enabled && !reduceMotion), in: shape)
+        } else {
+            content.background(fallback, in: shape)
+        }
     }
 }
 
@@ -57,7 +56,7 @@ struct SheetButton: View {
     }
 
     var body: some View {
-        Button(action: action) { Label(title, systemImage: icon) }.labelStyle(.iconOnly)
+        Button(action: action) { Label(title, systemImage: icon) }.labelStyle(.iconOnly).tint(.controlInk)
     }
 }
 
@@ -91,14 +90,14 @@ struct HomeTabs<Content: View>: View {
             TabView(selection: $selection) {
                 ForEach(MainTab.allCases, id: \.self) { tab in
                     Tab(value: tab) {
-                        content(tab).environment(\.horizontalSizeClass, pageSize)
+                        content(tab).environment(\.horizontalSizeClass, pageSize).tint(.controlInk)
                     } label: {
                         Label(tab.label, systemImage: tab.icon)
                     }
                     .accessibilityIdentifier("tab.\(tab)")
                 }
             }
-            .tabViewStyle(.tabBarOnly)
+            .tabViewStyle(.tabBarOnly).tint(.hop)
             // Keep the native bar at the bottom on iPad without compacting the pages.
             .environment(\.horizontalSizeClass, .compact)
         } else {
@@ -127,7 +126,7 @@ private struct LegacyTabs: View {
                             Text(tab.label).font(.caption2.weight(.semibold)).lineLimit(1)
                         }
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .foregroundStyle(tab.rawValue == Int(position.rounded()) ? Color.hop : .primary)
+                        .foregroundStyle(tab.rawValue == Int(position.rounded()) ? Color.hop : .muted)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -194,8 +193,8 @@ struct PlusIcon: View {
     let label: LocalizedStringKey
 
     var body: some View {
-        Image(systemName: "plus").font(.title2).foregroundStyle(Color.hop)
-            .frame(width: 44, height: 44).background(Color.field, in: Circle())
+        Image(systemName: "plus").font(.title2).foregroundStyle(Color.controlInk)
+            .frame(width: 44, height: 44).modifier(ActionGlass(shape: Circle(), fallback: .field))
             .accessibilityLabel(Text(label))
     }
 }

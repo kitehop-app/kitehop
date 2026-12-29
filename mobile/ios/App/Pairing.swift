@@ -81,15 +81,14 @@ struct PairingView: View {
             }
         }
         .interactiveDismissDisabled(model.status?.pairing == true || model.busy)
-        .tint(.hop).operationAlert(model)
+        .tint(.controlInk).operationAlert(model)
     }
 
     private var nearby: some View {
         VStack(spacing: 20) {
             HStack(spacing: 20) {
                 Image(systemName: "laptopcomputer")
-                Image("Rabbit").renderingMode(.template).resizable().scaledToFit().frame(width: 53)
-                    .foregroundStyle(Color.hop)
+                Image("KiteMark").resizable().scaledToFit().frame(width: 53)
                 Image(systemName: UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone")
             }
             .font(.system(size: 37, weight: .medium)).foregroundStyle(Color.muted)
@@ -115,7 +114,7 @@ struct PairingView: View {
                 setup = .invite
             } label: {
                 HStack(spacing: 12) {
-                    Image(systemName: "plus.circle").font(.title2).foregroundStyle(Color.hop)
+                    Image(systemName: "plus.circle").font(.title2).foregroundStyle(Color.controlInk)
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Start pairing here").font(.headline)
                         Text("Use this if your other device is searching.").font(.subheadline).foregroundStyle(Color.muted)
@@ -180,7 +179,8 @@ struct PairingView: View {
             Text("Keep KiteHop open on both devices. On the other one, start pairing and wait for the six digits.")
                 .foregroundStyle(Color.muted)
             if model.discoveryFailed || model.peerError {
-                Text("Check Local Network access for KiteHop in Settings.").foregroundStyle(Color.hop)
+                Label("Check Local Network access for KiteHop in Settings.", systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(.red)
             }
         case "waiting_join":
             Text("Waiting for the other device").font(.title2.bold())
@@ -237,7 +237,7 @@ struct PairingView: View {
         case "not_committed": text = "The other device did not finish pairing. Start again."
         default: text = "Could not pair. Discard any digits and start again on both devices."
         }
-        return Label(text, systemImage: "exclamationmark.triangle").foregroundStyle(Color.hop)
+        return Label(text, systemImage: "exclamationmark.triangle").foregroundStyle(.red)
     }
 }
 
@@ -277,12 +277,12 @@ struct AddressForm: View {
                     HStack {
                         Text(verbatim: peer).font(.callout.monospaced())
                         Spacer()
-                        if peer == target { Image(systemName: "checkmark") }
+                        if peer == target { Image(systemName: "checkmark").foregroundStyle(Color.hop) }
                     }
                 }
             }
             if paired { Button("Scan again") { model.scan() }.buttonStyle(SecondaryButtonStyle()) }
-            TextField("Address and port", text: $address).textFieldStyle(.roundedBorder)
+            TextField("Address and port", text: $address).textFieldStyle(.roundedBorder).tint(.hop)
                 .keyboardType(.asciiCapable).autocorrectionDisabled().textInputAutocapitalization(.never)
             Button(LocalizedStringKey(paired ? "Connect" : "Start pairing")) {
                 model.perform(paired ? .connect(target) : .pair(address: target, name: model.deviceName))

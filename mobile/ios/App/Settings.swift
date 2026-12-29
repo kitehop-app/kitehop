@@ -18,22 +18,23 @@ struct SettingsPage: View {
     var body: some View {
         PaddedPage {
             PageHeader(title: "Settings") {}
-            HStack(spacing: 13) {
-                Button {
-                    guard !reduceMotion, !jumping else { return }
-                    withAnimation(.easeOut(duration: 0.18)) { jumping = true }
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) {
-                        withAnimation(.spring(response: 0.35, dampingFraction: 0.58)) { jumping = false }
-                    }
-                } label: {
-                    Image("Amber").resizable().scaledToFit().frame(width: 54)
-                        .offset(y: jumping ? -10 : 0)
-                }.accessibilityLabel("Hop").disabled(reduceMotion)
-                VStack(alignment: .leading, spacing: 5) {
-                    Image("Wordmark").renderingMode(.template).resizable().scaledToFit()
-                        .frame(width: 98).accessibilityLabel("KiteHop")
-                    Text(verbatim: directory.local?.title ?? model.deviceName).font(.footnote).foregroundStyle(Color.muted)
+            VStack(alignment: .leading, spacing: 6) {
+                let wordmark = Image("KiteWordmark").resizable().scaledToFit().frame(width: 160)
+                    .frame(minHeight: 44).contentShape(Rectangle()).accessibilityLabel("KiteHop")
+                if reduceMotion {
+                    wordmark
+                } else {
+                    Button {
+                        guard !jumping else { return }
+                        withAnimation(.easeOut(duration: 0.18)) { jumping = true }
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) {
+                            withAnimation(.spring(response: 0.35, dampingFraction: 0.58)) { jumping = false }
+                        }
+                    } label: {
+                        wordmark.offset(y: jumping ? -10 : 0)
+                    }.buttonStyle(.plain).accessibilityHint("Hop")
                 }
+                Text(verbatim: directory.local?.title ?? model.deviceName).font(.footnote).foregroundStyle(Color.muted)
             }.padding(.vertical, 9)
             Panel(title: "General") {
                 if let preference = directory.status.preferences?.presentation {
@@ -62,7 +63,7 @@ struct SettingsPage: View {
             Panel(title: "Privacy") {
                 Toggle(isOn: $privacyCover) {
                     Label("Privacy shield", systemImage: "eye.slash")
-                }.tint(.amber).panelRow().accessibilityIdentifier("settings.privacyCover")
+                }.tint(.switchOn).panelRow().accessibilityIdentifier("settings.privacyCover")
             }
             Text("Off by default. Your app switcher preview may show messages. Turn on to hide KiteHop on this device during app switching and system prompts. Pairing digits stay hidden either way.")
                 .font(.footnote).foregroundStyle(Color.muted)
@@ -71,7 +72,7 @@ struct SettingsPage: View {
                     if enabled { askRelay = true } else { model.setRelay(false) }
                 })) {
                     Label("Clipboard Relay", systemImage: "arrow.left.arrow.right")
-                }.tint(.amber).panelRow()
+                }.tint(.switchOn).panelRow()
                     .accessibilityIdentifier("settings.relay")
                     .alert("Enable Clipboard Relay?", isPresented: $askRelay) {
                         Button("Enable and Open Settings") {
@@ -113,7 +114,7 @@ struct SettingsPage: View {
         return layout {
             Label(title, systemImage: icon).frame(maxWidth: .infinity, alignment: .leading)
             // The menu button supplies the gap between its leading edge and the text.
-            control().padding(.leading, stacked ? labels.iconWidth : 0)
+            control().tint(.hop).padding(.leading, stacked ? labels.iconWidth : 0)
         }.panelRow()
     }
 
@@ -134,8 +135,9 @@ struct InfoPage: View {
 
     var body: some View {
         PaddedPage {
-            Image("Amber").resizable().scaledToFit().frame(width: 82)
-                .frame(maxWidth: .infinity).padding(.vertical, 36)
+            Image(privacy ? "KiteMark" : "KiteWordmark").resizable().scaledToFit()
+                .frame(width: privacy ? 82 : 196).frame(maxWidth: .infinity).padding(.vertical, 36)
+                .accessibilityLabel("KiteHop")
             if privacy {
                 Text("New messages in All Devices go to every paired device. Invite devices separately to other chats.")
                 Text("When adding a device, choose whether to share past messages, photos and files from All Devices.")

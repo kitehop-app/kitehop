@@ -1,5 +1,6 @@
 import XCTest
 import UIKit
+import SwiftUI
 import Combine
 @testable import KiteHopSample
 
@@ -141,24 +142,36 @@ final class PresentationTests: XCTestCase {
         XCTAssertFalse(curtain.isHidden)
         XCTAssertFalse(curtain.isKeyWindow)
         XCTAssertFalse(curtain.canBecomeKey)
+        XCTAssertEqual(curtain.overrideUserInterfaceStyle, .unspecified)
+        for style in [UIUserInterfaceStyle.dark, .light, .unspecified] {
+            observer.appearance = style
+            XCTAssertTrue(observer.cover === curtain)
+            XCTAssertEqual(curtain.overrideUserInterfaceStyle, style)
+        }
         XCTAssertTrue(scene.keyWindow === original)
         XCTAssertFalse(curtain.isUserInteractionEnabled)
         XCTAssertGreaterThan(curtain.windowLevel, .alert)
         let brand = try XCTUnwrap(curtain.rootViewController?.view)
-        XCTAssertEqual(brand.backgroundColor, UIColor(red: 1, green: 190 / 255, blue: 77 / 255, alpha: 1))
-        let images = brand.subviews.compactMap { $0 as? UIImageView }
-        XCTAssertEqual(images.count, 2)
-        let rabbit = try XCTUnwrap(images.first)
-        let name = try XCTUnwrap(images.last)
+        try assertCanvas(brand.backgroundColor)
+        try assertCanvas(curtain.backgroundColor)
+        XCTAssertEqual(brand.subviews.count, 2)
+        let mark = try XCTUnwrap(brand.subviews.first as? UIImageView)
+        let name = try XCTUnwrap(brand.subviews.last)
+        let wordmark = try XCTUnwrap(name.subviews.first as? UIImageView)
+        XCTAssertNotNil(mark.image)
+        XCTAssertNotNil(wordmark.image)
+        XCTAssertTrue(name.clipsToBounds)
         for size in [CGSize(width: 320, height: 540), CGSize(width: 1194, height: 834)] {
             brand.bounds = CGRect(origin: .zero, size: size)
             brand.layoutIfNeeded()
-            for image in images {
-                XCTAssertNotNil(image.image)
-                XCTAssertTrue(brand.bounds.contains(image.frame))
-                XCTAssertEqual(image.center.x, brand.bounds.midX, accuracy: 2)
+            for artwork in brand.subviews {
+                XCTAssertTrue(brand.bounds.contains(artwork.frame))
+                XCTAssertEqual(artwork.center.x, brand.bounds.midX, accuracy: 2)
             }
-            XCTAssertLessThan(rabbit.frame.maxY, name.frame.minY)
+            XCTAssertLessThan(mark.frame.maxY, name.frame.minY)
+            XCTAssertLessThan(wordmark.frame.minX, -wordmark.bounds.width * 0.2)
+            XCTAssertEqual(wordmark.frame.maxX, name.bounds.width, accuracy: 1)
+            XCTAssertEqual(wordmark.frame.maxY, name.bounds.height, accuracy: 1)
         }
         observer.hideContent()
         XCTAssertTrue(observer.cover === curtain)
@@ -166,6 +179,59 @@ final class PresentationTests: XCTestCase {
         XCTAssertTrue(curtain.isHidden)
         XCTAssertNil(observer.cover)
         observer.removeFromSuperview()
+    }
+
+    @MainActor
+    func testControlsStayNeutralWhileSelectionAndSwitchesStayBlue() {
+        for style in [UIUserInterfaceStyle.light, .dark] {
+            let traits = UITraitCollection(userInterfaceStyle: style)
+            for color in [Color.controlInk, .onControl, .outgoingBubble, .hop, .switchOn] {
+                let resolved = UIColor(color).resolvedColor(with: traits)
+                var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0, alpha: CGFloat = 0
+                XCTAssertTrue(resolved.getRed(&red, green: &green, blue: &blue, alpha: &alpha))
+                if color == .switchOn || color == .hop {
+                    XCTAssertGreaterThan(blue - green, 0.25)
+                    XCTAssertGreaterThan(green - red, 0.1)
+                } else {
+                    XCTAssertEqual(red, green, accuracy: 0.01)
+                    XCTAssertEqual(red, blue, accuracy: 0.01)
+                }
+            }
+        }
+    }
+
+    @MainActor
+    private func assertCanvas(_ color: UIColor?, file: StaticString = #filePath, line: UInt = #line) throws {
+        let background = try XCTUnwrap(color, file: file, line: line)
+        for style in [UIUserInterfaceStyle.light, .dark] {
+            let canvas = background.resolvedColor(with: UITraitCollection(userInterfaceStyle: style))
+            var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0, alpha: CGFloat = 0
+            XCTAssertTrue(canvas.getRed(&red, green: &green, blue: &blue, alpha: &alpha))
+            let expected: CGFloat = style == .dark ? 25.0 / 255 : 248.0 / 255
+            for channel in [red, green, blue] {
+                XCTAssertEqual(channel, expected, accuracy: 0.002, file: file, line: line)
+            }
+            XCTAssertEqual(alpha, 1, file: file, line: line)
+        }
+    }
+
+    @MainActor
+    func testLaunchAndPrivacyUseAdaptiveKiteArtwork() throws {
+        let launch = try XCTUnwrap(Bundle.main.object(forInfoDictionaryKey: "UILaunchScreen") as? [String: Any])
+        XCTAssertEqual(launch["UIImageName"] as? String, "KiteMark")
+        XCTAssertEqual(launch["UIColorName"] as? String, "KiteCanvas")
+        try assertCanvas(UIColor(named: "KiteCanvas"))
+        for style in [UIUserInterfaceStyle.light, .dark] {
+            let traits = UITraitCollection(userInterfaceStyle: style)
+            let kite = try XCTUnwrap(UIImage(named: "KiteMark", in: .main, compatibleWith: traits))
+            let lockup = try XCTUnwrap(UIImage(named: "KiteWordmark", in: .main, compatibleWith: traits))
+            XCTAssertNotEqual(kite.renderingMode, .alwaysTemplate)
+            XCTAssertNotEqual(lockup.renderingMode, .alwaysTemplate)
+            XCTAssertEqual(kite.size.width, 100, accuracy: 0.5)
+            XCTAssertEqual(kite.size.height, 100, accuracy: 0.5)
+            XCTAssertEqual(kite.size.width / kite.size.height, 1, accuracy: 0.02)
+            XCTAssertEqual(lockup.size.width / lockup.size.height, 4.02, accuracy: 0.05)
+        }
     }
 
     @MainActor

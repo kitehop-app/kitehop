@@ -45,7 +45,7 @@ struct DeviceRow: View {
                 .background(Color.field, in: RoundedRectangle(cornerRadius: 13))
                 .overlay(alignment: .bottomTrailing) {
                     if !local {
-                        Circle().fill(peer.online ? Color.amber : .muted).frame(width: 9, height: 9)
+                        Circle().fill(peer.online ? Color.hop : .muted).frame(width: 9, height: 9)
                             .overlay(Circle().stroke(Color.panel, lineWidth: 2))
                     }
                 }
@@ -212,7 +212,7 @@ private struct RenameDevice: View {
                 Text("Original name: \(peer.original)").foregroundStyle(Color.muted).frame(maxWidth: .infinity)
                 Text("Device name").font(.subheadline).foregroundStyle(Color.muted).padding(.top, 16)
                 HStack {
-                    TextField("Device name", text: $text).focused($focused)
+                    TextField("Device name", text: $text).focused($focused).tint(.hop)
                         .textInputAutocapitalization(.never).autocorrectionDisabled()
                     if !text.isEmpty {
                         Button { text = "" } label: { Image(systemName: "xmark.circle.fill") }
@@ -220,7 +220,7 @@ private struct RenameDevice: View {
                     }
                 }.padding().background(Color.field, in: RoundedRectangle(cornerRadius: 14))
                 HStack {
-                    if let problem { Text(problem).foregroundStyle(Color.hop) }
+                    if let problem { Text(problem).foregroundStyle(.red) }
                     Spacer()
                     Text(verbatim: "\(name.unicodeScalars.count)/24")
                 }.font(.footnote)
@@ -233,7 +233,7 @@ private struct RenameDevice: View {
             .navigationTitle("Rename Device").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { SheetButton("Cancel", icon: "xmark") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) {
+                ToolbarItem(placement: .navigationBarTrailing) {
                     SheetButton("Save", icon: "checkmark") {
                         let input = ChatInput(name: reset ? "" : name, device: peer.id)
                         model.submit(.api(directory.primary.path + "/alias", input), returning: Receipt.self) { _ in dismiss() }

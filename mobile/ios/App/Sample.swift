@@ -52,7 +52,7 @@ struct DiagnosticsView: View {
     @ViewBuilder private func messages(_ s: Snapshot) -> some View {
         Section("Sync test") {
             Text("Send a short, unique message from the computer. Compare its ID and text here, then reopen the database.")
-            TextField("Test message", text: $model.draft, axis: .vertical).lineLimit(1...4)
+            TextField("Test message", text: $model.draft, axis: .vertical).lineLimit(1...4).tint(.hop)
             Button("Send from this device") { model.perform(.send(model.draft)) }
                 .disabled(model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                     || model.draft.utf8.count > 4096)
