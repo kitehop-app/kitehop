@@ -148,6 +148,113 @@ extension ChatTests {
         _ = try await wait(new) { $0.step == "joined" && $0.online > 0 }
     }
 
+    func testNearbyWaitsForDiscoveryAndRequiresConsent() async throws {
+        let old = isolatedDevice()
+        let new = isolatedDevice()
+        _ = try await old.run(.open, peers: [])
+        let guest = try await new.run(.open, peers: []).snapshot
+        _ = try await old.run(.add(name: "Desk", history: "new"), peers: [])
+        let ready = try await wait(old) { $0.step == "waiting_join" }
+        let endpoint = "127.0.0.1:\(ready.port)"
+        let start = try await new.run(.nearby(name: "Phone"), peers: ["invalid:0"])
+        XCTAssertTrue(start.peerError)
+        let search = start.snapshot
+        XCTAssertTrue(search.pairing)
+        XCTAssertEqual(search.step, "searching")
+        let until = ContinuousClock.now.advanced(by: .seconds(15))
+        var display = search
+        while display.step == "searching", ContinuousClock.now < until {
+            try await Task.sleep(for: .milliseconds(40))
+            display = try await new.poll(peers: [endpoint]).snapshot
+        }
+        XCTAssertEqual(display.step, "code")
+        XCTAssertFalse(display.grouped || display.pending)
+        let prompt = try await wait(old) { $0.step == "digits" }
+        _ = try await old.run(.digits(token: prompt.token, value: display.code), peers: [])
+        let match = try await wait(old) { $0.step == "matched" }
+        _ = try await old.run(.acknowledge(match.token), peers: [])
+        let confirmation = try await wait(new) { $0.step == "confirm" }
+        XCTAssertFalse(confirmation.grouped || confirmation.pending)
+        _ = try await new.run(.confirm(token: confirmation.token, accept: true), peers: [])
+        let joined = try await wait(new) { $0.step == "joined" && $0.online > 0 }
+        XCTAssertEqual(joined.id, guest.id)
+        _ = try await wait(old) { $0.step == "added" && $0.online > 0 }
+    }
+
+    func testCancelNearbyDoesNotLeaveAConnection() async throws {
+        let guest = isolatedDevice()
+        let start = try await guest.run(.open, peers: []).snapshot
+        _ = try await guest.run(.nearby(name: "Guest"), peers: [])
+        _ = try await guest.run(.cancel, peers: [])
+        let until = ContinuousClock.now.advanced(by: .seconds(5))
+        var result = try await guest.poll(peers: []).snapshot
+        while result.pairing, ContinuousClock.now < until {
+            try await Task.sleep(for: .milliseconds(30))
+            result = try await guest.poll(peers: []).snapshot
+        }
+        XCTAssertEqual(result.error, "canceled")
+        XCTAssertFalse(result.grouped || result.pending || result.pairing)
+        let reopened = try await guest.run(.reopen(nil), peers: []).snapshot
+        XCTAssertEqual(reopened.id, start.id)
+        XCTAssertFalse(reopened.grouped || reopened.pending || reopened.pairing)
+    }
+
+    func testNearbyReplacesManualSelection() throws {
+        var candidates = PeerCandidates()
+        var last = ""
+        try candidates.select("192.0.2.5:45678") { last = $0 }
+        enum Invalid: Error { case target }
+        let accepted = try candidates.discover(["invalid"]) {
+            if $0 == "invalid" { throw Invalid.target }
+            last = $0
+        }
+        XCTAssertFalse(accepted)
+        XCTAssertTrue(last.isEmpty)
+        try candidates.refresh(["192.0.2.6:45678"]) { last = $0 }
+        XCTAssertEqual(last, "192.0.2.6:45678")
+    }
+
+    @MainActor
+    func testCodeFieldUsesSixSlotsAndOneEditor() throws {
+        let field = CodeField(frame: CGRect(x: 0, y: 0, width: 328, height: 60))
+        var result = ""
+        field.onEdit = { result = $0 }
+        XCTAssertLessThan(field.caretRect(for: field.beginningOfDocument).midX, 50)
+        let empty = NSRange(location: 0, length: 0)
+        XCTAssertFalse(field.textField(field, shouldChangeCharactersIn: empty, replacementString: "12A456"))
+        XCTAssertFalse(field.textField(field, shouldChangeCharactersIn: empty, replacementString: "1234567"))
+        XCTAssertTrue(result.isEmpty)
+        XCTAssertFalse(field.textField(field, shouldChangeCharactersIn: empty, replacementString: "098 765"))
+        XCTAssertEqual(result, "098765")
+        XCTAssertEqual(field.text, result)
+        XCTAssertTrue(field.textField(field, shouldChangeCharactersIn: NSRange(location: 5, length: 1), replacementString: ""))
+        XCTAssertFalse(field.textField(field, shouldChangeCharactersIn: empty, replacementString: "0"))
+        let third = try XCTUnwrap(field.closestPosition(to: CGPoint(x: 120, y: 30)))
+        XCTAssertEqual(field.offset(from: field.beginningOfDocument, to: third), 2)
+        let last = try XCTUnwrap(field.closestPosition(to: CGPoint(x: 320, y: 30)))
+        XCTAssertEqual(field.offset(from: field.beginningOfDocument, to: last), 6)
+        XCTAssertGreaterThan(field.caretRect(for: last).minX, 310)
+        field.text = "01x23 4567"
+        field.sendActions(for: .editingChanged)
+        XCTAssertEqual(result, "012345")
+        XCTAssertEqual(field.text, result)
+        let window = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first)
+        window.addSubview(field)
+        defer { field.removeFromSuperview() }
+        XCTAssertTrue(field.isFirstResponder)
+        field.text = "012"
+        field.selectedTextRange = field.textRange(from: field.endOfDocument, to: field.endOfDocument)
+        field.setNeedsLayout()
+        field.layoutIfNeeded()
+        let cells = try XCTUnwrap(field.subviews.compactMap { $0 as? UIStackView }.first)
+        XCTAssertEqual(cells.arrangedSubviews.filter { $0.layer.borderWidth > 0 }.count, 1)
+        field.redacted = true
+        field.layoutIfNeeded()
+        XCTAssertEqual(field.caretRect(for: field.endOfDocument), .zero)
+        XCTAssertTrue(cells.arrangedSubviews.allSatisfy { $0.layer.borderWidth == 0 })
+        XCTAssertEqual(cells.arrangedSubviews.compactMap { ($0 as? UILabel)?.text }.joined(), "")
+    }
+
     func testPairingRequiresExplicitChoiceAndDisplayedMatch() async throws {
         let old = isolatedDevice()
         let new = isolatedDevice()

@@ -14,12 +14,13 @@ struct Conversation: View {
         ScrollViewReader { scroll in
             PaddedPage {
                 if active && loader.batch.more {
-                    Button("Earlier messages") { loader.nextPage() }.disabled(loader.loading || loader.paging)
+                    Button("Earlier messages") { loader.nextPage() }.buttonStyle(SecondaryButtonStyle())
+                        .frame(maxWidth: .infinity).disabled(loader.loading || loader.paging)
                 }
                 if chat.incoming == true {
                     ProgressView("Joining chat…").frame(maxWidth: .infinity)
                 } else if !chat.grouped && chat.primary {
-                    Text("Pair with a device first. Choose whether to connect to an existing device or add a new one.")
+                    Text("Pair with a nearby device to send your first message.")
                         .foregroundStyle(Color.muted).padding(.top, 35)
                     Button("Add Device") { nav.pairing = true }.buttonStyle(PrimaryButtonStyle()).disabled(!directory.canAddDevices)
                 } else if !chat.grouped {
@@ -37,13 +38,19 @@ struct Conversation: View {
                 }
                 Color.clear.frame(height: 1).id("bottom")
             }
-            .safeAreaInset(edge: .bottom) {
+            .safeAreaInset(edge: .top, spacing: 0) {
+                Color.clear.frame(height: NavigationFade.depth + 6).allowsHitTesting(false)
+            }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
                 if active {
-                    Composer(chat: chat).frame(maxWidth: 760).disabled(loader.failed || loader.loading)
+                    Composer(chat: chat) { scroll.scrollTo("bottom", anchor: .bottom) }
+                        .frame(maxWidth: 760).disabled(loader.failed || loader.loading)
                 }
             }
             .onChange(of: loader.batch.items.last?.id) { _ in scroll.scrollTo("bottom", anchor: .bottom) }
         }
+        .toolbarBackground(.hidden, for: .navigationBar)
+        .overlay(alignment: .top) { NavigationFade() }
         .toolbar {
             ToolbarItem(placement: .principal) {
                 Button { nav.stack.append(.members(chat.id)) } label: {
@@ -72,6 +79,23 @@ struct Conversation: View {
         }
         .task(id: request) { await loader.watch(request, using: model) }
         .sheet(item: $loader.selected) { MessageReader(item: $0).privateSurface() }
+    }
+}
+
+// The background reaches behind the actual navigation and status bars.
+// Fade just below the controls, leaving the scrollable content interactive.
+private struct NavigationFade: View {
+    static let depth: CGFloat = 20
+    @Environment(\.accessibilityReduceTransparency) private var opaque
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Color.canvas.frame(height: 1).background(Color.canvas, ignoresSafeAreaEdges: .top)
+            if !opaque {
+                LinearGradient(colors: [.canvas, .clear], startPoint: .top, endPoint: .bottom)
+                    .frame(height: Self.depth - 1)
+            }
+        }.allowsHitTesting(false).accessibilityHidden(true)
     }
 }
 
@@ -126,47 +150,62 @@ private struct Composer: View {
     @State private var importing = false
     @State private var photo: PhotosPickerItem?
     @State private var attachment: Attachment?
+    @FocusState private var focused: Bool
+    @State private var previousTop: Int?
     let chat: Chat
+    let revealLatest: () -> Void
 
     private var draft: String { model.drafts[chat.id] ?? "" }
     private var tooLong: Bool { draft.utf8.count > (attachment == nil ? 1 << 20 : 2048) }
 
     var body: some View {
-        VStack(spacing: 8) {
-            if chat.primary {
-                Text("Visible to all paired devices").font(.caption).foregroundStyle(Color.muted)
+        VStack(spacing: 4) {
+            if tooLong {
+                Text("Shorten the message before sending.").font(.footnote).foregroundStyle(Color.hop)
+                    .padding(.horizontal, 14).padding(.top, 8)
             }
-            if tooLong { Text("Shorten the message before sending.").font(.footnote).foregroundStyle(Color.hop) }
-            if importing { ProgressView() }
+            if importing { ProgressView().padding(.top, 10) }
             if let attachment {
                 HStack(spacing: 12) {
                     AttachmentIcon(name: attachment.url.lastPathComponent)
                     Text(verbatim: attachment.url.lastPathComponent).lineLimit(2)
                     Spacer()
                     Button { self.attachment = nil } label: {
-                        Image(systemName: "xmark.circle.fill").accessibilityLabel("Remove attachment")
+                        Image(systemName: "xmark.circle.fill").frame(width: 44, height: 44)
+                            .accessibilityLabel("Remove attachment")
                     }
-                }.padding(.horizontal)
+                }.padding(.leading, 12).padding(.top, 6)
             }
-            HStack(alignment: .bottom, spacing: 9) {
+            HStack(alignment: .bottom, spacing: 6) {
                 Menu {
                     Button { showPhotos = true } label: { Label("Photos & Videos", systemImage: "photo") }
                     Button { showFiles = true } label: { Label("Files", systemImage: "folder") }
                 } label: {
-                    Image(systemName: "paperclip").font(.title3).foregroundStyle(.primary)
-                        .frame(width: 44, height: 44).background(Color.field, in: Circle()).accessibilityLabel("Attach")
-                }
-                TextField("Send to \(chat.title)…", text: Binding(
-                    get: { draft }, set: { model.drafts[chat.id] = $0 }), axis: .vertical)
-                    .lineLimit(1...5).padding(.horizontal, 16).padding(.vertical, 11)
-                    .background(Color.field, in: RoundedRectangle(cornerRadius: 22))
+                    Image(systemName: "plus").font(.title2.weight(.medium)).foregroundStyle(Color.primary)
+                        .frame(width: 44, height: 44).contentShape(Circle())
+                }.accessibilityLabel("Attach")
+                let destination: LocalizedStringKey = "Send to \(chat.title)…"
+                TextField(destination, text: Binding(get: { draft }, set: { model.drafts[chat.id] = $0 }),
+                          prompt: Text(destination).foregroundColor(.primary.opacity(0.68)), axis: .vertical)
+                    .textFieldStyle(.plain).focused($focused).lineLimit(1...5)
+                    .padding(.vertical, 9).frame(maxWidth: .infinity, minHeight: 44)
+                    .accessibilityHint(chat.primary ? Text("Visible to all paired devices") : Text(verbatim: chat.title))
                 Button(action: send) {
                     Image(systemName: "arrow.up").font(.title3.bold()).foregroundStyle(Color.onAmber)
-                        .frame(width: 44, height: 44).background(Color.amber, in: Circle())
+                        .frame(width: 40, height: 40).background(Color.amber, in: Circle())
+                        .frame(width: 44, height: 44).contentShape(Circle())
                 }.disabled(tooLong || (attachment == nil && draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
                     .accessibilityLabel("Send")
             }.disabled(model.busy || importing)
-        }.padding(.horizontal, 14).padding(.vertical, 8).background(Color.canvas)
+        }
+        .padding(6)
+        .modifier(ComposerGlass())
+        .padding(.horizontal, 13).padding(.vertical, 6)
+        .onGeometryChange(for: Int.self) { Int($0.frame(in: .global).minY.rounded()) } action: { top in
+            // The two-value geometry callback requires iOS 18.
+            defer { previousTop = top }
+            if let previousTop, top < previousTop, focused || importing || attachment != nil { revealLatest() }
+        }
         .photosPicker(isPresented: $showPhotos, selection: $photo, matching: .any(of: [.images, .videos]))
         .fileImporter(isPresented: $showFiles, allowedContentTypes: [.item]) { result in
             guard case .success(let url) = result else { return }
@@ -201,6 +240,25 @@ private struct Composer: View {
         model.submit(request, returning: Receipt.self) { [attachment] _ in
             if model.drafts[chat.id] == text { model.drafts[chat.id] = nil }
             if self.attachment === attachment { self.attachment = nil }
+        }
+    }
+}
+
+private struct ComposerGlass: ViewModifier {
+    @Environment(\.accessibilityReduceTransparency) private var opaque
+    @Environment(\.colorScheme) private var scheme
+    private let shape = RoundedRectangle(cornerRadius: 28, style: .continuous)
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if opaque {
+            content.background(Color.field, in: shape)
+        } else if #available(iOS 26, *) {
+            content.background(.white.opacity(scheme == .dark ? 0.1 : 0.38), in: shape)
+                .glassEffect(.regular, in: shape)
+        } else {
+            content.background(.regularMaterial, in: shape)
+                .overlay(shape.stroke(Color.primary.opacity(0.1), lineWidth: 0.75).allowsHitTesting(false))
+                .shadow(color: .black.opacity(0.08), radius: 8, y: 3)
         }
     }
 }

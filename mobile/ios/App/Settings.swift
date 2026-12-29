@@ -4,9 +4,12 @@ struct SettingsPage: View {
     @EnvironmentObject private var model: SampleModel
     @AppStorage("appearance") private var appearance = "system"
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.openURL) private var openURL
     @State private var jumping = false
     @State private var askRelay = false
     let directory: ChatDirectory
+
+    private let pasteHelp = String(localized: "To avoid repeated prompts, open Settings → KiteHop → Paste from Other Apps and choose Allow. This option may appear only after your first paste. If you deny access, this copy is skipped.")
 
     var body: some View {
         PaddedPage {
@@ -64,14 +67,32 @@ struct SettingsPage: View {
                 }.tint(.amber).frame(minHeight: 58)
                     .accessibilityIdentifier("settings.relay")
                     .alert("Enable Clipboard Relay?", isPresented: $askRelay) {
-                        Button("Enable on this device") { model.setRelay(true) }
+                        Button("Enable and Open Settings") {
+                            model.setRelay(true)
+                            openPasteSettings()
+                        }
+                        Button("Enable only") { model.setRelay(true) }
                         Button("Cancel", role: .cancel) {}
                     } message: {
-                        Text("While KiteHop is active, newly copied text and images, including passwords and codes, go to connected devices with relay enabled. Incoming copies replace your clipboard. This applies across chats. Clipboard contents aren’t saved.")
+                        Text(verbatim: String(localized: "While KiteHop is active, newly copied text and images, including passwords and codes, go to connected devices with relay enabled. Incoming copies replace your clipboard. This applies across chats. Clipboard contents aren’t saved.") + "\n\n" + pasteHelp)
                     }
             }
-            Text("Clipboard Relay works only while KiteHop is active. Both devices must opt in. iOS may ask before allowing a paste.")
-                .font(.footnote).foregroundStyle(Color.muted)
+            if model.relayEnabled {
+                Panel {
+                    Button(action: openPasteSettings) {
+                        HStack(spacing: 10) {
+                            Label("Paste settings", systemImage: "doc.on.clipboard")
+                            Spacer()
+                            Image(systemName: "arrow.up.forward").foregroundStyle(Color.muted).accessibilityHidden(true)
+                        }.frame(minHeight: 54).contentShape(Rectangle())
+                    }.buttonStyle(.plain)
+                }
+                Text(verbatim: pasteHelp)
+                    .font(.footnote).foregroundStyle(Color.muted)
+            } else {
+                Text("Clipboard Relay works only while KiteHop is active. Both devices must opt in. iOS may ask before allowing a paste.")
+                    .font(.footnote).foregroundStyle(Color.muted)
+            }
             Panel(title: "More") {
                 link("Privacy & Sync", icon: "lock", route: .privacy)
                 Divider()
@@ -80,6 +101,11 @@ struct SettingsPage: View {
                 link("Diagnostics", icon: "waveform.path.ecg", route: .diagnostics)
             }
         }
+    }
+
+    private func openPasteSettings() {
+        guard let url = URL(string: UIApplication.openSettingsURLString) else { return }
+        openURL(url)
     }
 
     private func link(_ title: LocalizedStringKey, icon: String, route: Route) -> some View {

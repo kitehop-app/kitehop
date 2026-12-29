@@ -4,7 +4,8 @@ struct PairingView: View {
     @EnvironmentObject private var model: SampleModel
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var phase
-    @State private var adding = false
+    private enum Setup { case nearby, manual, invite }
+    @State private var setup = Setup.nearby
     @State private var history: String?
     @State private var began = false
     @State private var initialDevices = Set<String>()
@@ -15,7 +16,10 @@ struct PairingView: View {
                 if let status = model.status {
                     if status.pairing {
                         attempt(status)
-                        Button("Cancel pairing", role: .destructive) { model.perform(.cancel) }
+                        if status.step != "confirm" || status.token.isEmpty {
+                            Button("Cancel pairing", role: .destructive) { model.perform(.cancel) }
+                                .buttonStyle(SecondaryButtonStyle()).frame(maxWidth: .infinity)
+                        }
                     } else if status.pending {
                         Text("The result is pending. Keep the original device online.")
                         if !status.error.isEmpty { failure(status.error) }
@@ -32,11 +36,13 @@ struct PairingView: View {
                         Text("New messages in All Devices go to every paired device. Invite devices separately to other chats.")
                         Button("Done") { dismiss() }.buttonStyle(PrimaryButtonStyle())
                     } else {
-                        if status.step == "failed" { failure(status.error) }
-                        if adding {
+                        if status.step == "failed", status.error != "canceled" { failure(status.error) }
+                        if status.grouped || setup == .invite {
                             historyPicker
+                        } else if setup == .manual {
+                            manual
                         } else {
-                            connection(status)
+                            nearby
                         }
                     }
                 } else {
@@ -48,7 +54,15 @@ struct PairingView: View {
             .toolbar {
                 if model.status?.pairing != true {
                     ToolbarItem(placement: .cancellationAction) {
-                        Button("Close") { dismiss() }.disabled(model.busy)
+                        let canGoBack = setup != .nearby && model.status?.grouped == false && model.status?.pending == false
+                        SheetButton(canGoBack ? "Back" : "Close", icon: canGoBack ? "chevron.backward" : "xmark") {
+                            history = nil
+                            if canGoBack {
+                                setup = .nearby
+                            } else {
+                                dismiss()
+                            }
+                        }.disabled(model.busy)
                     }
                 }
                 if model.busy { ToolbarItem { ProgressView() } }
@@ -61,7 +75,7 @@ struct PairingView: View {
                 guard let status = model.status else { return }
                 if status.pairing || status.pending {
                     began = true
-                    adding = false
+                    setup = .nearby
                     history = nil
                 }
             }
@@ -70,25 +84,60 @@ struct PairingView: View {
         .tint(.hop).operationAlert(model)
     }
 
-    @ViewBuilder private func connection(_ status: Snapshot) -> some View {
-        HStack(spacing: 22) {
-            Image(systemName: "laptopcomputer")
-            Image("Rabbit").renderingMode(.template).resizable().scaledToFit().frame(width: 50)
-                .foregroundStyle(Color.hop)
-            Image(systemName: "iphone")
-        }.font(.system(size: 36)).foregroundStyle(Color.muted)
-            .frame(maxWidth: .infinity).padding(.vertical, 38).accessibilityHidden(true)
-        Text("Connect another device").font(.title2.bold())
-        Text("Open KiteHop on both devices and connect them to the same network. Keep both apps open until pairing finishes.")
+    private var nearby: some View {
+        VStack(spacing: 20) {
+            HStack(spacing: 20) {
+                Image(systemName: "laptopcomputer")
+                Image("Rabbit").renderingMode(.template).resizable().scaledToFit().frame(width: 53)
+                    .foregroundStyle(Color.hop)
+                Image(systemName: UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone")
+            }
+            .font(.system(size: 37, weight: .medium)).foregroundStyle(Color.muted)
+            .frame(maxWidth: .infinity).padding(.vertical, 20).accessibilityHidden(true)
+            VStack(spacing: 9) {
+                Text("Pair with a nearby device").font(.title2.bold())
+                Text("On your other device, tap + in Devices and choose what to share. Keep both devices on the same network.")
+                    .font(.subheadline).foregroundStyle(Color.muted)
+            }.multilineTextAlignment(.center)
+            VStack(spacing: 7) {
+                Button {
+                    if model.discoveryFailed || model.peerError { model.scan() }
+                    model.perform(.nearby(name: model.deviceName))
+                } label: {
+                    Label("Find nearby device", systemImage: "magnifyingglass")
+                }.buttonStyle(PrimaryButtonStyle())
+                Button("Can’t find your device?") { setup = .manual }
+                    .buttonStyle(SecondaryButtonStyle())
+            }
+            Divider()
+            Button {
+                history = nil
+                setup = .invite
+            } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: "plus.circle").font(.title2).foregroundStyle(Color.hop)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Start pairing here").font(.headline)
+                        Text("Use this if your other device is searching.").font(.subheadline).foregroundStyle(Color.muted)
+                    }
+                    Spacer(minLength: 0)
+                    MoreIndicator()
+                }
+                .multilineTextAlignment(.leading)
+                .padding(16).background(Color.panel, in: RoundedRectangle(cornerRadius: 17))
+            }.buttonStyle(.plain)
+        }.frame(maxWidth: 475).frame(maxWidth: .infinity)
+    }
+
+    @ViewBuilder private var manual: some View {
+        Text("Connect manually").font(.title2.bold()).padding(.top)
+        Text("Check that both devices are on the same network and that KiteHop can access your local network.")
             .foregroundStyle(Color.muted)
-        Button("Add a new device") { history = nil; adding = true }
-            .buttonStyle(PrimaryButtonStyle())
-        if !status.grouped {
-            Panel(title: "Connect to an existing device") { AddressForm(paired: false) }
-        } else {
-            Text("To restore a connection to a paired device, use Reconnect in Diagnostics.")
-                .font(.footnote).foregroundStyle(Color.muted)
-        }
+        Panel { AddressForm(paired: false) }
+        Button("Try nearby again") {
+            model.scan()
+            setup = .nearby
+        }.buttonStyle(SecondaryButtonStyle())
     }
 
     @ViewBuilder private var historyPicker: some View {
@@ -106,7 +155,6 @@ struct PairingView: View {
             model.perform(.add(name: model.deviceName, history: history))
             self.history = nil
         }.buttonStyle(PrimaryButtonStyle()).disabled(history == nil)
-        Button("Back") { history = nil; adding = false }
     }
 
     private func option(_ key: String, _ title: LocalizedStringKey, _ detail: LocalizedStringKey) -> some View {
@@ -125,13 +173,26 @@ struct PairingView: View {
 
     @ViewBuilder private func attempt(_ status: Snapshot) -> some View {
         switch status.step {
-        case "waiting_join":
-            Text("Waiting for the new device").font(.title2.bold())
-            Text("On your new device, choose Add Device and connect to this device.")
-            ForEach(LocalSubnet.addresses(port: status.port), id: \.self) { address in
-                Text(verbatim: address).font(.callout.monospaced()).textSelection(.enabled)
+        case "searching":
+            ProgressView().controlSize(.large).tint(.hop)
+                .frame(maxWidth: .infinity).padding(.top, 34)
+            Text("Looking for your device…").font(.title2.bold())
+            Text("Keep KiteHop open on both devices. On the other one, start pairing and wait for the six digits.")
+                .foregroundStyle(Color.muted)
+            if model.discoveryFailed || model.peerError {
+                Text("Check Local Network access for KiteHop in Settings.").foregroundStyle(Color.hop)
             }
-            ProgressView()
+        case "waiting_join":
+            Text("Waiting for the other device").font(.title2.bold())
+            Text("On the other device, tap Find nearby device. Keep this screen open.")
+                .foregroundStyle(Color.muted)
+            ProgressView().tint(.hop)
+            DisclosureGroup("Show address for manual setup") {
+                ForEach(LocalSubnet.addresses(port: status.port), id: \.self) { address in
+                    Text(verbatim: address).font(.callout.monospaced()).textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 5)
+                }
+            }
         case "digits":
             DigitsEntry(token: status.token).id(status.token)
         case "matched":
@@ -160,7 +221,7 @@ struct PairingView: View {
                     .buttonStyle(PrimaryButtonStyle())
                 Button("No, cancel pairing", role: .destructive) {
                     model.perform(.confirm(token: status.token, accept: false))
-                }
+                }.buttonStyle(SecondaryButtonStyle()).frame(maxWidth: .infinity)
             }
         default:
             ProgressView("Connecting…")
@@ -171,10 +232,10 @@ struct PairingView: View {
         let text: LocalizedStringKey
         switch code {
         case "canceled": text = "Pairing canceled."
-        case "timeout": text = "Pairing timed out. Start again with fresh digits."
+        case "timeout": text = "Pairing timed out. Make sure the other device is waiting, then try again."
         case "storage": text = "Check local storage and Keychain access."
         case "not_committed": text = "The other device did not finish pairing. Start again."
-        default: text = "Could not pair. Don’t confirm on the new device. Check the address and start again."
+        default: text = "Could not pair. Discard any digits and start again on both devices."
         }
         return Label(text, systemImage: "exclamationmark.triangle").foregroundStyle(Color.hop)
     }
@@ -187,12 +248,7 @@ private struct DigitsEntry: View {
 
     var body: some View {
         Text("Enter the six digits on the new device").font(.title2.bold())
-        TextField("Six digits", text: $digits).keyboardType(.numberPad)
-            .font(.largeTitle.monospacedDigit()).multilineTextAlignment(.center)
-            .padding().background(Color.field, in: RoundedRectangle(cornerRadius: 18))
-            .privacySensitive().onChange(of: digits) { value in
-                digits = String(value.filter { $0.isASCII && $0.isNumber }.prefix(6))
-            }
+        PairingDigits(text: $digits).frame(maxWidth: 398).frame(maxWidth: .infinity).privacySensitive()
         Button("Check digits") {
             model.perform(.digits(token: token, value: digits))
             digits = ""
@@ -209,14 +265,14 @@ struct AddressForm: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 15) {
             if !paired {
-                Text("Choose Add a new device on your existing device. Select its address below or enter it manually.")
+                Text("Enter the address shown on the other device’s pairing screen.")
                     .font(.subheadline).foregroundStyle(Color.muted)
             }
-            if model.discoveryFailed || model.peerError {
+            if paired && (model.discoveryFailed || model.peerError) {
                 Text("Discovery unavailable. Check Local Network permission or enter an address.")
                     .foregroundStyle(Color.muted)
             }
-            ForEach(model.nearby, id: \.self) { peer in
+            ForEach(paired ? model.nearby : [], id: \.self) { peer in
                 Button { address = peer } label: {
                     HStack {
                         Text(verbatim: peer).font(.callout.monospaced())
@@ -225,12 +281,12 @@ struct AddressForm: View {
                     }
                 }
             }
-            Button("Scan again") { model.scan() }
+            if paired { Button("Scan again") { model.scan() }.buttonStyle(SecondaryButtonStyle()) }
             TextField("Address and port", text: $address).textFieldStyle(.roundedBorder)
                 .keyboardType(.asciiCapable).autocorrectionDisabled().textInputAutocapitalization(.never)
             Button(LocalizedStringKey(paired ? "Connect" : "Start pairing")) {
                 model.perform(paired ? .connect(target) : .pair(address: target, name: model.deviceName))
-            }.disabled(target.isEmpty)
+            }.buttonStyle(PrimaryButtonStyle()).disabled(target.isEmpty)
         }.padding(.vertical)
     }
 }

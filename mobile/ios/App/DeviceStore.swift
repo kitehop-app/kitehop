@@ -16,6 +16,7 @@ actor DeviceStore: SampleStore {
         case acknowledge(String)
         case add(name: String, history: String)
         case digits(token: String, value: String)
+        case nearby(name: String)
         case pair(address: String, name: String)
         case checkPairing(name: String)
         case confirm(token: String, accept: Bool)
@@ -101,6 +102,7 @@ actor DeviceStore: SampleStore {
             throw Failure.storage
         }
         var sentID: String?
+        var peerError = false
         switch action {
         case .open:
             return try poll(peers: peers)
@@ -110,6 +112,9 @@ actor DeviceStore: SampleStore {
             try instance.startAdd(name, history: history)
         case let .digits(token, value):
             try instance.submitDigits(token, digits: value)
+        case let .nearby(name):
+            peerError = try !candidates.discover(peers) { try instance.setPeers($0) }
+            try instance.joinNearby(name)
         case let .pair(address, name):
             try select(address, on: instance)
             try instance.join(address, name: name)
@@ -133,7 +138,7 @@ actor DeviceStore: SampleStore {
             let after = try read(open())
             return Update(snapshot: after, directory: try directoryView(), check: ReopenCheck(before: before, after: after, message: message))
         }
-        return Update(snapshot: try read(instance), sentID: sentID)
+        return Update(snapshot: try read(instance), sentID: sentID, peerError: peerError)
     }
 }
 

@@ -22,8 +22,8 @@ struct ChooseChat: View {
                 }.buttonStyle(.plain)
             }
             NavigationLink(value: Route.invite(nil, target)) {
-                Label("New Chat", systemImage: "plus.circle").frame(minHeight: 50)
-            }.disabled(!directory.canAddDevices)
+                Label("New Chat", systemImage: "plus.circle")
+            }.buttonStyle(SecondaryButtonStyle()).disabled(!directory.canAddDevices)
         }.navigationTitle("Invite Devices")
     }
 }
@@ -115,8 +115,10 @@ struct ChatEditor: View {
                     Divider().padding(.leading, 52)
                 }
                 Button { nav.pairing = true } label: {
-                    Label("Pair a new device", systemImage: "plus.circle").frame(minHeight: 58)
-                }.disabled(!directory.canAddDevices)
+                    HStack {
+                        Label("Pair a new device", systemImage: "plus.circle"); Spacer(); MoreIndicator()
+                    }.frame(minHeight: 58).contentShape(Rectangle())
+                }.buttonStyle(.plain).disabled(!directory.canAddDevices)
             }
             if recipients.contains(where: { !$0.online }) {
                 Text("Offline devices will be invited when they reconnect.")

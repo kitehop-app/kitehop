@@ -168,6 +168,7 @@ final class SampleModel: ObservableObject {
                     sentID = id
                     draft = ""
                 }
+                if case .nearby = action { peerError = update.peerError }
                 if restart {
                     check = update.check
                     peerError = update.peerError

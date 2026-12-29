@@ -31,6 +31,36 @@ struct PrimaryButtonStyle: ButtonStyle {
     }
 }
 
+struct SecondaryButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var enabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        let tint: Color = configuration.role == .destructive ? .red : .hop
+        configuration.label
+            .font(.subheadline.weight(.semibold)).multilineTextAlignment(.center)
+            .foregroundStyle(enabled ? tint : .muted)
+            .padding(.horizontal, 16).padding(.vertical, 7).frame(minHeight: 44)
+            .background(tint.opacity(configuration.isPressed ? 0.2 : 0.1), in: Capsule())
+            .contentShape(Capsule())
+    }
+}
+
+struct SheetButton: View {
+    let title: LocalizedStringKey
+    let icon: String
+    let action: () -> Void
+
+    init(_ title: LocalizedStringKey, icon: String, action: @escaping () -> Void) {
+        self.title = title
+        self.icon = icon
+        self.action = action
+    }
+
+    var body: some View {
+        Button(action: action) { Label(title, systemImage: icon) }.labelStyle(.iconOnly)
+    }
+}
+
 enum MainTab: Int, CaseIterable {
     case messages, devices, settings
 

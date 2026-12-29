@@ -105,8 +105,8 @@ struct DevicesPage: View {
                 Text("This device is no longer paired.")
             } else if directory.paired.isEmpty {
                 Button { nav.pairing = true } label: {
-                    Label("Pair another device", systemImage: "plus.circle").frame(minHeight: 46)
-                }
+                    Label("Pair another device", systemImage: "plus.circle")
+                }.buttonStyle(SecondaryButtonStyle())
             } else {
                 DeviceList(title: "Paired", peers: directory.paired, directory: directory)
             }
@@ -214,13 +214,15 @@ private struct RenameDevice: View {
                 }.font(.footnote)
                 Text("This name appears only on this device. Other devices keep their own names.")
                     .font(.subheadline).foregroundStyle(Color.muted)
-                if !reset { Button("Restore original name") { text = peer.original } }
+                if !reset {
+                    Button("Restore original name") { text = peer.original }.buttonStyle(SecondaryButtonStyle())
+                }
             }
             .navigationTitle("Rename Device").navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { SheetButton("Cancel", icon: "xmark") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") {
+                    SheetButton("Save", icon: "checkmark") {
                         let input = ChatInput(name: reset ? "" : name, device: peer.id)
                         model.submit(.api(directory.primary.path + "/alias", input), returning: Receipt.self) { _ in dismiss() }
                     }.disabled(model.busy || problem != nil || name == peer.title)

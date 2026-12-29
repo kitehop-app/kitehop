@@ -36,6 +36,22 @@ struct PeerCandidates {
         applied = [address]
     }
 
+    // Nearby pairing starts with a fresh discovery snapshot. A previously
+    // entered destination is never a fallback for this gesture.
+    mutating func discover(_ nearby: [String], install: (String) throws -> Void) throws -> Bool {
+        manual = nil
+        do {
+            try refresh(nearby, install: install)
+            return true
+        } catch {
+            // A rejected batch must not leave an earlier manual target live.
+            // If clearing fails too, do not let the caller start the search.
+            try install("")
+            applied = []
+            return false
+        }
+    }
+
     mutating func refresh(_ nearby: [String], install: (String) throws -> Void) throws {
         let selected = manual.map { [$0] } ?? []
         let list = Array((selected + nearby.filter { $0 != manual }).prefix(512))

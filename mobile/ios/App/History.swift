@@ -171,7 +171,7 @@ struct HistoryPage: View {
                     VStack(spacing: 15) {
                         Image(systemName: "magnifyingglass").font(.largeTitle).foregroundStyle(Color.muted)
                         Text("No matching messages").font(.headline)
-                        if filter.active { Button("Clear filters") { filter = .init() } }
+                        if filter.active { Button("Clear filters") { filter = .init() }.buttonStyle(SecondaryButtonStyle()) }
                     }.padding(.top, 60).frame(maxWidth: .infinity)
                 } else if filter.category == .media {
                     gallery
@@ -184,7 +184,8 @@ struct HistoryPage: View {
                     }
                 }
                 if loader.batch.more && !request.chats.isEmpty && !loader.batch.removed {
-                    Button("Show more") { loader.nextPage() }.disabled(loader.loading || loader.paging)
+                    Button("Show more") { loader.nextPage() }.buttonStyle(SecondaryButtonStyle())
+                        .frame(maxWidth: .infinity).disabled(loader.loading || loader.paging)
                 }
             }.padding(.top, 14)
         }

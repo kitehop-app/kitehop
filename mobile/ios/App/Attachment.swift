@@ -208,6 +208,7 @@ struct MessageReader: View {
                         }.buttonStyle(PrimaryButtonStyle()).disabled(session.exporting || phase != .active)
                         if let exported = session.exported {
                             ShareLink(item: exported.url) { Label("Save or Share", systemImage: "square.and.arrow.up") }
+                                .buttonStyle(SecondaryButtonStyle())
                         }
                     } else if fileState?.state == "downloading" {
                         ProgressView("Downloading…")
@@ -221,10 +222,11 @@ struct MessageReader: View {
                 if let text = item.message.text, !text.isEmpty {
                     Text(verbatim: text).textSelection(.enabled)
                     Button { UIPasteboard.general.string = text } label: { Label("Copy", systemImage: "doc.on.doc") }
+                        .buttonStyle(SecondaryButtonStyle())
                 }
             }
             .navigationTitle("Message").navigationBarTitleDisplayMode(.inline)
-            .toolbar { Button("Done") { dismiss() } }
+            .toolbar { ToolbarItem(placement: .confirmationAction) { SheetButton("Done", icon: "checkmark") { dismiss() } } }
             .quickLookPreview($session.preview)
         }.operationAlert(model)
         .task(id: Refresh(active: phase == .active, revision: model.directory?.chat(item.chat.id)?.revision)) {

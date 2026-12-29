@@ -60,15 +60,15 @@ struct SearchControls: View {
                 ScrollView {
                     DatePicker("Date", selection: $date, displayedComponents: .date)
                         .datePickerStyle(.graphical).padding()
-                    Button("Any date") { filter.day = nil; calendarOpen = false }
+                    Button("Any date") { filter.day = nil; calendarOpen = false }.buttonStyle(SecondaryButtonStyle())
                 }
                 .navigationTitle("Find by Date").navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
-                        Button("Cancel") { calendarOpen = false }
+                        SheetButton("Cancel", icon: "xmark") { calendarOpen = false }
                     }
                     ToolbarItem(placement: .confirmationAction) {
-                        Button("Done") { filter.day = date; calendarOpen = false }
+                        SheetButton("Done", icon: "checkmark") { filter.day = date; calendarOpen = false }
                     }
                 }
             }.privateSurface()

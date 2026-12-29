@@ -30,8 +30,8 @@ struct BonjourAddresses {
 }
 
 // Browse and resolve on the main run loop without opening a probe connection.
-// A discovered address is only a candidate. Pairing still needs an explicit
-// selection and a separately confirmed code.
+// A discovered address is only a candidate. Only an explicit search or manual
+// connection can start pairing, and the user must still confirm the code.
 final class Bonjour: NSObject, NetServiceBrowserDelegate, NetServiceDelegate {
     private let type = "_kitehop._tcp."
     private var browser: NetServiceBrowser?

@@ -248,7 +248,7 @@ private struct Conversations: View {
             }
             if !directory.primary.grouped && directory.canAddDevices {
                 Button { nav.pairing = true } label: { Label("Add Device", systemImage: "plus.circle") }
-                    .padding(.top, 14)
+                    .buttonStyle(SecondaryButtonStyle()).padding(.top, 14)
             }
         }
     }
