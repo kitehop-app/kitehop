@@ -259,14 +259,14 @@ private struct MessageBubble: View {
     let open: () -> Void
 
     var body: some View {
-        VStack(alignment: item.mine ? .trailing : .leading, spacing: 8) {
+        VStack(alignment: item.mine ? .trailing : .leading, spacing: 0) {
             HStack(spacing: 7) {
                 if item.mine { Text(item.message.date, style: .time) }
                 Image(systemName: item.mine ? "iphone" : "desktopcomputer")
                     .foregroundStyle(item.mine ? Color.controlInk : .muted)
                 Text(verbatim: item.author).fontWeight(.semibold).lineLimit(1)
                 if !item.mine { Text(item.message.date, style: .time) }
-            }.font(.footnote).foregroundStyle(Color.muted).padding(.top, 5)
+            }.font(.footnote).foregroundStyle(Color.muted).padding(.top, 5).padding(.bottom, 8)
             if let name = item.message.file {
                 Button(action: open) {
                     if item.reservesPhotoTile {
@@ -302,8 +302,9 @@ private struct MessageBubble: View {
                 MessageText(text: text, outgoing: item.mine)
                     .padding(.horizontal, 15).padding(.vertical, 11)
                     .background(item.mine ? Color.outgoingBubble : .field, in: RoundedRectangle(cornerRadius: 19))
+                    .padding(.top, item.message.file == nil ? 0 : 8)
             }
-            MessageCopyButton(item: item)
+            MessageCopyButton(item: item, belowBubble: true)
         }
         .padding(item.mine ? .leading : .trailing, 42)
         .frame(maxWidth: .infinity, alignment: item.mine ? .trailing : .leading)

@@ -65,6 +65,7 @@ struct MessageCopyButton: View {
     let item: HistoryItem
     var file: Attachment?
     var complete: Bool?
+    var belowBubble = false
     @State private var request: ImageCopyOrder.Request?
     private var copying: Bool { request != nil }
     @State private var copied = false
@@ -96,7 +97,8 @@ struct MessageCopyButton: View {
                         .foregroundStyle(available ? Color.controlInk : .muted)
                 }
             }
-            .frame(minWidth: 44, minHeight: 44)
+            .padding(.top, belowBubble ? 7 : 0)
+            .frame(minWidth: 44, minHeight: 44, alignment: belowBubble ? .top : .center)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain).disabled(!available || copying)
