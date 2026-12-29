@@ -19,10 +19,12 @@ Run `npm ci --prefix web` and `npm run build --prefix web` from the project root
 
 ### Try a mobile sample
 
-- On macOS, run `mobile/bind.sh ios`, then `cd mobile/ios && xcodegen generate`. Open `KiteHopSample.xcodeproj` in Xcode and select the same development team and App Group for KiteHopSample and KiteHopShare.
+- For iOS 18 or iPadOS 18 and later, use a Mac and run `mobile/bind.sh ios`, then `cd mobile/ios && xcodegen generate`. Open `KiteHopSample.xcodeproj` in Xcode and select the same development team and App Group for KiteHopSample and KiteHopShare.
 - With the Android SDK and NDK installed, run `mobile/bind.sh android`, then `gradle -p mobile/android assembleDebug`. The debug APK is under `mobile/android/build/outputs/apk/debug/`.
 
 Keep KiteHop open on the same network. Run `kitehop add` on the computer, choose the history to share and select the computer on the phone. Compare the digits and send a message from each device to **All devices**.
+
+On iPhone and iPad, open a downloaded file to read a PDF, zoom in on an image or switch between a Markdown preview and its source. Other files can use Quick Look when the system supports them.
 
 On iPhone and iPad, open KiteHop once to load your chats. In another app, share one item and choose KiteHop or a suggested chat. Confirm the destination, then open KiteHop to send. iOS decides which chats appear in the suggestions row. If the chat or its members change before delivery, KiteHop will not send the item.
 
@@ -48,6 +50,8 @@ For a chat created by invitation, open its members or use the commands below. Up
 
 - **Leave and delete** (`kitehop --chat ID chat leave`) permanently removes the copy on this device. Other devices can keep chatting.
 - **Dissolve chat** (`kitehop --chat ID chat dissolve`) requires confirmation. Any active member can do it. Each device stops syncing when it receives the notice and keeps its local history and downloaded files read-only. Devices paired directly with `chat join` alone have no invitation channel for these notices.
+
+Use the copy button below a message to copy its Markdown and LaTeX, or select a passage and copy it separately. Use `$x^2$` for inline math and `$$x^2$$` for a separate equation. Code blocks stay literal. The app displays the original source for unsupported formulas and oversized messages.
 
 Open **Settings** for language and notification previews. Use search to filter by files, photos and videos, links, music or date. On desktop, select a downloaded file to preview it. Open more files in separate tabs and switch between them. Office previews focus on text and tables. Media playback depends on the system.
 
@@ -97,10 +101,12 @@ KiteHop 用来在你自己的多台设备之间互传文件、文字和图片。
 
 ### 试用手机样例
 
-- iOS 和 iPadOS 在 Mac 上先运行 `mobile/bind.sh ios`，再运行 `cd mobile/ios && xcodegen generate`。用 Xcode 打开 `KiteHopSample.xcodeproj`，为 KiteHopSample 和 KiteHopShare 选择相同的开发团队和 App Group 后在真机运行。
+- 需要 iOS 18 或 iPadOS 18 及以上版本。在 Mac 上先运行 `mobile/bind.sh ios`，再运行 `cd mobile/ios && xcodegen generate`。用 Xcode 打开 `KiteHopSample.xcodeproj`，为 KiteHopSample 和 KiteHopShare 选择相同的开发团队和 App Group 后在真机运行。
 - Android 需要 SDK 和 NDK。先运行 `mobile/bind.sh android`，再运行 `gradle -p mobile/android assembleDebug`。调试 APK 在 `mobile/android/build/outputs/apk/debug/`。
 
 手机和电脑连接同一网络，让 KiteHop 保持在前台。在电脑上运行 `kitehop add`，选择是否同步历史。手机上选择这台电脑，核对配对数字后，在「所有设备」互发一条消息。
+
+在 iPhone 或 iPad 上，点开已下载的文件即可连续翻阅 PDF、缩放图片或切换 Markdown 预览与原文。其他格式可以用系统支持的「快速查看」打开。
 
 在 iPhone 或 iPad 上先打开一次 KiteHop 加载聊天。在其他应用里分享一项内容，选择 KiteHop 或系统建议的聊天，确认目标后打开 KiteHop 发送。分享面板第一排显示哪些聊天由系统决定。如果发送前聊天或成员发生变化，KiteHop 会停止发送。
 
@@ -126,6 +132,8 @@ KiteHop 用来在你自己的多台设备之间互传文件、文字和图片。
 
 - **退出并删除**（`kitehop --chat 编号 chat leave`）永久删除此聊天在本机的副本，其他设备仍能使用。
 - **解散群聊**（`kitehop --chat 编号 chat dissolve`）需要再次确认。任一有效成员都能解散。各设备收到通知后停止同步，已收到的历史和下载完整的文件保留在本机，只能查看和另存。仅用 `chat join` 单独配对的设备没有接收这类通知的邀请通道。
+
+点消息下方的复制图标可复制含 Markdown 和 LaTeX 的原文，也可以直接选中一段文字复制。行内公式写作 `$x^2$`，独立公式写作 `$$x^2$$`。代码块保留原样。遇到不支持的公式或过长的消息，应用会显示原文。
 
 在**设置**里选择语言和通知预览。搜索时可按文件、图片与视频、链接、音乐或日期筛选。桌面端点击已下载的文件即可预览。可以打开多个文件，点击页签切换。Office 文档主要显示文字和表格，音视频播放能力取决于系统。
 
