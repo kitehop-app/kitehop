@@ -64,7 +64,7 @@ func (t *Timeouts) defaults() {
 
 // ChatHandler runs only for the lifetime of a negotiated, authenticated
 // primary session. The host is derived from that socket, not from a peer hint.
-type ChatHandler func(ctx context.Context, local, peer ID, host string, in <-chan *pb.ChatControl, send func(*pb.ChatControl) error)
+type ChatHandler func(ctx context.Context, local, peer ID, host string, departures bool, in <-chan *pb.ChatControl, send func(*pb.ChatControl) error)
 
 type Config struct {
 	// The ephemeral pairing dialer must use the capabilities of the runtime

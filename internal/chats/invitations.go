@@ -19,7 +19,7 @@ import (
 
 // Only a mutually authenticated primary session carries invitations.
 // Reconnects retry outstanding offers from the encrypted catalog.
-func (s *Server) runInvitations(ctx context.Context, local, remote node.ID, host string, in <-chan *pb.ChatControl, send func(*pb.ChatControl) error) {
+func (s *Server) runInvitations(ctx context.Context, local, remote node.ID, host string, departures bool, in <-chan *pb.ChatControl, send func(*pb.ChatControl) error) {
 	select {
 	case <-ctx.Done():
 		return
@@ -29,14 +29,23 @@ func (s *Server) runInvitations(ctx context.Context, local, remote node.ID, host
 	tick := time.NewTicker(5 * time.Second)
 	defer tick.Stop()
 	var changed <-chan struct{}
+	// One receipt per binding per connection. Missing replies are retried
+	// with invitations. A reconnect rechecks the durable state on both ends.
+	var sent map[string]string
+	if departures {
+		sent = map[string]string{}
+	}
 	round := 0
 	for ctx.Err() == nil {
 		if changed == nil {
-			notices, wake := s.notices(owner, peer)
+			notices, wake := s.notices(owner, peer, sent)
 			notices = ordered(notices, round)
 			round++
 			changed = wake
 			for _, packet := range notices {
+				if packet.Step == pb.ChatControl_LEAVE || packet.Step == pb.ChatControl_DISSOLVE {
+					sent[hex.EncodeToString(packet.Binding)] = string(packet.MemberProof)
+				}
 				if send(packet) != nil {
 					return
 				}
@@ -50,6 +59,13 @@ func (s *Server) runInvitations(ctx context.Context, local, remote node.ID, host
 		case <-tick.C:
 			changed = nil
 		case packet := <-in:
+			if packet.Step == pb.ChatControl_DEPARTED {
+				key := hex.EncodeToString(packet.Binding)
+				if sent[key] == string(packet.MemberProof) {
+					sent[key] = ""
+				}
+				continue
+			}
 			reply := s.handleInvitation(ctx, owner, peer, host, packet)
 			if reply != nil && send(reply) != nil {
 				return
@@ -72,15 +88,30 @@ func current(n *node.Node, id string) bool {
 	}
 	return false
 }
-func (s *Server) notices(owner, peer string) ([]*pb.ChatControl, <-chan struct{}) {
+func (s *Server) notices(owner, peer string, sent map[string]string) ([]*pb.ChatControl, <-chan struct{}) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var result []*pb.ChatControl
 	if s.ctx.Err() != nil || deviceString(s.primary.DeviceID()) != owner {
 		return nil, s.changed
 	}
+	// A 2.0 peer cannot receive receipts. Bound each 2.1 batch so
+	// acknowledgements and invitations keep moving after long absences.
+	if sent != nil {
+		for binding, d := range s.catalog.Departures {
+			if proof, ok := sent[binding]; ok && proof == "" {
+				continue
+			}
+			if d.Owner == owner && d.Signer == d.Local && slices.Contains(d.Targets, peer) {
+				result = append(result, d.packet(binding))
+				if len(result) == 8 {
+					break
+				}
+			}
+		}
+	}
 	for _, c := range s.catalog.Entries[1:] {
-		if c.Owner != owner {
+		if c.Dissolved || c.Owner != owner {
 			continue
 		}
 		app := s.active[c.ID].app
@@ -159,6 +190,22 @@ func (s *Server) handleInvitation(ctx context.Context, owner, peer, host string,
 	if i == 0 {
 		return nil
 	}
+	d, closed := s.catalog.Departures[deviceString(binding)]
+	if p.Step == pb.ChatControl_DISSOLVE || p.Step == pb.ChatControl_LEAVE {
+		if closed || i < 0 || s.acceptDeparture(ctx, i, owner, peer, p) {
+			return &pb.ChatControl{Step: pb.ChatControl_DEPARTED, Binding: p.Binding, Sender: p.Sender, MemberProof: p.MemberProof}
+		}
+		return nil
+	}
+	if closed {
+		// An ACCEPT may still be in flight. Release only the exact
+		// uncommitted candidate on the original authenticated connection.
+		if p.Step == pb.ChatControl_ACCEPT && d.Owner == owner && slices.Contains(d.Targets, peer) {
+			old, _ := hex.DecodeString(d.Local)
+			return &pb.ChatControl{Step: pb.ChatControl_WITHDRAWN, Binding: p.Binding, Sender: old, Port: 1, Candidate: p.Sender}
+		}
+		return nil
+	}
 	if p.Step == pb.ChatControl_OFFER {
 		if !validName(p.Name) || (p.Icon != "" && !validIcon(p.Icon)) {
 			return nil
@@ -180,7 +227,7 @@ func (s *Server) handleInvitation(ctx context.Context, owner, peer, host string,
 	c := s.catalog.Entries[i]
 	service := s.active[c.ID]
 	n := service.app.Node()
-	if sender == deviceString(n.ID()) || c.Owner != "" && c.Owner != owner {
+	if c.Dissolved || sender == deviceString(n.ID()) || c.Owner != "" && c.Owner != owner {
 		return nil
 	}
 	if c.Incoming != nil && (c.Incoming.Peer != peer || c.Incoming.Sender != sender) {

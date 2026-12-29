@@ -95,8 +95,8 @@ message Packet {
   }
 }
 
-// Only on a negotiated 2.0 primary sync connection. Never stored in a
-// shared message log or forwarded by intermediary devices.
+// Only on a negotiated primary sync connection. Invitations are direct.
+// A signed dissolution can be relayed by other members on sync 2.1.
 message ChatControl {
   enum Step {
     NONE = 0;
@@ -106,6 +106,9 @@ message ChatControl {
     READY = 4;
     ADDRESS = 5;
     WITHDRAWN = 6; // no grant is outstanding for this candidate
+    LEAVE = 7; // member_proof signs this action; no address
+    DISSOLVE = 8; // sender is the signing member
+    DEPARTED = 9; // echo the receipt on this connection only
   }
   Step step = 1;
   bytes binding = 2;

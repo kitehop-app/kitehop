@@ -54,6 +54,16 @@ func (s *Slot) path(g generation) string {
 // OpenSlot holds a stable process lock across identity changes. Leave ordinary
 // installations in place and create the encrypted index only on first use.
 func OpenSlot(ctx context.Context, dir string, keys keystore.Store) (*Slot, *Home, error) {
+	return openSlot(ctx, dir, keys, false)
+}
+
+// OpenExistingSlot opens only the selected identity of a local history. It
+// must never create a replacement home or resume a staged enrollment.
+func OpenExistingSlot(ctx context.Context, dir string, keys keystore.Store) (*Slot, *Home, error) {
+	return openSlot(ctx, dir, keys, true)
+}
+
+func openSlot(ctx context.Context, dir string, keys keystore.Store, existing bool) (*Slot, *Home, error) {
 	dir, err := DataDir(dir)
 	if err != nil {
 		return nil, nil, err
@@ -73,13 +83,13 @@ func OpenSlot(ctx context.Context, dir string, keys keystore.Store) (*Slot, *Hom
 		err = nil
 	}
 	if err == nil {
-		s.active, err = s.open(ctx, s.state.Active)
+		s.active, err = s.open(ctx, s.state.Active, existing)
 	}
 	if err != nil {
 		s.Close()
 		return nil, nil, err
 	}
-	if s.index != nil {
+	if !existing && s.index != nil {
 		_ = s.retire(ctx)
 		if s.state.Next != nil {
 			// A damaged candidate must not take down the current identity.
@@ -133,8 +143,8 @@ func (s *Slot) save(ctx context.Context, st selection) error {
 	return nil
 }
 
-func (s *Slot) open(ctx context.Context, g generation) (*Home, error) {
-	h, err := open(ctx, s.path(g), s.keys, g.Storage != "")
+func (s *Slot) open(ctx context.Context, g generation, existing bool) (*Home, error) {
+	h, err := open(ctx, s.path(g), s.keys, existing || g.Storage != "")
 	if err != nil {
 		return nil, err
 	}
@@ -221,7 +231,7 @@ func (s *Slot) Candidate(ctx context.Context) (*Home, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	h, err := s.open(ctx, g)
+	h, err := s.open(ctx, g, false)
 	if err != nil {
 		return nil, err
 	}
@@ -398,6 +408,86 @@ func (s *Slot) Archives(ctx context.Context, active *Home, visit func(Group, *st
 		}
 	}
 	return nil
+}
+
+// A crash can leave a candidate database initialized before its credential
+// references reached the slot index. Inspect only that existing database,
+// without creating a home, loading a signing key or resuming enrollment.
+func (s *Slot) reservedCredentials(g generation) (generation, error) {
+	dir := filepath.Join(s.path(g), "local")
+	if _, err := os.Lstat(filepath.Join(dir, "store.db")); errors.Is(err, os.ErrNotExist) {
+		return g, nil
+	} else if err != nil {
+		return g, err
+	}
+	ctx := context.Background()
+	db, err := store.OpenExisting(ctx, dir, s.keys)
+	if err != nil {
+		return g, err
+	}
+	g.Storage = db.StorageCredential()
+	err = db.UpdateLocal(ctx, func(tx *store.LocalTx) error {
+		st, err := readState(tx)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil // No device credential has been reserved yet.
+		}
+		g.Signing = st.Ref
+		return err
+	})
+	return g, errors.Join(err, db.Close())
+}
+
+// CredentialNames returns slot-relative names for erasure after shutdown.
+// A nil result means an interrupted reservation could not be inspected.
+// An archive need not have been opened in this process, and there may be
+// a staged identity or an interrupted credential retirement.
+func (s *Slot) CredentialNames() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var names []string
+	add := func(g generation) {
+		if g.Signing != [16]byte{} {
+			names = append(names, credential(g.Signing))
+		}
+		if g.Storage != "" {
+			names = append(names, g.Storage)
+		}
+	}
+	for _, h := range []*Home{s.active, s.candidate} {
+		if h != nil {
+			h.mu.Lock()
+			add(generation{Signing: h.state.Ref, Storage: h.db.StorageCredential()})
+			if h.state.Retire != nil {
+				names = append(names, credential(*h.state.Retire))
+			}
+			h.mu.Unlock()
+		}
+	}
+	if s.index != nil {
+		names = append(names, s.index.StorageCredential())
+		add(s.state.Active)
+		for _, g := range s.state.History {
+			// Archive signing keys have already been retired. Any
+			// unfinished deletion is also recorded in Retire.
+			add(generation{Storage: g.Storage})
+		}
+		if next := s.state.Next; next != nil {
+			g := *next
+			if g.Storage == "" {
+				var err error
+				g, err = s.reservedCredentials(g)
+				if err != nil {
+					return nil
+				}
+			}
+			add(g)
+		}
+		if s.state.Retire != nil {
+			add(*s.state.Retire)
+		}
+	}
+	slices.Sort(names)
+	return slices.Compact(names)
 }
 
 // Close is called after closing the active Home.

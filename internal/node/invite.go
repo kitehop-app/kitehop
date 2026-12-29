@@ -2,6 +2,8 @@ package node
 
 import (
 	"context"
+	"net"
+
 	"github.com/kitehop-app/kitehop/internal/home"
 	"github.com/kitehop-app/kitehop/internal/link"
 	"github.com/kitehop-app/kitehop/internal/record"
@@ -47,6 +49,9 @@ func (n *Node) AcceptGrant(ctx context.Context, source ID, g home.Group, addr st
 func (n *Node) SignAssociation(primaryChat, chat, primary, member ID) ([]byte, error) {
 	n.mu.RLock()
 	defer n.mu.RUnlock()
+	if n.network.Err() != nil {
+		return nil, home.ErrState
+	}
 	k := n.h.Key()
 	g, ok := n.h.Group()
 	if !ok && k != nil && k.ID() == member && primary != member {
@@ -62,11 +67,25 @@ func (n *Node) SignAssociation(primaryChat, chat, primary, member ID) ([]byte, e
 	return k.SignAssociation(primaryChat, chat, primary, member)
 }
 
+func (n *Node) SignDeparture(binding ID, dissolve bool) ([]byte, error) {
+	n.mu.RLock()
+	defer n.mu.RUnlock()
+	if n.network.Err() != nil {
+		return nil, net.ErrClosed
+	}
+	k := n.h.Key()
+	g, ok := n.h.Group()
+	if k == nil || !ok || record.PairContext(g.ID, g.RootID) != binding {
+		return nil, wire.Membership
+	}
+	return k.SignDeparture(binding, dissolve)
+}
+
 func (n *Node) VerifyAssociation(id, hash ID, sig []byte) bool {
-	r, err := n.acquire(context.Background())
+	r, err := n.acquireRead(context.Background())
 	if err != nil {
 		return false
 	}
-	defer r.wg.Done()
+	defer r.readers.Done()
 	return r.links.Members().Current[id] && record.VerifyAssociation(r.links.AuthorKey(id), hash, sig)
 }

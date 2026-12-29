@@ -3,8 +3,10 @@ package home
 import (
 	"context"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -248,6 +250,9 @@ func TestSlotInterruptedReservation(t *testing.T) {
 			if err == nil || signing == "" || !s.HasCandidate() || s.RejoinPending() || s.state.Next.Storage != "" {
 				t.Fatalf("interrupted initialization reported pending: %v", err)
 			}
+			if !slices.Equal(s.CredentialNames(), slices.Sorted(maps.Keys(keys.values))) {
+				t.Fatal("missing credentials from interrupted reservation")
+			}
 			if failure == "cancel creation" && !errors.Is(err, context.Canceled) {
 				t.Fatal(err)
 			}
@@ -306,6 +311,9 @@ func TestInvalidCandidateRetiresWithoutRotation(t *testing.T) {
 	if _, waiting := next.Pending(); waiting || s.state.Retire == nil || *s.state.Retire != discard {
 		t.Fatal("lost durable retirement")
 	}
+	if !slices.Equal(s.CredentialNames(), slices.Sorted(maps.Keys(keys.values))) {
+		t.Fatal("lost discarded candidate credentials while retirement was blocked")
+	}
 	keys.blockDelete = ""
 	fresh := stage(t, s, h)
 	if fresh.state.Ref == discard.Signing || keys.values[credential(discard.Signing)] != nil || keys.values[discard.Storage] != nil {
@@ -361,5 +369,41 @@ func TestSuccessiveArchives(t *testing.T) {
 	}))
 	if count != 2 || s.RejoinPending() {
 		t.Fatal("expected two archives and no pending admission")
+	}
+}
+
+func TestLocalHistoryCredentialNames(t *testing.T) {
+	for _, pending := range []bool{false, true} {
+		ctx := t.Context()
+		s, active, keys := createSlot(t)
+		candidate := stage(t, s, active)
+		if !pending {
+			finish(t, active, candidate)
+			keys.blockDelete = credential(active.state.Ref)
+			checkSlot(t, s.Commit(ctx, active, candidate))
+			checkSlot(t, active.Close())
+			active = candidate
+		}
+		want := slices.Sorted(maps.Keys(keys.values))
+		checkSlot(t, active.Close())
+		checkSlot(t, s.Close())
+		keys.blockDelete = ""
+		local, h, err := OpenExistingSlot(ctx, s.dir, keys)
+		checkSlot(t, err)
+		if local.Existing() != nil || !slices.Equal(want, slices.Sorted(maps.Keys(keys.values))) {
+			t.Fatal("local history resumed a staged enrollment or changed credentials")
+		}
+		if !slices.Equal(want, local.CredentialNames()) {
+			t.Fatal("incomplete credential references after restart")
+		}
+		checkSlot(t, h.Close())
+		checkSlot(t, local.Close())
+	}
+}
+
+func TestLocalHistoryDoesNotInitializeMissingDatabase(t *testing.T) {
+	keys := &slotKeys{values: make(map[string][]byte)}
+	if _, _, err := OpenExistingSlot(t.Context(), t.TempDir(), keys); !errors.Is(err, os.ErrNotExist) || len(keys.values) != 0 {
+		t.Fatal("created replacement credentials or database", err)
 	}
 }

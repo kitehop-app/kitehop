@@ -19,6 +19,8 @@ import (
 )
 
 type Chat struct {
+	Dissolved      bool         `json:"dissolved"`
+	CanDissolve    bool         `json:"can_dissolve"`
 	Revision       uint64       `json:"revision,omitempty"`
 	Incoming       bool         `json:"incoming,omitempty"`
 	Icon           string       `json:"icon,omitempty"`
@@ -38,13 +40,22 @@ type List struct {
 	Chats []Chat `json:"chats"`
 }
 
+type access uint8
+
+const (
+	active   access = iota
+	freezing        // readers continue while the dissolution commits
+	readOnly
+	erasing
+)
+
 type service struct {
 	proofs    links
 	addresses map[string]string
 	app       *api.Server
 	keys      *keyspace
 	writes    int
-	retiring  bool
+	access    access
 }
 
 type Server struct {
@@ -58,6 +69,7 @@ type Server struct {
 	db      *store.Store
 	primary *api.Server
 
+	released  *node.Node // protected by edit, until pending cleanup succeeds
 	closeOnce sync.Once
 	closeErr  error
 	adding    sync.Mutex
@@ -131,7 +143,7 @@ func (s *Server) start() error {
 	for i, c := range s.catalog.Entries {
 		service := &service{app: s.primary}
 		if i != 0 {
-			service, err = s.open(c.ID, namespace(s.cfg.Keys, c.ID), false)
+			service, err = s.open(c.ID, namespace(s.cfg.Keys, c.ID), false, c.Dissolved)
 			if err != nil {
 				return err
 			}
@@ -215,8 +227,9 @@ func (s *Server) Close() error {
 	return s.closeErr
 }
 
-func (s *Server) open(id string, keys *keyspace, create bool) (*service, error) {
+func (s *Server) open(id string, keys *keyspace, create, localOnly bool) (*service, error) {
 	cfg := s.cfg
+	cfg.LocalOnly = localOnly
 	cfg.Dir = filepath.Join(s.dir, id)
 	cfg.Manual = nil
 	host := ""
@@ -248,14 +261,21 @@ func (s *Server) open(id string, keys *keyspace, create bool) (*service, error) 
 	if err != nil {
 		return nil, err
 	}
-	return &service{app: app, keys: keys}, nil
+	svc := &service{app: app, keys: keys}
+	if localOnly {
+		svc.access = readOnly
+	}
+	return svc, nil
 }
 
 func (s *Server) describe(c location) Chat {
 	app := s.active[c.ID].app
 	device := app.DeviceID()
 	_, grouped, pending := app.PairContext()
-	result := Chat{Incoming: c.Incoming != nil, ID: c.ID, Name: c.Name, Icon: c.Icon, Primary: app == s.primary, Device: hex.EncodeToString(device[:]), Grouped: grouped, Pending: pending}
+	result := Chat{Dissolved: c.Dissolved, Incoming: c.Incoming != nil, ID: c.ID, Name: c.Name, Icon: c.Icon, Primary: app == s.primary, Device: hex.EncodeToString(device[:]), Grouped: grouped, Pending: pending}
+	if !result.Primary && grouped && !c.Dissolved && c.Incoming == nil && !pending {
+		result.CanDissolve = s.canDissolve(c, app.Node())
+	}
 	if owner := deviceString(s.primary.DeviceID()); app != s.primary && c.Owner == owner {
 		devices := app.Node().Devices()
 		if len(c.Invites) != 0 {
@@ -302,7 +322,7 @@ func (s *Server) create(ctx context.Context, c location, join bool) (Chat, error
 		names := append(slices.Clone(s.catalog.Retire.Names), name)
 		return s.stage(ctx, &discard{ID: c.ID, Names: names})
 	}
-	chat, err := s.open(c.ID, keys, true)
+	chat, err := s.open(c.ID, keys, true, false)
 	if err == nil && !join {
 		// A local alias must never become the public name of a new signing identity.
 		var name string
@@ -322,7 +342,9 @@ func (s *Server) create(ctx context.Context, c location, join bool) (Chat, error
 	keys.beforeSet = nil
 	keys.mu.Unlock()
 	// Publish the new ID and clear the rollback record in one commit.
-	next := catalog{Entries: append(slices.Clone(s.catalog.Entries), c)}
+	next := s.catalog
+	next.Entries = append(slices.Clone(s.catalog.Entries), c)
+	next.Retire = nil
 	if err == nil {
 		err = s.save(ctx, next)
 	}
@@ -359,28 +381,34 @@ func (s *Server) update(ctx context.Context, i int, entry location) (Chat, error
 
 func (s *Server) drop(ctx context.Context, i int) (api.Result, string) {
 	id := s.catalog.Entries[i].ID
-	s.mu.Lock()
 	chat := s.active[id]
-	if chat.writes != 0 {
-		s.mu.Unlock()
+	restore := s.beginRetire(chat, erasing)
+	if restore == nil {
 		return api.Result{}, "busy"
 	}
-	chat.retiring = true
-	s.mu.Unlock()
-	defer func() {
-		s.mu.Lock()
-		chat.retiring = false
-		s.mu.Unlock()
-	}()
+	defer restore()
 	if _, grouped, pending := chat.app.PairContext(); i == 0 || grouped || pending {
 		return api.Result{}, "grouped"
 	}
 	if err := s.finishCleanup(ctx); err != nil {
 		return api.Result{}, "storage"
 	}
-	next := catalog{
-		Entries: slices.Delete(slices.Clone(s.catalog.Entries), i, i+1),
-		Retire:  chat.keys.discard(id),
+	return s.erase(ctx, i, s.catalog)
+}
+
+func (s *Server) erase(ctx context.Context, i int, next catalog) (api.Result, string) {
+	id := next.Entries[i].ID
+	chat := s.active[id]
+	next.Entries = slices.Delete(slices.Clone(next.Entries), i, i+1)
+	next.Retire = chat.keys.discard(id)
+	names := chat.app.Node().CredentialNames()
+	if names == nil {
+		return api.Result{}, "storage"
+	}
+	for _, k := range names {
+		if !slices.Contains(next.Retire.Names, k) {
+			next.Retire.Names = append(next.Retire.Names, k)
+		}
 	}
 	if err := s.save(ctx, next); err != nil {
 		return api.Result{}, "storage"
@@ -391,6 +419,7 @@ func (s *Server) drop(ctx context.Context, i int) (api.Result, string) {
 	s.notify("chats", nil)
 	s.mu.Unlock()
 	err := chat.app.Close()
+	s.released = chat.app.Node()
 	if err == nil {
 		err = s.finishCleanup(s.ctx)
 	}

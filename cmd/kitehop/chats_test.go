@@ -25,6 +25,8 @@ func TestChatSelection(t *testing.T) {
 		{"chat", "join", "work", "one", "two"}, {"chat", "join", "work", "  "},
 		{"chat", "create", "--help"}, {"chat", "create", "-h"}, {"chat", "join", "--help"}, {"chat", "join", "--name", "work"},
 		{"--chat", "12345678", "chat", "rename", "--help"},
+		{"chat", "leave"}, {"chat", "dissolve"}, {"--chat", "12345678", "chat", "leave", "--"},
+		{"--chat", "12345678", "chat", "dissolve", "-y"}, {"--chat", "12345678", "chat", "leave", "other"},
 	} {
 		if _, ok := parse(args); ok {
 			t.Fatalf("accepted %q", args)
@@ -186,6 +188,68 @@ func testChats(t *testing.T, bin string) {
 	show.expect(t, "kitehop --chat "+candidate.ID+" add")
 	b.call(t, "", "--chat", candidate.ID, "chat", "discard")
 	ids(b, 2)
+}
+
+func testChatDepartures(t *testing.T, bin string) {
+	c := newComputer(t, bin)
+	cn := c
+	cn.env = append(cn.env, "LC_ALL=zh_CN.UTF-8")
+	primary := strings.Fields(c.call(t, "", "chats"))[0]
+	for _, op := range []string{"leave", "dissolve"} {
+		if _, err := c.exec("y\n", "--chat", primary, "chat", op); err == nil || !strings.Contains(err.Error(), "default chat") {
+			t.Fatalf("allowed %s on the default chat: %v", op, err)
+		}
+	}
+	// Identical names must never substitute for the explicit resolved ID.
+	create := func(text string) string {
+		t.Helper()
+		id := strings.Fields(c.call(t, "", "chat", "create", "Office"))[0]
+		c.call(t, "", "--chat", id, "send", text)
+		return id
+	}
+	one, two := create("keep this"), create("remove this")
+	for _, tc := range []struct{ op, in, effect string }{
+		{"leave", "n\n", "Other devices keep the chat"},
+		{"dissolve", "", "for all devices"},
+		{"dissolve", "invalid\n", "read-only"},
+	} {
+		if _, err := c.exec(tc.in, "--chat", one, "chat", tc.op); err == nil ||
+			!strings.Contains(err.Error(), tc.effect) || !strings.Contains(err.Error(), one) || !strings.Contains(err.Error(), "Canceled") {
+			t.Fatalf("missing confirmation for %s: %v", tc.op, err)
+		}
+	}
+	if c.call(t, "", "--chat", one, "copy") != "keep this" || strings.Contains(c.call(t, "", "chats"), "dissolved") {
+		t.Fatal("cancellation changed local history")
+	}
+	confirm := cn.start(t, "--chat", one, "chat", "dissolve")
+	confirm.expect(t, "所有设备")
+	confirm.expect(t, "只能查看")
+	confirm.enter(t, "y")
+	confirm.wait(t, 0)
+	c.call(t, "", "stop")
+	if !strings.Contains(c.call(t, "", "chats"), "dissolved") || !strings.Contains(cn.call(t, "", "--chat", one), "本机只读") {
+		t.Fatal("missing dissolved chat state after restart")
+	}
+	if !strings.Contains(c.call(t, "", "--chat", one, "log", "-f"), "keep this") {
+		t.Fatal("missing local history")
+	}
+	if _, err := c.exec("", "--chat", one, "chat", "rename", "Home"); err == nil || !strings.Contains(err.Error(), "read-only") {
+		t.Fatal("missing service read-only error", err)
+	}
+	if _, err := cn.exec("", "--chat", one, "send", "blocked"); err == nil || !strings.Contains(err.Error(), "已解散") {
+		t.Fatal("missing localized read-only error", err)
+	}
+	c.call(t, "y\n", "--chat", two, "chat", "leave")
+	if strings.Contains(c.call(t, "", "chats"), two) || c.call(t, "", "--chat", one, "copy") != "keep this" {
+		t.Fatal("leaving one chat affected the other")
+	}
+	erase := c.start(t, "--chat", one, "chat", "leave")
+	erase.expect(t, "read-only history and files")
+	erase.enter(t, "y")
+	erase.wait(t, 0)
+	if got := c.call(t, "", "chats"); !strings.Contains(got, primary) || strings.Contains(got, one) || strings.Contains(got, two) {
+		t.Fatal("wrong chat removed")
+	}
 }
 
 func testImplicitChat(t *testing.T, bin string) {

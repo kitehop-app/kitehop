@@ -203,6 +203,11 @@ func TestManualFetchAndInterruptedSave(t *testing.T) {
 	if err := c.file(t.Context(), save, st); err != problem("unavailable") {
 		t.Fatalf("saved partial file: %v", err)
 	}
+	local := save
+	local.dissolved = true
+	if err := c.file(t.Context(), local, st); err != problem("local_file_missing") || strings.Contains(err.Error(), "fetch") || fetched {
+		t.Fatalf("offered a download for a dissolved chat: %v", err)
+	}
 	if err := c.file(t.Context(), command{name: "fetch", arg: short(file.ID)}, st); err != nil || !fetched {
 		t.Fatalf("fetch: %v", err)
 	}

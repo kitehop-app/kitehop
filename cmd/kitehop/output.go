@@ -55,6 +55,9 @@ func usage(w io.Writer) {
        kitehop --chat ID [COMMAND]    Select a chat when you have more than one
        kitehop --chat ID chat rename NAME
        kitehop --chat ID chat discard Remove an empty, unpaired chat
+       kitehop --chat ID chat leave   Leave and delete the local copy
+       kitehop --chat ID chat dissolve
+                                      End the chat for all devices and keep local history
        kitehop run | stop | version`, `用法：kitehop                       查看状态，也可通过管道发送文字
       kitehop add [--history all|new] 连接其他设备
       kitehop join [地址[:端口]]     在新设备上连接
@@ -78,6 +81,9 @@ func usage(w io.Writer) {
       kitehop --chat 编号 [命令]      有多个对话时指定一个
       kitehop --chat 编号 chat rename 名称
       kitehop --chat 编号 chat discard 移除空的未配对对话
+      kitehop --chat 编号 chat leave   退出并删除本机副本
+      kitehop --chat 编号 chat dissolve
+                                     解散对话，各设备保留本机只读历史
       kitehop run | stop | version`))
 }
 
@@ -105,7 +111,7 @@ func hint() {
 	fmt.Fprintln(os.Stderr, tr("No other device found. Check your firewall and Local Network permission on macOS, or try kitehop connect HOST:PORT.", "还没找到其他设备。请检查防火墙和 macOS 的“本地网络”权限，或试试 kitehop connect 地址:端口。"))
 }
 
-func (c *client) status(st api.Status, onlyDevices bool, name string) {
+func (c *client) status(st api.Status, onlyDevices bool, name string, dissolved bool) {
 	if name == "" {
 		name = tr("My devices", "我的设备")
 	}
@@ -122,6 +128,9 @@ func (c *client) status(st api.Status, onlyDevices bool, name string) {
 		return
 	}
 	if !onlyDevices {
+		if dissolved {
+			name += " · " + localHistoryLabel()
+		}
 		fmt.Printf("%s · %s\n", safe(name), safe(st.Name))
 	}
 	for _, d := range st.Devices {
@@ -138,6 +147,9 @@ func (c *client) status(st api.Status, onlyDevices bool, name string) {
 			state += tr(" · this device", " · 本机")
 		}
 		fmt.Printf("%s  %s  %s\n", short(d.ID), safe(d.Name), state)
+	}
+	if dissolved {
+		return
 	}
 	if st.Removed {
 		fmt.Fprintln(os.Stderr, removedHint(st))
@@ -164,6 +176,16 @@ func (code problem) Error() string {
 		text = tr("Chat not found. Check the ID in kitehop chats.", "找不到此对话，请用 kitehop chats 核对编号。")
 	case "chat_name":
 		text = tr("Use a nonempty chat name up to 128 UTF-8 bytes without control characters.", "对话名称不能为空，最多 128 个 UTF-8 字节，不能包含控制字符。")
+	case "chat_default":
+		text = tr("You can't leave or dissolve the default chat.", "不能退出或解散默认对话。")
+	case "chat_inactive":
+		text = tr("This chat is not paired yet. Finish pairing first, or use chat discard for an empty chat.", "此对话尚未配对完成。请先完成配对，空对话可用 chat discard 移除。")
+	case "chat_forbidden":
+		text = tr("Dissolving a chat requires active membership and a paired route to the other devices.", "需为当前成员，并能通过已配对设备通知其他成员，才可解散对话。")
+	case "chat_changed":
+		text = tr("This chat is busy or has changed. Check kitehop chats before trying again.", "此对话正忙或已发生变化。请用 kitehop chats 核对后再试。")
+	case "read_only":
+		text = tr("This chat was dissolved. Its history is read-only on this computer.", "此对话已解散，历史记录仅可在本机查看。")
 	case "chat_discard":
 		text = tr("Only an empty, unpaired chat without a pending result can be discarded. The default chat stays on this computer.", "只能移除尚未配对且没有待确认结果的空对话。本机默认对话会保留。")
 	case "chat_join":
@@ -216,6 +238,8 @@ func (code problem) Error() string {
 		text = tr("The destination already exists. Choose a new path.", "目标已存在，请换一个保存路径。")
 	case "file_space":
 		text = tr("Free up disk space and try again.", "磁盘空间不足，请腾出空间后重试。")
+	case "local_file_missing":
+		text = tr("There is no complete copy on this computer. Downloads stopped when the chat was dissolved.", "本机没有此文件的完整副本。对话已解散，无法再下载。")
 	case "unavailable":
 		text = tr("File not ready. Run kitehop fetch ID and keep a device with the file online, then try saving again.", "文件尚未就绪。请运行 kitehop fetch 编号，保持有该文件的设备在线，稍后再保存。")
 	case "empty":

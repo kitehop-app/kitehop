@@ -13,6 +13,7 @@ type Purpose string
 
 const (
 	Sync          Purpose = "kitehop/1.0/sync"
+	SyncDeparture Purpose = "kitehop/2.1/sync"
 	SyncChats     Purpose = "kitehop/2.0/sync"
 	PairHistory   Purpose = "kitehop/2.0/pair"
 	FileHistory   Purpose = "kitehop/2.0/file"
@@ -36,7 +37,7 @@ func (k Purpose) Base() Purpose {
 	if k == PairHistory {
 		return Pair
 	}
-	if k == SyncRelay || k == SyncClipboard || k == SyncChats {
+	if k == SyncRelay || k == SyncClipboard || k == SyncChats || k == SyncDeparture {
 		return Sync
 	}
 	return k
@@ -48,7 +49,7 @@ func (k Purpose) Valid() bool {
 }
 func (k Purpose) Grouped() bool { return k.Base() == Sync || k.Base() == File }
 func (k Purpose) ScopedHistory() bool {
-	return k == PairHistory || k == SyncChats || k == FileHistory || k == ResultHistory
+	return k == PairHistory || k == SyncDeparture || k == SyncChats || k == FileHistory || k == ResultHistory
 }
 
 func Parse(k Purpose, data []byte) (*pb.Packet, error) {
@@ -86,7 +87,14 @@ func Validate(k Purpose, p *pb.Packet) error {
 		return Protocol
 	}
 	if c := p.GetChat(); c != nil {
-		if k != SyncChats || c.Step < pb.ChatControl_OFFER || c.Step > pb.ChatControl_WITHDRAWN || len(c.Binding) != 32 || len(c.Sender) != 32 || c.Port == 0 || c.Port > 65535 {
+		if c.Step >= pb.ChatControl_LEAVE && c.Step <= pb.ChatControl_DEPARTED {
+			if k != SyncDeparture || len(c.Binding) != 32 || len(c.Sender) != 32 || len(c.MemberProof) < 8 || len(c.MemberProof) > 72 ||
+				c.Port != 0 || c.Name != "" || c.Icon != "" || len(c.Spki)+len(c.Group)+len(c.Root)+len(c.Records)+len(c.Links)+len(c.Candidate) != 0 {
+				return Protocol
+			}
+			return nil
+		}
+		if (k != SyncChats && k != SyncDeparture) || c.Step < pb.ChatControl_OFFER || c.Step > pb.ChatControl_WITHDRAWN || len(c.Binding) != 32 || len(c.Sender) != 32 || c.Port == 0 || c.Port > 65535 {
 			return Protocol
 		}
 		if len(c.Name) > 255 || len(c.Icon) > 32 || len(c.Spki) > 256 || len(c.Records) > MaxDeviceRecords || proto.Size(c) > 1<<20 {
@@ -131,7 +139,7 @@ func Validate(k Purpose, p *pb.Packet) error {
 		}
 		return nil
 	}
-	if k == SyncChats {
+	if k == SyncChats || k == SyncDeparture {
 		k = SyncClipboard
 	}
 	if clip, ok := p.GetBody().(*pb.Packet_Clipboard); ok {

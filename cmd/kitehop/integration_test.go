@@ -541,6 +541,7 @@ func TestCLI(t *testing.T) {
 	t.Run("rejoin", func(t *testing.T) { testRejoin(t, bin) })
 	t.Run("pending rejoin", func(t *testing.T) { testPendingRejoin(t, bin) })
 	t.Run("chats", func(t *testing.T) { testChats(t, bin) })
+	t.Run("chat departures", func(t *testing.T) { testChatDepartures(t, bin) })
 	t.Run("implicit chat", func(t *testing.T) { testImplicitChat(t, bin) })
 }
 

@@ -22,13 +22,15 @@ func parseChat(cmd command, args []string) (command, bool) {
 		return cmd, false
 	}
 	cmd.op, args = args[0], args[1:]
-	literal := cmd.op != "discard" && len(args) > 0 && args[0] == "--"
+	switch cmd.op {
+	case "discard", "leave", "dissolve":
+		return cmd, cmd.chat != "" && len(args) == 0
+	}
+	literal := len(args) > 0 && args[0] == "--"
 	if literal {
 		args = args[1:]
 	}
 	switch cmd.op {
-	case "discard":
-		return cmd, cmd.chat != "" && len(args) == 0
 	case "rename":
 		if cmd.chat == "" {
 			return cmd, false
@@ -107,6 +109,10 @@ func selectChat(all []chats.Chat, prefix string) (chats.Chat, error) {
 	return selected, nil
 }
 
+func localHistoryLabel() string {
+	return tr("dissolved · read-only on this computer", "已解散 · 本机只读")
+}
+
 func showChat(chat chats.Chat) error {
 	name := chat.Name
 	if name == "" {
@@ -114,6 +120,8 @@ func showChat(chat chats.Chat) error {
 	}
 	state := tr("set up", "已设置")
 	switch {
+	case chat.Dissolved:
+		state = localHistoryLabel()
 	case chat.Pending:
 		state = tr("pairing pending", "配对待确认")
 	case !chat.Grouped:
@@ -142,6 +150,9 @@ func (c *client) chatStatus(ctx context.Context, chat chats.Chat) (api.Status, e
 }
 
 func (c *client) editChat(ctx context.Context, cmd command, chat chats.Chat) error {
+	if cmd.op == "leave" || cmd.op == "dissolve" {
+		return c.depart(ctx, chat, cmd.op == "dissolve")
+	}
 	if cmd.op == "discard" {
 		if chat.Primary || chat.Grouped || chat.Pending {
 			return problem("chat_discard")
@@ -160,6 +171,64 @@ func (c *client) editChat(ctx context.Context, cmd command, chat chats.Chat) err
 		return problem("service")
 	}
 	return showChat(updated)
+}
+
+func (c *client) depart(ctx context.Context, chat chats.Chat, dissolve bool) error {
+	if !c.explicit || c.chat != chat.ID || !validChat(chat) {
+		return problem("chat_required")
+	}
+	if chat.Primary {
+		return problem("chat_default")
+	}
+	if chat.Pending || chat.Incoming || !chat.Grouped {
+		return problem("chat_inactive")
+	}
+	path := "/leave"
+	prompt := tr("Leave “%s” (%s)? This permanently deletes the chat history and files on this computer. Other devices keep the chat. [y/n] ",
+		"退出「%s」（%s）？本机的对话记录和文件将永久删除，其他设备仍可继续使用此对话。[y/n] ")
+	done := tr("Left the chat and deleted the local copy.", "已退出对话并删除本机副本。")
+	switch {
+	case dissolve && chat.Dissolved:
+		return problem("read_only")
+	case dissolve && !chat.CanDissolve:
+		return problem("chat_forbidden")
+	case dissolve:
+		path = "/dissolve"
+		prompt = tr("Dissolve “%s” (%s) for all devices? Sync will stop. Each device will keep its existing history locally, read-only. This cannot be undone. [y/n] ",
+			"为所有设备解散「%s」（%s）？同步将停止，已有历史仅在各自设备上保留，只能查看。此操作无法撤销。[y/n] ")
+		done = tr("Chat dissolved. Local history is now read-only.", "对话已解散，本机历史仅供查看。")
+	case chat.Dissolved:
+		prompt = tr("Permanently delete the read-only history and files for “%s” (%s) from this computer? Copies on other devices won't change. [y/n] ",
+			"永久删除「%s」（%s）在本机的只读历史和文件？其他设备上的副本不受影响。[y/n] ")
+		done = tr("Local history deleted.", "已删除本机历史。")
+	}
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case answer := <-ask(fmt.Sprintf(prompt, safe(chat.Name), chat.ID), false):
+		if answer != "y" {
+			return problem("cancel")
+		}
+	}
+	// The selection is already resolved. Bind confirmation to the same
+	// local device even if it re-pairs while the prompt is open.
+	var result api.Result
+	err := c.json(ctx, "POST", path, map[string]string{"device": chat.Device}, &result)
+	switch err {
+	case problem("forbidden"):
+		return problem("chat_forbidden")
+	case problem("busy"), problem("expired"):
+		return problem("chat_changed")
+	case nil:
+		if result.Cleanup {
+			fmt.Fprintln(os.Stderr, tr("Chat removed. Local data cleanup is still pending.", "对话已移除，本机数据尚未清理完毕。"))
+		} else {
+			notice(done)
+		}
+		return nil
+	default:
+		return chatError(err)
+	}
 }
 
 func chatError(err error) error {
