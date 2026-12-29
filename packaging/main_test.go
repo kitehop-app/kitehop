@@ -174,11 +174,7 @@ func TestInstallerLayout(t *testing.T) {
 					t.Fatalf("bad upgrade receipt %q", receipt)
 				}
 				ico := read(t, filepath.Join(root, "KiteHop.ico"))
-				if binary.LittleEndian.Uint32(ico[18:]) != 22 || int(binary.LittleEndian.Uint32(ico[14:])) != len(ico)-22 {
-					t.Fatal("invalid icon offsets")
-				}
-				_, err := png.DecodeConfig(bytes.NewReader(ico[22:]))
-				must(t, err)
+				checkWindowsIcon(t, ico)
 			case "linux":
 				bin = filepath.Join(root, "usr", "lib", "kitehop")
 				dist = bin

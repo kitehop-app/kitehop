@@ -19,6 +19,7 @@ import (
 	"github.com/kitehop-app/kitehop/internal/browser"
 	"github.com/kitehop-app/kitehop/internal/clipboard"
 	"github.com/kitehop-app/kitehop/internal/home"
+	"github.com/kitehop-app/kitehop/packaging/icons"
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
 )
@@ -106,6 +107,7 @@ func run(assets string, smoke bool) error {
 	}
 	options := application.Options{
 		Name:    "KiteHop",
+		Icon:    icons.App,
 		Mac:     application.MacOptions{ApplicationShouldTerminateAfterLastWindowClosed: false},
 		Windows: application.WindowsOptions{DisableQuitOnLastWindowClosed: true},
 		Linux:   application.LinuxOptions{DisableQuitOnLastWindowClosed: true},

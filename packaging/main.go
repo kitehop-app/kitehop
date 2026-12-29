@@ -23,6 +23,8 @@ type options struct {
 
 func main() {
 	var opts options
+	iconDir := flag.String("windows-icon-dir", "", "create a Windows icon resource in a new directory using LLVM")
+	arch := flag.String("arch", "", "architecture for -windows-icon-dir (amd64 or arm64)")
 	flag.StringVar(&opts.bin, "bin", "", "directory with the production kitehop and kitehop-desktop binaries")
 	flag.StringVar(&opts.assets, "assets", "web/dist", "Vite production output")
 	flag.StringVar(&opts.license, "license", "LICENSE", "product license file")
@@ -30,11 +32,17 @@ func main() {
 	flag.StringVar(&opts.out, "out", "", "directory for the new installer")
 	flag.BoolVar(&opts.stageOnly, "stage-only", false, "write the isolated installer layout without running native tools")
 	flag.Parse()
-	if flag.NArg() != 0 {
+	if flag.NArg() != 0 || (*arch != "" && *iconDir == "") || (*iconDir != "" && (flag.NFlag() != 2 || *arch == "")) {
 		flag.Usage()
 		os.Exit(2)
 	}
-	path, err := assemble(opts)
+	var path string
+	var err error
+	if *iconDir != "" {
+		path, err = windowsIconResource(*iconDir, *arch)
+	} else {
+		path, err = assemble(opts)
+	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "packaging:", err)
 		os.Exit(1)

@@ -5,6 +5,7 @@ import (
 	"runtime"
 	"sync/atomic"
 
+	"github.com/kitehop-app/kitehop/packaging/icons"
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
@@ -76,14 +77,14 @@ func (w *shell) menu(ctx context.Context, packaged bool) (func(), func()) {
 
 	label(menu.Add(""), "Open KiteHop", "打开 KiteHop").OnClick(func(*application.Context) { w.show() })
 	if runtime.GOOS == "darwin" {
-		tray.SetTemplateIcon(kiteIcon(trayTemplate))
+		tray.SetTemplateIcon(icons.Template)
 		bar := app.NewMenu()
 		bar.AddRole(application.AppMenu)
 		bar.AddRole(application.EditMenu)
 		bar.AddRole(application.WindowMenu)
 		app.Menu.SetApplicationMenu(bar)
 	} else {
-		tray.SetIcon(kiteIcon(trayLight)).SetDarkModeIcon(kiteIcon(trayDark))
+		tray.SetIcon(icons.Tray)
 		if runtime.GOOS == "windows" {
 			tray.OnClick(w.show)
 		}
