@@ -149,5 +149,11 @@ export function useImageMenu({lookup,notify,save,remove,busy}:Options){
     {remove&&<><div role="separator"/>
       <button role="menuitem" tabIndex={-1} aria-disabled={busy} className="danger" onClick={()=>choose('delete')}><Icon name="trash" size={16}/>{t('Delete','删除')}</button></>}
   </div>,document.body)
-  return {events,menu}
+  function copyFrom(id:string,origin:HTMLElement){
+    const file=lookup(id)
+    if(!file||format(file.name)!=='image')return
+    const entry={id,device:file.device,origin,x:0,y:0}
+    if(valid(entry))void copy(entry,file)
+  }
+  return {events,menu,copyFrom,copying:!!copying}
 }

@@ -1,16 +1,28 @@
-import {useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore} from 'react'
+import {lazy, memo, Suspense, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore} from 'react'
 import {useVirtualizer} from '@tanstack/react-virtual'
 import {useImageMenu} from './imageMenu'
 import {Screen} from './Screen'
 import {chatName,useChats} from './chats'
 import {useAPI, useLifetime} from './live'
-import {holderNames, type Status, type Message} from './api'
+import {fileName,holderNames, type Status, type Message} from './api'
 import type {FileReport} from './feed'
 import {Modal} from './dialog'
-import {albumRows,nearby,attachmentView,hasFilters,matchesSearch,type Search} from './formats'
+import {albumRows,nearby,attachmentView,format,hasFilters,matchesSearch,type Search} from './formats'
+import './formatting.css'
 import {FileCard, FileLabel, fileError, Thumbnail, useFileActions} from './files'
 import {Language, useT, describe} from './language'
 import {Icon, Illustration} from './art'
+
+const Formatted=lazy(()=>import('./MessageBody').catch(()=>({default:({text}:{text:string})=>text})))
+const MessageBody=memo(function MessageBody({text,collapsed}:{text:string,collapsed:boolean}) {
+  // A preview can end in the middle of a code fence or formula. Only parse
+  // complete messages, and never split a surrogate pair at the cutoff.
+  const body=collapsed?text.slice(0,4096).replace(/[\uD800-\uDBFF]$/,'')+'…':text
+  const markup=!collapsed&&text.length<=16384 && /[\n#*~_\u0060>\[$\\|+@-]|^\s*\d{1,9}[.)] |https?:\/\/|www\./i.test(text)
+  return <div className="message-body" dir="auto">
+    {markup?<Suspense fallback={text}><Formatted text={text}/></Suspense>:body}
+  </div>
+})
 
 interface HistoryProps {
   active?:string
@@ -114,6 +126,15 @@ export function History({active,items,status,archive,query,focus,files,remove,no
       notify(t('Copied','已复制'))
     } catch { notify(describe(Error('clipboard'),t)) }
   }
+  function copyPhoto(item:Message,labelled=false) {
+    const state=files?.data?.files.get(item.id)
+    const enabled=!!preview && !noFiles && !!state?.complete && !state.cleared
+    const title=enabled?t('Copy image','复制图片'):t('No local image to copy','本机没有可复制的图片')
+    return <button className="message-copy" title={title} disabled={!enabled||pictures.copying}
+      onClick={e=>pictures.copyFrom(item.id,e.currentTarget.closest<HTMLElement>('.file-card')||e.currentTarget)}>
+      <Icon name="copy" size={15}/>{labelled&&t('Image','图片')}
+    </button>
+  }
   const justFiles=library&&!query?.text.trim()&&!query?.date
   if (!populated) return <div className="center" role="status">
     <Illustration/>
@@ -140,15 +161,12 @@ export function History({active,items,status,archive,query,focus,files,remove,no
           const file=files?.data?.files.get(m.id)
           const view=compactFiles?attachmentView(m,file):'details'
           const attachment=view==='details' && !!m.file
+          const imageCopy=view!=='image' && !!m.file && format(m.file)==='image'
           const phone=/iphone|pixel|android|手机/i.test(sender)
           const detailButton=(item:Message)=><button className="icon details" title={t('File details','文件详情')+' · '+item.file} onClick={()=>showDetails(item.id)}><Icon name="more" size={17}/></button>
           const text = m.text || ''
           const long = text.length > 4096
           const open = expanded === row.key
-          const tools=!archive && <div className="tools">
-            {text && <button className="icon" title={t('Copy text','复制文字')} onClick={()=>void copy(text)}><Icon name="copy" size={16}/></button>}
-            {remove&&!status.removed && <button className="icon danger" title={t('Delete message','删除消息')} onClick={()=>remove(m)}><Icon name="trash" size={16}/></button>}
-          </div>
           return <article key={row.key} data-index={row.index} ref={virtual.measureElement} className={(own?'mine ':'')+(grouped?'grouped ':'')+(highlight&&messages.some(item=>item.id===highlight)?'found':'')} style={{transform:'translateY('+row.start+'px)'}}>
             {dateStart && <div className="day">{day(m.time_ms)===day(Date.now())?t('Today','今天'):dates.format(m.time_ms)}</div>}
             {!grouped&&<div className="meta">
@@ -163,6 +181,7 @@ export function History({active,items,status,archive,query,focus,files,remove,no
                   {active===item.id&&<span className="viewing"><Icon name="eye" size={14}/></span>}
                 </button>
                 {detailButton(item)}
+                {copyPhoto(item)}
               </div>)}
             </div>}
             {view==='compact' && <div className="line" title={grouped?times.format(m.time_ms):undefined}>
@@ -174,15 +193,22 @@ export function History({active,items,status,archive,query,focus,files,remove,no
                   {detailButton(m)}
                 </div>
               </div>
-              {!text && tools}
             </div>}
             {(view==='details' || text) && <div className="line" title={grouped?times.format(m.time_ms):undefined}>
               <div className={attachment?'bubble attachment':'bubble'}>
                 {attachment && <FileCard thumbnails={thumbnails} preview={preview} message={m} devices={names} report={files} actions={actions} readOnly={readOnly}/>}
-                {text && <span dir="auto">{long && !open ? text.slice(0,4096)+'…' : text}</span>}
+                {text && <MessageBody text={text} collapsed={long && !open}/>}
                 {long && <button className="expand" onClick={()=>setExpanded(open?undefined:String(row.key))}>{open?t('Show less','收起'):t('Read more','展开全文')}</button>}
               </div>
-              {tools}
+            </div>}
+            {(text||view!=='image')&&<div className="message-actions">
+              {text&&<button className="message-copy" title={t('Copy original text','复制原文')} onClick={()=>void copy(text)}>
+                <Icon name="copy" size={15}/>{imageCopy&&t('Text','文字')}
+              </button>}
+              {imageCopy?copyPhoto(m,!!text):!text&&m.file&&<button className="message-copy" title={t('Copy file name','复制文件名')}
+                  onClick={()=>void copy(fileName(m.file!,t('Attachment','附件')))}><Icon name="copy" size={15}/></button>}
+              {!archive&&remove&&!status.removed&&<button className="icon danger" title={t('Delete message','删除消息')}
+                onClick={()=>remove(m)}><Icon name="trash" size={15}/></button>}
             </div>}
           </article>
         })}

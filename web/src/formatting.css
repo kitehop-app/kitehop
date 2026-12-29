@@ -1,0 +1,40 @@
+.message-body { -webkit-user-select:text; user-select:text; cursor:text; white-space:pre-wrap; overflow-wrap:anywhere }
+.message-body :where(p,blockquote,pre,ul,ol,h1,h2,h3,h4,h5,h6,hr,.message-table) {
+  margin:0; color:inherit; font-size:inherit; line-height:inherit;
+}
+.message-body > * + :is(p,blockquote,pre,ul,ol,h1,h2,h3,h4,h5,h6,hr,.message-table),
+.message-body blockquote > * + * { margin-block-start:.62em }
+.message-body :is(h1,h2,h3,h4,h5,h6) { line-height:1.36; font-weight:680; letter-spacing:-.015em }
+.message-body h1 { font-size:1.3em }
+.message-body h2 { font-size:1.18em }
+.message-body h3 { font-size:1.08em }
+.message-body :is(ul,ol) { padding-inline-start:1.55em }
+.message-body li + li { margin-block-start:.2em }
+.message-body blockquote { border:none; border-inline-start:3px solid currentColor; padding:0 .8em; background:none; border-radius:0 }
+.message-body hr { border:0; border-top:1px solid currentColor; opacity:.35 }
+.message-body code { font: .92em/1.6 ui-monospace,SFMono-Regular,Consolas,monospace }
+.message-body pre,.message-body :not(pre)>code,.message-body>code {
+  background:color-mix(in srgb,currentColor 9%,transparent); border-radius:5px; padding:.11em .32em;
+}
+.message-body pre { max-width:100%; white-space:pre; overflow:auto; padding:.65em .8em; border-radius:10px }
+.message-body .link { text-decoration:underline; text-underline-offset:.2em }
+.message-body .message-table,.message-body .display { max-width:100%; overflow:auto; scrollbar-width:thin }
+.message-table table { border-collapse:collapse; font-size:.96em }
+.message-table :is(td,th) { padding:.35em .72em; border:1px solid color-mix(in srgb,currentColor 25%,transparent); min-width:3em; overflow-wrap:normal }
+.message-table th { background:color-mix(in srgb,currentColor 10%,transparent) }
+.message-body .formula { font-size:1.14em }
+.message-body .formula.display { display:block; margin:.35em 0; padding-block:.18em }
+.message-body math { font-family:math; color:inherit }
+.file-card + .message-body { border-top:1px solid var(--hair); margin-top:10px; padding-top:8px }
+.message-actions { display:flex; align-items:center; gap:2px; margin-top:2px; -webkit-user-select:none; user-select:none }
+.mine .message-actions { flex-direction:row-reverse }
+.library .message-actions { flex-direction:row }
+.message-copy,.message-actions .icon { width:26px; height:25px; border-radius:7px; color:var(--muted) }
+.message-actions .message-copy { width:auto; min-width:26px; padding:0 5px; gap:4px; font-size:12px }
+@media(hover:hover) {
+  article:not(:hover):not(:focus-within) .message-actions .danger { opacity:0 }
+}
+.message-copy:not(:disabled):hover { color:var(--accent); background:var(--active) }
+.album .message-copy { position:absolute; bottom:6px; right:6px; background:#101216bf; color:white; border-radius:14px }
+.album .message-copy:not(:disabled):hover { color:white; background:#272832 }
+.album .message-copy:focus-visible { outline-offset:-2px }

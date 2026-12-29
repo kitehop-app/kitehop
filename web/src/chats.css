@@ -126,7 +126,6 @@ article.found { background:var(--wash); box-shadow:0 0 0 5px var(--wash); border
   .has-chats .top { padding-inline:9px; gap:5px }
   .conversation .scroll { padding-inline:12px }
   .conversation .composer-area { padding-inline:12px }
-  .conversation .tools { flex-direction:column }
   .conversation .bubble.attachment,.conversation .line .compact-file { max-width:calc(100% - 35px) }
   .conversation .attachment-draft { flex-wrap:wrap }
   .conversation .attachment-draft .file-label { min-width:100px }

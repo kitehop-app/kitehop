@@ -5,6 +5,8 @@ import {Relay} from './relay'
 import {describe, useT} from './language'
 import {useLifetime} from './live'
 import pdfLicense from 'pdfjs-dist/LICENSE?raw'
+import markedLicense from '../node_modules/marked/LICENSE?raw'
+import mathLicense from '../node_modules/katex/LICENSE?raw'
 
 type Field = keyof Preferences
 interface Option<K extends Field> {
@@ -81,6 +83,8 @@ export function Settings({open,status,systemZh,back}: {open:boolean,status?:Stat
         <Relay/>
       </section>
       <details className="licenses"><summary>PDF.js · Apache License 2.0</summary><pre>{pdfLicense}</pre></details>
+      <details className="licenses"><summary>Marked · MIT</summary><pre>{markedLicense}</pre></details>
+      <details className="licenses"><summary>KaTeX · MIT</summary><pre>{mathLicense}</pre></details>
     </div></div>
   </section>
 }
