@@ -52,6 +52,7 @@ class NativeStorageTest : Instrumentation() {
             }
             stage = "sample state"
             SampleStateTest.runAll(targetContext.cacheDir)
+            messageRendering()
             clipboardPipeCancellation()
             stage = "native storage"
             go.Seq.setContext(targetContext.applicationContext)
@@ -74,6 +75,35 @@ class NativeStorageTest : Instrumentation() {
         }
         results.putString(REPORT_KEY_STREAMRESULT, "Message, pairing, Keystore and SQLite checks passed.\n")
         finish(Activity.RESULT_OK, results)
+    }
+
+    // Exercise native metrics and rendering without reading or changing
+    // the system clipboard or opening a network resource.
+    private fun messageRendering() {
+        val message = formatMessage("**Area**: \\(\\frac{a}{b}\\)")
+        val raw = message.styled(400, 32f, -1, 0) as android.text.Spanned
+        val spans = raw.getSpans(0, raw.length, android.text.style.ReplacementSpan::class.java)
+        val formula = spans.single()
+        val paint = android.graphics.Paint().apply { color = -1; textSize = 32f }
+        val metrics = android.graphics.Paint.FontMetricsInt()
+        val start = raw.getSpanStart(formula)
+        val end = raw.getSpanEnd(formula)
+        val width = formula.getSize(paint, raw, start, end, metrics)
+        val height = metrics.descent - metrics.ascent
+        check(width in 1..400 && height > 32 && selectedText(raw, 0, 4) == "Area")
+        val bitmap = android.graphics.Bitmap.createBitmap(width, height, android.graphics.Bitmap.Config.ARGB_8888)
+        try {
+            formula.draw(android.graphics.Canvas(bitmap), raw, start, end, 0f, 0, -metrics.ascent, height, paint)
+            val pixels = IntArray(width * height)
+            bitmap.getPixels(pixels, 0, width, 0, 0, width, height)
+            check(pixels.any { it != 0 })
+            val result = java.io.ByteArrayOutputStream()
+            check(bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, result))
+            val png = result.toByteArray()
+            check(clipboardPng(png).contentEquals(png))
+        } finally {
+            bitmap.recycle()
+        }
     }
 
     private class Fixture(sandbox: File, val alias: String) {

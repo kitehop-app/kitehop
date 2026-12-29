@@ -124,6 +124,19 @@ internal class Documents(private val app: Context, val peer: Device) : AutoClose
         Unit
     }
 
+    // Export the verified original, not the downsampled chat preview.
+    fun clipboardImage(record: Record): ByteArray? = files.staged { file ->
+        files.checkActive()
+        peer.exportFile(record.room, record.id, file.absolutePath)
+        files.checkActive()
+        require(file.length() in 1L..MAX_PNG.toLong())
+        try {
+            clipboardPng(file.readBytes())
+        } catch (_: OutOfMemoryError) {
+            null // The decoder may exceed the remaining heap even within the pixel limit.
+        }
+    }
+
     fun preview(record: Record, pixels: Int, show: (ImageBitmap?) -> Unit): Runnable {
         val key = record.key + "/" + pixels
         val canceled = AtomicBoolean()

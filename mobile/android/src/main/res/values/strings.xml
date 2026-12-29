@@ -177,4 +177,10 @@
     <string name="enable">Enable</string>
     <string name="file_unavailable">File unavailable</string>
     <string name="waiting_file">Waiting for a source…</string>
+    <string name="copy_original">Copy original</string>
+    <string name="copy_image">Copy image</string>
+    <string name="copy_filename">Copy file name</string>
+    <string name="copied">Copied</string>
+    <string name="copy_failed">Could not copy. Try selecting a shorter passage.</string>
+    <string name="copy_image_failed">Could not copy this image. Check that it is available and small enough to copy.</string>
 </resources>

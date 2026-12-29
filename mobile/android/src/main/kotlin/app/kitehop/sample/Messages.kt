@@ -11,7 +11,6 @@ import androidx.compose.foundation.lazy.grid.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -142,7 +141,8 @@ internal fun Search(page: Page.Search, model: SampleModel, library: Library, cho
 
 @Composable
 private fun SearchFilter(label: Int, active: Boolean, onClick: () -> Unit) {
-    TextButton(onClick, modifier = Modifier.semantics { selected = active }, shape = CircleShape,
+    TextButton(onClick, modifier = Modifier.padding(horizontal = 2.dp).semantics { selected = active },
+        shape = CircleShape,
         colors = ButtonDefaults.textButtonColors(
             containerColor = if (active) palette.primaryContainer else Color.Transparent,
             contentColor = if (active) palette.onPrimaryContainer else muted,
@@ -225,7 +225,8 @@ private fun Records(query: Query, model: SampleModel, library: Library, choose: 
                         Picture(model, item, info, 1280, Modifier.fillMaxWidth().heightIn(max = 360.dp))
                         FileMeta(info, room)
                     }
-                    SelectionContainer { Text(item.text) }
+                    MessageText(item.text, palette.onSurface)
+                    CopyMessage(model, room, item, info)
                     if (screen.error != null) Text(stringResource(screen.error), color = palette.error)
                 }
             }, confirmButton = {
@@ -290,17 +291,15 @@ private fun Bubble(model: SampleModel, room: Room, item: Record, author: String,
                 Text(item.file, fontWeight = FontWeight.Medium, maxLines = 3, overflow = TextOverflow.Ellipsis)
                 FileMeta(info, room)
             }
-            if (item.text.isNotEmpty()) Text(item.text, maxLines = 20, overflow = TextOverflow.Ellipsis,
-                color = if (tinted) palette.onPrimary else palette.onSurface)
+            MessageText(item.text, if (tinted) palette.onPrimary else palette.onSurface, open)
         }
+        CopyMessage(model, room, item, info)
     }
 }
 
 @Composable
 private fun Picture(model: SampleModel, item: Record, info: FileInfo?, pixels: Int, modifier: Modifier) {
-    val picture = item.file.substringAfterLast('.').lowercase() in
-        listOf("png", "jpg", "jpeg", "gif", "webp", "bmp", "heic", "avif")
-    val available = picture && info?.ready == true && (info.size ?: Long.MAX_VALUE) <= 24_000_000
+    val available = item.picture && info?.ready == true && (info.size ?: Long.MAX_VALUE) <= 24_000_000
     var image by remember(item.key, available, pixels) { mutableStateOf<ImageBitmap?>(null) }
     if (available) DisposableEffect(item.key, pixels) {
         val cancel = model.preview(item, pixels) { image = it }

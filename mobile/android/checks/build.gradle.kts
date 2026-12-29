@@ -10,6 +10,9 @@ kotlin.sourceSets.named("main") {
     kotlin.include(
         "app/kitehop/sample/SampleState.kt",
         "app/kitehop/sample/ChatState.kt",
+        "app/kitehop/sample/MessageMarkup.kt",
+        "app/kitehop/sample/Formula.kt",
+        "app/kitehop/sample/MessageMarkupTest.kt",
         "app/kitehop/sample/ForegroundState.kt",
         "app/kitehop/sample/TransferFiles.kt",
         "app/kitehop/sample/PeerTargets.kt",
@@ -18,6 +21,7 @@ kotlin.sourceSets.named("main") {
 }
 
 dependencies {
+    implementation("org.commonmark:commonmark:0.26.0")
     implementation("com.vaadin.external.google:android-json:0.0.20131108.vaadin1")
 }
 

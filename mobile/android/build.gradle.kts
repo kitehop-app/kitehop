@@ -26,6 +26,7 @@ android {
 
 val coreAar = file(providers.gradleProperty("kitehopAar").orElse("libs/kitehop.aar").get())
 dependencies {
+    implementation("org.commonmark:commonmark:0.26.0")
     implementation(files(coreAar))
     implementation(platform("androidx.compose:compose-bom:2025.06.00"))
     implementation("androidx.activity:activity-compose:1.10.1")

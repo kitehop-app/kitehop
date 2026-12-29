@@ -24,7 +24,6 @@ import java.util.concurrent.TimeUnit
 
 private const val MARKER = "app.kitehop.relay"
 private val marker = UUID.randomUUID().toString()
-
 // A single oversized clipboard item must not revoke the foreground lease.
 internal inline fun <T> clipboardItem(block: () -> T): T? = try {
     block()
@@ -73,7 +72,6 @@ internal class ClipboardRelay(private val app: Context, private val failed: () -
         private fun ClipDescription.ours() = extras?.getString(MARKER) == marker
 
         fun start() {
-            if (description()?.ours() != true) RelayImageProvider.clear(app)
             network.execute {
                 if (window.active) {
                     try { peer.setRelay(true) } catch (_: Exception) { pause() }
@@ -119,11 +117,11 @@ internal class ClipboardRelay(private val app: Context, private val failed: () -
                 val timestamp = description?.timestamp ?: 0L
                 val ticket = window.changed(timestamp, description?.ours() == true) ?: return
                 cancelConversion()
-                RelayImageProvider.clear(app)
                 val clip = if (timestamp == 0L) null else clipboardItem { board.primaryClip }
                 val item = clip?.takeIf {
                     it.itemCount > 0 && it.description.timestamp == timestamp && !it.description.ours()
                 }?.getItemAt(0)
+                val localImage = RelayImageProvider.manualContent(item?.uri, description)
                 val text = item?.text?.toString()?.let(::relayText)
                 val uri = item?.uri?.takeIf { it.scheme == "content" && it.authority != app.packageName + ".relay" &&
                     description?.hasMimeType("image/*") == true }
@@ -131,8 +129,11 @@ internal class ClipboardRelay(private val app: Context, private val failed: () -
                     if (!window.current(ticket)) return@execute
                     // Even an unsupported format supersedes an older offer.
                     try {
-                        if (text != null) peer.copyNow("text", text)
-                        else peer.copyNow("", ByteArray(0))
+                        when {
+                            text != null -> peer.copyNow("text", text)
+                            localImage != null -> peer.copyNow("png", localImage)
+                            else -> peer.copyNow("", ByteArray(0))
+                        }
                         window.sent(ticket)
                     } catch (_: Exception) { pause() }
                 }
@@ -165,24 +166,20 @@ internal class ClipboardRelay(private val app: Context, private val failed: () -
                 if (active !== this) return@post
                 try {
                     if (!window.unchanged(incoming, stamp())) return@post
-                    val clip = if (text != null) {
-                        ClipData.newPlainText("KiteHop", text)
-                    } else {
-                        val uri = RelayImageProvider.replace(app, payload.copyOfRange(1, payload.size))
-                        ClipData("KiteHop", arrayOf("image/png"), ClipData.Item(uri))
-                    }
-                    clip.description.extras = PersistableBundle().apply {
+                    val extras = PersistableBundle().apply {
                         putString(MARKER, marker)
                         putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
                     }
-                    if (clipboardItem { board.setPrimaryClip(clip) } == null) {
-                        if (text == null) RelayImageProvider.clear(app)
-                        return@post
-                    }
-                    if (text != null) RelayImageProvider.clear(app)
+                    if (text != null) {
+                        val clip = ClipData.newPlainText("KiteHop", text)
+                        clip.description.extras = extras
+                        if (clipboardItem { board.setPrimaryClip(clip) } == null) return@post
+                        RelayImageProvider.clear(app)
+                    } else if (clipboardItem {
+                        RelayImageProvider.publish(app, board, payload.copyOfRange(1, payload.size), extras)
+                    } == null) return@post
                     description()?.takeIf { it.ours() }?.let { window.written(it.timestamp) }
                 } catch (_: Exception) {
-                    RelayImageProvider.clear(app)
                     pause()
                 }
             }
@@ -225,6 +222,11 @@ private fun Context.png(uri: Uri, signal: CancellationSignal): ByteArray? {
     val bytes = contentResolver.openAssetFileDescriptor(uri, "r", signal)?.use { fd ->
         fd.createInputStream().use { it.readClipboardImage(signal) }
     } ?: return null
+    return clipboardPng(bytes)
+}
+
+internal fun clipboardPng(bytes: ByteArray): ByteArray? {
+    require(bytes.size in 1..MAX_PNG)
     val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
     val w = options.outWidth

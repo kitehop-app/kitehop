@@ -74,6 +74,13 @@ internal fun relayText(text: String): ByteArray? {
     return text.toByteArray().takeIf { it.size <= MAX_TEXT }
 }
 
+// The marker is unique per clipboard write. A temporarily inaccessible
+// description during a focus transition is not evidence of replacement.
+internal class ImageToken(val id: String, private val manual: Boolean) {
+    fun superseded(observed: String?, known: Boolean) = known && observed != id
+    fun canRelay(observed: String?) = manual && observed == id
+}
+
 // One instance per focus interval. Tickets invalidate work already queued
 // on either side of the main thread, including a slow image provider.
 internal class ClipWindow(private val since: Long, private var observed: Long) {

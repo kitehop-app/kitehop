@@ -9,6 +9,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.launch
 import core.Core
 import core.Device
 import java.io.File
@@ -54,11 +56,17 @@ internal class SampleModel(private val app: Application) : AndroidViewModel(app)
         private set
     var focused by mutableStateOf(false)
         private set
+    private var pendingCopy by mutableStateOf<Document?>(null)
+    val copying get() = pendingCopy?.record?.key
     private var documents: Documents? = null
     var transferring by mutableStateOf(false)
         private set
 
     private fun attach(peer: Device?) {
+        pendingCopy = null
+        // Stop also detaches when switching apps to paste. Only an actual
+        // foreground session replacement should invalidate that clipboard URI.
+        if (active && documents != null && documents?.peer !== peer) RelayImageProvider.clear(app)
         documents?.close()
         transferring = false
         documents = peer?.let { Documents(app, it) }
@@ -83,9 +91,15 @@ internal class SampleModel(private val app: Application) : AndroidViewModel(app)
         relay.bind(documents?.peer.takeIf { sharing && active && focused })
     }
 
+    fun pause() {
+        pendingCopy = null
+        focusWindow(false)
+    }
+
     fun focusWindow(hasFocus: Boolean) {
         if (focused == hasFocus) return
         focused = hasFocus
+        if (focused) RelayImageProvider.reconcile(app, regainedFocus = true)
         notice = null
         notices.reset(System.currentTimeMillis())
         if (focused) screen.library?.let { notices.accept(it, null) }
@@ -468,6 +482,27 @@ internal class SampleModel(private val app: Application) : AndroidViewModel(app)
                         refreshAfterAction()
                     }
                 }
+            }
+        }
+    }
+
+    fun copyPicture(record: Record, room: Room) {
+        if (copying == record.key) return
+        val files = documents ?: return
+        val page = nav.page ?: return
+        val request = Document(room.id, room.device, record)
+        pendingCopy = request
+        // Rows may scroll away, and a preview dialog changes window focus
+        // without pausing the activity. The page owns the copy until pause.
+        viewModelScope.launch {
+            try {
+                copyImage(app, files, record) {
+                    active && pendingCopy === request && documents === files && nav.page === page &&
+                        screen.library?.let(request::valid) == true &&
+                        screen.results?.file(record)?.ready == true
+                }
+            } finally {
+                if (pendingCopy === request) pendingCopy = null
             }
         }
     }

@@ -66,7 +66,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onPause() {
         resumed = false
-        model.focusWindow(false)
+        model.pause()
         super.onPause()
     }
 

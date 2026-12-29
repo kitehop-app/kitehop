@@ -26,6 +26,7 @@ object SampleStateTest {
     }
 
     fun runAll(scratch: File? = null) {
+        MessageMarkupTest.verify()
         onlyLiveRemoteTextCounts()
         reopenRequiresTheExactIdentityAndRecord()
         noConfirmationBeforeTheOldDeviceReportsAMatch()
@@ -40,6 +41,7 @@ object SampleStateTest {
         previewsOnlyRevealTheChosenDetails()
         clipboardWindowsFenceLateAndRepeatedChanges()
         clipboardFormatsAreBounded()
+        imageClipboardOwnership()
         revisionsAndMessageOrderDoNotDependOnTimestamps()
         displayAcknowledgmentsAreNeverReplayed()
         attachmentsCancelWithoutHoldingTheNextSession(scratch)
@@ -334,6 +336,18 @@ object SampleStateTest {
         check(!board.current(late) && board.incoming(late) == null && board.changed(106, false) == null)
         val next = ClipWindow(120, 106)
         check(next.changed(106, false) == null && next.changed(121, false) != null)
+    }
+
+    private fun imageClipboardOwnership() {
+        val manual = ImageToken("one", manual = true)
+        val incoming = ImageToken("two", manual = false)
+        check(manual.canRelay("one") && !manual.canRelay("two") && !manual.canRelay(null))
+        check(!incoming.canRelay("two") && !incoming.canRelay("one") && !incoming.canRelay(null))
+        check(!manual.superseded("one", known = true))
+        check(!manual.superseded(null, known = false)) // Reader lost focus during the callback.
+        check(manual.superseded(null, known = true)) // Returned with clipboard cleared.
+        check(manual.superseded("two", known = true))
+        check(incoming.superseded("one", known = true))
     }
 
     private fun clipboardFormatsAreBounded() {
