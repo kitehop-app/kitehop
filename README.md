@@ -19,10 +19,12 @@ Run `npm ci --prefix web` and `npm run build --prefix web` from the project root
 
 ### Try a mobile sample
 
-- On macOS, run `mobile/bind.sh ios`, then `cd mobile/ios && xcodegen generate`. Open `KiteHopSample.xcodeproj` in Xcode and select a development team to run on an iPhone or iPad.
+- On macOS, run `mobile/bind.sh ios`, then `cd mobile/ios && xcodegen generate`. Open `KiteHopSample.xcodeproj` in Xcode and select the same development team and App Group for KiteHopSample and KiteHopShare.
 - With the Android SDK and NDK installed, run `mobile/bind.sh android`, then `gradle -p mobile/android assembleDebug`. The debug APK is under `mobile/android/build/outputs/apk/debug/`.
 
 Keep KiteHop open on the same network. Run `kitehop add` on the computer, choose the history to share and select the computer on the phone. Compare the digits and send a message from each device to **All devices**.
+
+On iPhone and iPad, open KiteHop once to load your chats. In another app, share one item and choose KiteHop or a suggested chat. Confirm the destination, then open KiteHop to send. iOS decides which chats appear in the suggestions row. If the chat or its members change before delivery, KiteHop will not send the item.
 
 ## Connect two computers
 
@@ -41,6 +43,11 @@ Every paired device joins **All devices**. At each pairing you choose whether to
 To share only selected files with a work computer, open **Messages**, choose **+** and create a chat. Pick a name, icon and the devices to invite. You can start with just this device. Offline devices join when they reconnect. Invitees can read existing messages and files in that chat.
 
 On the command line, use `kitehop chat create Work` and `kitehop chats` to find its local ID. Run `kitehop --chat ID add` there and `kitehop chat join Work` on the other computer. With multiple chats, put `--chat ID` before commands such as `send`, `log`, `devices` and `rejoin`. IDs are local to each computer.
+
+For a chat created by invitation, open its members or use the commands below. Update each device first. **All devices** is protected.
+
+- **Leave and delete** (`kitehop --chat ID chat leave`) permanently removes the copy on this device. Other devices can keep chatting.
+- **Dissolve chat** (`kitehop --chat ID chat dissolve`) requires confirmation. Any active member can do it. Each device stops syncing when it receives the notice and keeps its local history and downloaded files read-only. Devices paired directly with `chat join` alone have no invitation channel for these notices.
 
 Open **Settings** for language and notification previews. Use search to filter by files, photos and videos, links, music or date. On desktop, select a downloaded file to preview it. Open more files in separate tabs and switch between them. Office previews focus on text and tables. Media playback depends on the system.
 
@@ -90,10 +97,12 @@ KiteHop 用来在你自己的多台设备之间互传文件、文字和图片。
 
 ### 试用手机样例
 
-- iOS 和 iPadOS 在 Mac 上先运行 `mobile/bind.sh ios`，再运行 `cd mobile/ios && xcodegen generate`。用 Xcode 打开 `KiteHopSample.xcodeproj`，选择开发团队后在真机运行。
+- iOS 和 iPadOS 在 Mac 上先运行 `mobile/bind.sh ios`，再运行 `cd mobile/ios && xcodegen generate`。用 Xcode 打开 `KiteHopSample.xcodeproj`，为 KiteHopSample 和 KiteHopShare 选择相同的开发团队和 App Group 后在真机运行。
 - Android 需要 SDK 和 NDK。先运行 `mobile/bind.sh android`，再运行 `gradle -p mobile/android assembleDebug`。调试 APK 在 `mobile/android/build/outputs/apk/debug/`。
 
 手机和电脑连接同一网络，让 KiteHop 保持在前台。在电脑上运行 `kitehop add`，选择是否同步历史。手机上选择这台电脑，核对配对数字后，在「所有设备」互发一条消息。
+
+在 iPhone 或 iPad 上先打开一次 KiteHop 加载聊天。在其他应用里分享一项内容，选择 KiteHop 或系统建议的聊天，确认目标后打开 KiteHop 发送。分享面板第一排显示哪些聊天由系统决定。如果发送前聊天或成员发生变化，KiteHop 会停止发送。
 
 ## 连接两台电脑
 
@@ -112,6 +121,11 @@ KiteHop 用来在你自己的多台设备之间互传文件、文字和图片。
 如需单独给工作电脑发文件，在**消息**页点 **＋** 创建聊天，选择图标、填写名称并勾选要邀请的设备。可以先只选本机，离线设备重连后会加入。受邀设备可以查看这个聊天已有的消息和文件。
 
 命令行可用 `kitehop chat create 工作` 创建聊天，再用 `kitehop chats` 查看本机的聊天编号。在这台电脑上运行 `kitehop --chat 编号 add`，另一台运行 `kitehop chat join 工作`。有多个聊天时，在 `send`、`log`、`devices`、`rejoin` 等命令前加 `--chat 编号`，编号以当前电脑显示的为准。
+
+通过邀请创建的聊天可在成员页面管理，也可以用下面的命令。请先更新所有设备。默认的**所有设备**不能退出或解散。
+
+- **退出并删除**（`kitehop --chat 编号 chat leave`）永久删除此聊天在本机的副本，其他设备仍能使用。
+- **解散群聊**（`kitehop --chat 编号 chat dissolve`）需要再次确认。任一有效成员都能解散。各设备收到通知后停止同步，已收到的历史和下载完整的文件保留在本机，只能查看和另存。仅用 `chat join` 单独配对的设备没有接收这类通知的邀请通道。
 
 在**设置**里选择语言和通知预览。搜索时可按文件、图片与视频、链接、音乐或日期筛选。桌面端点击已下载的文件即可预览。可以打开多个文件，点击页签切换。Office 文档主要显示文字和表格，音视频播放能力取决于系统。
 
