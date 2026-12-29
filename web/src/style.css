@@ -160,8 +160,20 @@ dialog input,.addresses,blockquote { margin-top:10px }
 .addresses { color:var(--muted); font-size:13px }
 .addresses code { display:block; margin-top:7px; color:var(--ink); user-select:all }
 .warning { background:color-mix(in srgb,var(--warn) 7%,transparent); padding:10px 12px; border-radius:10px; margin-block:12px; font-size:13px }
-.digits,.code { display:block; color:var(--accent); text-align:center; letter-spacing:.22em; padding:12px 0 12px .22em; margin-top:16px; border-radius:12px; font-size:28px; font-weight:620; font-variant-numeric:tabular-nums; background:var(--wash) }
-.digits:placeholder-shown { letter-spacing:.04em; padding-left:.04em }
+.code { display:block; color:var(--accent); text-align:center; letter-spacing:.22em; padding:12px 0 12px .22em; margin-top:16px; border-radius:12px; font-size:28px; font-weight:620; font-variant-numeric:tabular-nums; background:var(--wash) }
+.digit-field { display:block; position:relative; margin:18px auto 0; width:min(100%,342px) }
+.digit-field .digits {
+  position:absolute; inset:0; z-index:1; margin:0; padding:0; width:100%; height:100%;
+  cursor:text; opacity:0; font-size:22px;
+}
+.digit-field>span { display:grid; grid-template-columns:repeat(6,1fr); gap:clamp(5px,1vw,9px); direction:ltr }
+.digit-field>span>span {
+  display:grid; place-items:center; height:clamp(48px,12vw,62px); background:var(--panel); color:var(--ink);
+  border-radius:12px; border:1px solid var(--hair); font-size:26px; font-weight:600; font-variant-numeric:tabular-nums;
+}
+.digit-field:focus-within :is(.active,.marked) { border-color:var(--accent); box-shadow:0 0 0 3px var(--wash) }
+.digit-field:focus-within .marked { background:var(--active); color:var(--accent) }
+.digit-field:focus-within .active:empty:after { content:''; width:2px; height:26px; background:var(--accent); border-radius:2px }
 @media(max-width:760px) {
   .mobile { display:flex }
   .scrim { display:block; position:fixed; inset:0; background:var(--scrim,#071c1966); z-index:3; width:100%; border-radius:0 }

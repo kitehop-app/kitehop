@@ -18,6 +18,51 @@ export function Modal({title, close, children}: {title: string, close: () => voi
   </dialog>
 }
 
+// One native input keeps paste, undo, selection and form validation intact.
+// The six visual slots mirror its selection instead of running six editors.
+function PairingDigits(){
+  const [value,setValue]=useState('')
+  const [[start,end],range]=useState([0,0])
+  const sync=(field:HTMLInputElement)=>range([field.selectionStart??0,field.selectionEnd??0])
+  return <span className="digit-field">
+    <input className="digits" name="digits" inputMode="numeric" dir="ltr" autoFocus autoComplete="off"
+      maxLength={6} pattern="[0-9]{6}" required value={value}
+      onSelect={e=>sync(e.currentTarget)}
+      onPaste={e=>{
+        const pasted=e.clipboardData.getData('text').replace(/[\s-]/g,'')
+        if(!/^[0-9]{6}$/.test(pasted))return
+        e.preventDefault()
+        const field=e.currentTarget
+        field.setRangeText(pasted,0,field.value.length,'end')
+        setValue(pasted)
+        sync(field)
+      }}
+      onChange={e=>{
+        const field=e.currentTarget
+        const clean=field.value.replace(/[^0-9]/g,'')
+        if(clean!==field.value){
+          const pos=field.value.slice(0,field.selectionStart??0).replace(/[^0-9]/g,'').length
+          field.value=clean
+          field.setSelectionRange(pos,pos)
+        }
+        setValue(clean)
+        sync(field)
+      }}
+      onPointerDown={e=>{
+        if(e.button!==0||e.shiftKey)return
+        const input=e.currentTarget
+        const bounds=input.getBoundingClientRect()
+        const index=Math.min(value.length,Math.floor(6*Math.max(0,e.clientX-bounds.left)/bounds.width))
+        e.preventDefault()
+        input.focus()
+        input.setSelectionRange(index,Math.min(value.length,index+1))
+        sync(input)
+      }}/>
+    <span aria-hidden="true">{Array.from({length:6},(_,i)=>
+      <span key={i} className={start===end?i===Math.min(start,5)?'active':'':i>=start&&i<end?'marked':''}>{value[i]}</span>)}</span>
+  </span>
+}
+
 export type Mode = 'add'|'join'|'rejoin'
 export type PairResult = {kind:'abandoned'} | {kind:'connected', name?:string}
 interface PairProps {
@@ -142,7 +187,7 @@ export function Pair({mode, active, status, scope, close, complete}: PairProps) 
     <div aria-live="polite" className="pair-step">
       {event.type === 'digits' ? <form onSubmit={e => {e.preventDefault();answer(new FormData(e.currentTarget).get('digits') as string)}}>
         <label>{t('Enter the six digits shown on the other device.', '输入另一台设备上显示的 6 位数字。')}
-          <input className="digits" name="digits" inputMode="numeric" autoFocus autoComplete="off" maxLength={6} pattern="[0-9]{6}" required placeholder="_ _ _ _ _ _"/>
+          <PairingDigits/>
         </label>
         <footer><button type="button" className="button" onClick={cancel}>{t('Cancel','取消')}</button><button className="button primary">{t('Check digits','核对数字')}</button></footer>
       </form> : event.type === 'matched' ? <>
