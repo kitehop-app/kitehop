@@ -85,6 +85,8 @@
 "Connected" = "Connected";
 "Copy" = "Copy";
 "Copy %@" = "Copy %@";
+"Select text" = "Select text";
+"Share message" = "Share message";
 "Copy LaTeX" = "Copy LaTeX";
 "Copying…" = "Copying…";
 "Could not load history. Retrying…" = "Could not load history. Retrying…";

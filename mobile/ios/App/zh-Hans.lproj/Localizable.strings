@@ -85,6 +85,8 @@
 "Connected" = "已连接";
 "Copy" = "复制";
 "Copy %@" = "复制 %@";
+"Select text" = "选择文字";
+"Share message" = "分享消息";
 "Copy LaTeX" = "复制 LaTeX";
 "Copying…" = "正在复制…";
 "Could not load history. Retrying…" = "暂时无法加载聊天记录，正在重试…";

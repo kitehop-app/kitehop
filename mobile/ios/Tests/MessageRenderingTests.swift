@@ -61,6 +61,43 @@ final class MessageRenderingTests: XCTestCase {
         }
     }
 
+    @MainActor func testBubbleSelectionKeepsOriginalUntilChoosingAPassage() throws {
+        let window = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first)
+        let bubble = BubbleTextView(frame: CGRect(x: 12, y: 140, width: 285, height: 66))
+        let source = #"**Plan** for Friday $\delta$"#
+        bubble.isEditable = false
+        bubble.isScrollEnabled = false
+        bubble.prepareBubble()
+        bubble.displayed = .init(text: source, outgoing: false, markdown: true,
+                                 scheme: .light, dynamicSize: .large, bold: false)
+        bubble.attributedText = render(source)
+        window.addSubview(bubble)
+        defer { bubble.removeFromSuperview() }
+        bubble.layoutIfNeeded()
+        let start = try XCTUnwrap(bubble.position(from: bubble.beginningOfDocument, offset: 9))
+        let end = try XCTUnwrap(bubble.position(from: start, offset: 6))
+        let frame = bubble.firstRect(for: try XCTUnwrap(bubble.textRange(from: start, to: end)))
+        let point = CGPoint(x: frame.midX, y: frame.midY)
+        let interaction = try XCTUnwrap(bubble.interactions.compactMap { $0 as? UIContextMenuInteraction }.first)
+        XCTAssertNotNil(bubble.contextMenuInteraction(interaction, configurationForMenuAtLocation: point))
+        XCTAssertFalse(bubble.isSelectable)
+        XCTAssertEqual(bubble.selectedRange.length, 0)
+        XCTAssertEqual(bubble.copyText, source)
+        XCTAssertTrue(bubble.beginSelection(at: point))
+        XCTAssertEqual(bubble.copyText, "Friday")
+        bubble.selectedRange = NSRange(location: 9, length: bubble.attributedText.length - 9)
+        XCTAssertEqual(bubble.copyText, #"Friday $\delta$"#)
+        bubble.clearSelection()
+        XCTAssertFalse(bubble.isFirstResponder)
+        XCTAssertEqual(bubble.selectedRange.length, 0)
+        XCTAssertEqual(bubble.copyText, source)
+        XCTAssertTrue(bubble.beginSelection(at: point))
+        XCTAssertNil(bubble.contextMenuInteraction(interaction, configurationForMenuAtLocation: point))
+        bubble.removeFromSuperview()
+        XCTAssertFalse(bubble.isSelectable)
+        XCTAssertEqual(bubble.selectedRange.length, 0)
+    }
+
     @MainActor func testCopyFromMixedSelectionRetainsOnlyTheSelectedTextAndFormula() throws {
         let text = render(#"👋 **结果** $\delta$ 和 $\alpha$ end"#)
         let chosen = (text.string as NSString).range(of: "结果 \u{fffc} 和")

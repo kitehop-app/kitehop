@@ -80,7 +80,7 @@ private struct KiteHopView: View {
                     }
                 }
                 .navigationBarTitleDisplayMode(.inline)
-                .toolbar(.visible, for: .navigationBar)
+                .toolbar(navigationBar(for: route), for: .navigationBar)
                 .background(Color.canvas.ignoresSafeArea())
             }
         }
@@ -136,6 +136,12 @@ private struct KiteHopView: View {
         }
         .onAppear { observe(phase) }
         .onChange(of: phase) { observe($0) }
+    }
+
+    private func navigationBar(for route: Route) -> Visibility {
+        if #available(iOS 26, *), case .conversation(let id) = route,
+           model.displayedDirectory?.chat(id) != nil { return .hidden }
+        return .visible
     }
 
     private func notice(_ chat: Chat, style: String) -> some View {

@@ -51,7 +51,9 @@ For a chat created by invitation, open its members or use the commands below. Up
 - **Leave and delete** (`kitehop --chat ID chat leave`) permanently removes the copy on this device. Other devices can keep chatting.
 - **Dissolve chat** (`kitehop --chat ID chat dissolve`) requires confirmation. Any active member can do it. Each device stops syncing when it receives the notice and keeps its local history and downloaded files read-only. Devices paired directly with `chat join` alone have no invitation channel for these notices.
 
-Use the copy button below a message to copy its Markdown and LaTeX, or select a passage and copy it separately. Use `$x^2$` for inline math and `$$x^2$$` for a separate equation. Code blocks stay literal. The app displays the original source for unsupported formulas and oversized messages.
+On iPhone and iPad, touch and hold a message bubble. Choose **Copy** for the original Markdown and LaTeX, or **Select Text** and drag the handles to copy a passage. Tap outside the bubble to clear the selection. Touch and hold a downloaded photo to copy it. On desktop, use the copy button below the message or select a passage.
+
+Use `$x^2$` for inline math and `$$x^2$$` for a separate equation. Code blocks stay literal. The app displays the original source for unsupported formulas and oversized messages.
 
 Open **Settings** for language and notification previews. Use search to filter by files, photos and videos, links, music or date. On desktop, select a downloaded file to preview it. Open more files in separate tabs and switch between them. Office previews focus on text and tables. Media playback depends on the system.
 
@@ -133,7 +135,9 @@ KiteHop 用来在你自己的多台设备之间互传文件、文字和图片。
 - **退出并删除**（`kitehop --chat 编号 chat leave`）永久删除此聊天在本机的副本，其他设备仍能使用。
 - **解散群聊**（`kitehop --chat 编号 chat dissolve`）需要再次确认。任一有效成员都能解散。各设备收到通知后停止同步，已收到的历史和下载完整的文件保留在本机，只能查看和另存。仅用 `chat join` 单独配对的设备没有接收这类通知的邀请通道。
 
-点消息下方的复制图标可复制含 Markdown 和 LaTeX 的原文，也可以直接选中一段文字复制。行内公式写作 `$x^2$`，独立公式写作 `$$x^2$$`。代码块保留原样。遇到不支持的公式或过长的消息，应用会显示原文。
+在 iPhone 和 iPad 上，长按气泡，点**复制**可保留原文中的 Markdown 和 LaTeX。点**选择文字**，再拖动选区两端，可只复制一部分。点空白处取消选择。长按已下载的图片可以复制原图。桌面端可以点消息下方的复制图标，也可以直接选中文字复制。
+
+行内公式写作 `$x^2$`，独立公式写作 `$$x^2$$`。代码块保留原样。遇到不支持的公式或过长的消息，应用会显示原文。
 
 在**设置**里选择语言和通知预览。搜索时可按文件、图片与视频、链接、音乐或日期筛选。桌面端点击已下载的文件即可预览。可以打开多个文件，点击页签切换。Office 文档主要显示文字和表格，音视频播放能力取决于系统。
 

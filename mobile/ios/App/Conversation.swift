@@ -161,36 +161,10 @@ struct Conversation: View {
                 else if viewport.followsEnd { scroll.scrollTo("bottom", anchor: .bottom) }
             }
         }
-        .toolbarBackground(.hidden, for: .navigationBar)
-        // The zero-height anchor expands only into the status and navigation bars.
-        .overlay(alignment: .top) { ConversationFade(edge: .top).frame(height: 0) }
-        .toolbar {
-            ToolbarItem(placement: .principal) {
-                Button { nav.stack.append(.members(chat.id)) } label: {
-                    VStack(spacing: 3) {
-                        Text(verbatim: chat.title).font(.headline).lineLimit(1)
-                        let count = directory.members(chat).count
-                        if active {
-                            Group {
-                                if count == 1 { Text("1 device") } else { Text("\(count) devices") }
-                            }.font(.caption).foregroundStyle(Color.muted)
-                        }
-                    }
-                }.buttonStyle(.plain).disabled(!active).accessibilityHint("Chat members")
-            }
-            ToolbarItemGroup(placement: .navigationBarTrailing) {
-                Button { nav.stack.append(.history(chat.id)) } label: {
-                    Image(systemName: "magnifyingglass").accessibilityLabel("Search this chat")
-                }.disabled(!active)
-                if !chat.isDissolved {
-                    Button {
-                        if chat.primary { nav.pairing = true }
-                        else { nav.stack.append(.invite(chat.id, nil)) }
-                    } label: {
-                        Image(systemName: "plus").accessibilityLabel(chat.primary ? LocalizedStringKey("Add Device") : "Invite Devices")
-                    }.disabled(!directory.canAdd(to: chat, removed: loader.batch.removed))
-                }
-            }
+        .conversationHeader(hasAdd: !chat.isDissolved) {
+            heading(active)
+        } actions: {
+            actions(active)
         }
         .task(id: model.directory == nil ? nil : request) {
             guard model.directory != nil else { return }
@@ -198,15 +172,157 @@ struct Conversation: View {
         }
         .sheet(item: $loader.selected) { MessageReader(item: $0) }
     }
+    private func heading(_ active: Bool) -> some View {
+        Button { nav.stack.append(.members(chat.id)) } label: {
+            VStack(spacing: 3) {
+                Text(verbatim: chat.title).font(.headline).lineLimit(1)
+                let count = directory.members(chat).count
+                if active {
+                    Group {
+                        if count == 1 { Text("1 device") } else { Text("\(count) devices") }
+                    }.font(.caption).foregroundStyle(Color.muted)
+                }
+            }
+        }.buttonStyle(.plain).disabled(!active).accessibilityHint("Chat members")
+    }
+
+    @ViewBuilder private func actions(_ active: Bool) -> some View {
+        Button { nav.stack.append(.history(chat.id)) } label: {
+            Image(systemName: "magnifyingglass").accessibilityLabel("Search this chat")
+        }.disabled(!active)
+        if !chat.isDissolved {
+            Button {
+                if chat.primary { nav.pairing = true }
+                else { nav.stack.append(.invite(chat.id, nil)) }
+            } label: {
+                Image(systemName: "plus").accessibilityLabel(chat.primary ? LocalizedStringKey("Add Device") : "Invite Devices")
+            }.disabled(!directory.canAdd(to: chat, removed: loader.batch.removed))
+        }
+    }
+
 }
 
 private extension View {
+    @ViewBuilder func conversationHeader<Title: View, Actions: View>(
+        hasAdd: Bool, @ViewBuilder title: () -> Title, @ViewBuilder actions: () -> Actions
+    ) -> some View {
+        if #available(iOS 26, *) {
+            safeAreaBar(edge: .top, spacing: 0) {
+                ConversationHeader(hasAdd: hasAdd, title: title(), actions: actions())
+            }
+        } else {
+            toolbarBackground(.hidden, for: .navigationBar)
+                .overlay(alignment: .top) { ConversationFade(edge: .top).frame(height: 0) }
+                .toolbar {
+                    ToolbarItem(placement: .principal) { title() }
+                    ToolbarItemGroup(placement: .navigationBarTrailing) { actions() }
+                }
+        }
+    }
+
     @ViewBuilder func conversationBar<Bar: View>(@ViewBuilder _ controls: () -> Bar) -> some View {
         if #available(iOS 26, *) {
             safeAreaBar(edge: .bottom, spacing: 0) { controls() }
                 .scrollEdgeEffectStyle(.soft, for: .vertical)
         } else {
             safeAreaInset(edge: .bottom, spacing: 0) { controls() }
+        }
+    }
+}
+
+@available(iOS 26, *)
+private struct ConversationHeader<Title: View, Actions: View>: View {
+    @Environment(\.dismiss) private var dismiss
+    let hasAdd: Bool
+    let title: Title
+    let actions: Actions
+
+    var body: some View {
+        ZStack {
+            HStack(spacing: 0) {
+                Button { dismiss() } label: {
+                    Image(systemName: "chevron.backward").fontWeight(.semibold)
+                        .frame(width: 44, height: 44).contentShape(Circle())
+                }
+                .accessibilityLabel("Back")
+                .glassEffect(.regular.interactive(), in: Circle())
+                Spacer(minLength: 0)
+                HStack(spacing: 10) { actions }
+                    .buttonStyle(ConversationActionStyle())
+                    .glassEffect(.regular.interactive(), in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .font(.system(size: 20, weight: .medium))
+            .foregroundStyle(Color.controlInk)
+            title.font(.body).padding(.horizontal, hasAdd ? 104 : 50)
+        }
+        .padding(.horizontal, 20).padding(.bottom, 10)
+        .background { ConversationFade(edge: .top) }
+        .background { SystemBackSwipe().frame(width: 0, height: 0) }
+    }
+}
+
+private struct ConversationActionStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        Action(configuration: configuration)
+    }
+
+    private struct Action: View {
+        @Environment(\.isEnabled) private var enabled
+        let configuration: ButtonStyleConfiguration
+
+        var body: some View {
+            configuration.label.frame(width: 44, height: 44).contentShape(Circle())
+                .opacity(!enabled ? 0.35 : (configuration.isPressed ? 0.6 : 1))
+        }
+    }
+}
+
+@available(iOS 26, *)
+private struct SystemBackSwipe: UIViewControllerRepresentable {
+    func makeUIViewController(context: Context) -> Controller { Controller() }
+    func updateUIViewController(_ controller: Controller, context: Context) {}
+    static func dismantleUIViewController(_ controller: Controller, coordinator: ()) { controller.restore() }
+
+    final class Controller: UIViewController, UIGestureRecognizerDelegate {
+        private weak var pop: UIGestureRecognizer?
+        private weak var original: UIGestureRecognizerDelegate?
+        private weak var page: UIViewController?
+        private var enabled = false
+
+        override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            guard let nav = navigationController, let top = nav.topViewController,
+                  let container = top.viewIfLoaded, view.isDescendant(of: container),
+                  let gesture = nav.interactivePopGestureRecognizer, gesture.delegate !== self else { return }
+            // Two SwiftUI hosts may overlap during an interactive transition.
+            // Hand back the recognizer before capturing the system delegate.
+            (gesture.delegate as? Controller)?.restore()
+            page = top
+            pop = gesture
+            original = gesture.delegate
+            enabled = gesture.isEnabled
+            gesture.delegate = self
+            gesture.isEnabled = true
+        }
+
+        override func viewDidDisappear(_ animated: Bool) {
+            super.viewDidDisappear(animated)
+            restore()
+        }
+
+        func restore() {
+            guard let pop, pop.delegate === self else { return }
+            pop.delegate = original
+            if navigationController?.topViewController === page { pop.isEnabled = enabled }
+            self.pop = nil
+            page = nil
+        }
+
+        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            guard let nav = navigationController, let page, nav.topViewController === page,
+                  nav.presentedViewController == nil, page.presentedViewController == nil else { return false }
+            return nav.viewControllers.count > 1 && nav.transitionCoordinator == nil && view.window != nil
         }
     }
 }
@@ -254,7 +370,18 @@ private struct ConversationFade: View {
     }
 }
 
+private struct MessageShareSheet: UIViewControllerRepresentable {
+    let text: String
+
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: [text], applicationActivities: nil)
+    }
+
+    func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
+}
+
 private struct MessageBubble: View {
+    @State private var sharing = false
     let item: HistoryItem
     let open: () -> Void
 
@@ -297,14 +424,14 @@ private struct MessageBubble: View {
                         }.padding(14).background(Color.field, in: RoundedRectangle(cornerRadius: 18))
                     }
                 }.buttonStyle(.plain).accessibilityLabel(safeName(name))
+                    .modifier(AttachmentCopyMenu(item: item))
             }
             if let text = item.message.text, !text.isEmpty {
-                MessageText(text: text, outgoing: item.mine)
-                    .padding(.horizontal, 15).padding(.vertical, 11)
-                    .background(item.mine ? Color.outgoingBubble : .field, in: RoundedRectangle(cornerRadius: 19))
+                MessageText(text: text, outgoing: item.mine, bubbleDate: item.message.date,
+                            shareMessage: { sharing = true })
+                    .sheet(isPresented: $sharing) { MessageShareSheet(text: text) }
                     .padding(.top, item.message.file == nil ? 0 : 8)
             }
-            MessageCopyButton(item: item, belowBubble: true)
         }
         .padding(item.mine ? .leading : .trailing, 42)
         .frame(maxWidth: .infinity, alignment: item.mine ? .trailing : .leading)

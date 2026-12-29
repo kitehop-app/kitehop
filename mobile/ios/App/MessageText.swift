@@ -297,7 +297,7 @@ enum MessageRenderer {
     }
 }
 
-private final class SelectableTextView: UITextView, UITextViewDelegate {
+class SelectableTextView: UITextView, UITextViewDelegate {
     struct Content: Equatable {
         let text: String
         let outgoing: Bool
@@ -311,6 +311,7 @@ private final class SelectableTextView: UITextView, UITextViewDelegate {
     // UIKit handles a long press on an attachment separately from selection.
     func textView(_ textView: UITextView, menuConfigurationFor textItem: UITextItem,
                   defaultMenu: UIMenu) -> UITextItem.MenuConfiguration? {
+        guard isSelectable else { return nil }
         guard case .textAttachment(let attachment) = textItem.content,
               let equation = attachment as? EquationImage else { return .init(menu: defaultMenu) }
         func copyAction(_ title: String, text: String) -> UIAction {
@@ -333,9 +334,218 @@ private final class SelectableTextView: UITextView, UITextViewDelegate {
     }
 }
 
+// Lift the complete message first. Native text gestures and selection
+// handles are only active after the reader chooses a passage.
+final class BubbleTextView: SelectableTextView, UIContextMenuInteractionDelegate, UIEditMenuInteractionDelegate {
+    private final class BackgroundTap: NSObject, UIGestureRecognizerDelegate {
+        weak var bubble: BubbleTextView?
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            guard let bubble, let touched = touch.view else { return false }
+            return !touched.isDescendant(of: bubble)
+        }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                               shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
+    }
+
+    private let backgroundTap = BackgroundTap()
+    private var changingSelection = false
+    private lazy var menu = UIEditMenuInteraction(delegate: self)
+    var date: Date?
+    var shareMessage: (() -> Void)?
+    private var afterMenu: (() -> Void)?
+    private lazy var outside = UITapGestureRecognizer(target: self, action: #selector(tappedOutside))
+
+    func prepareBubble() {
+        // The navigation tint can match the fill of an outgoing bubble.
+        tintColor = .systemBlue
+        textContainerInset = UIEdgeInsets(top: 11, left: 15, bottom: 11, right: 15)
+        isSelectable = false
+        addInteraction(UIContextMenuInteraction(delegate: self))
+        layer.cornerRadius = 19
+        layer.cornerCurve = .continuous
+        addInteraction(menu)
+        backgroundTap.bubble = self
+        outside.delegate = backgroundTap
+        outside.cancelsTouchesInView = false
+        accessibilityCustomActions = [
+            UIAccessibilityCustomAction(name: String(localized: "Copy")) { [weak self] _ in
+                guard let self, let source = copyText else { return false }
+                UIPasteboard.general.string = source
+                clearSelection()
+                return true
+            },
+            UIAccessibilityCustomAction(name: String(localized: "Select text")) { [weak self] _ in
+                guard let self else { return false }
+                return beginSelection(at: .zero)
+            }
+        ]
+    }
+
+    func contextMenuInteraction(_ interaction: UIContextMenuInteraction,
+                                configurationForMenuAtLocation point: CGPoint) -> UIContextMenuConfiguration? {
+        guard !isSelectable, let source = displayed?.text else { return nil }
+        let title = date?.formatted(.dateTime.day().month(.abbreviated).hour().minute()) ?? ""
+        let formula = equation(at: point)
+        return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
+            func copy(_ title: String, _ value: String) -> UIAction {
+                UIAction(title: title, image: UIImage(systemName: "doc.on.doc")) { [weak self] _ in
+                    guard let self, window != nil, displayed?.text == source else { return }
+                    UIPasteboard.general.string = value
+                }
+            }
+            var actions = [
+                copy(String(localized: "Copy"), source),
+                UIAction(title: String(localized: "Select text"), image: UIImage(systemName: "text.cursor")) { [weak self] _ in
+                    self?.afterMenu = { [weak self] in
+                        guard let self, displayed?.text == source else { return }
+                        beginSelection(at: point)
+                    }
+                }
+            ]
+            if let symbol = formula?.symbol {
+                actions.append(copy(String(localized: "Copy \(symbol)"), symbol))
+            }
+            if let formula, formula.source != source {
+                actions.append(copy(String(localized: "Copy LaTeX"), formula.source))
+            }
+            actions.append(UIAction(title: String(localized: "Share message"), image: UIImage(systemName: "square.and.arrow.up")) { [weak self] _ in
+                self?.afterMenu = { [weak self] in
+                    guard let self, window != nil, displayed?.text == source else { return }
+                    shareMessage?()
+                }
+            })
+            return UIMenu(title: title, children: actions)
+        }
+    }
+
+    func contextMenuInteraction(_ interaction: UIContextMenuInteraction,
+                                willEndFor configuration: UIContextMenuConfiguration,
+                                animator: UIContextMenuInteractionAnimating?) {
+        let finish = { [weak self] in
+            guard let self else { return }
+            let action = afterMenu
+            afterMenu = nil
+            action?()
+        }
+        if let animator { animator.addCompletion(finish) }
+        else { DispatchQueue.main.async(execute: finish) }
+    }
+
+    @discardableResult
+    func beginSelection(at point: CGPoint) -> Bool {
+        guard let window, attributedText.length > 0 else { return false }
+        changingSelection = true
+        defer { changingSelection = false }
+        isSelectable = true
+        guard becomeFirstResponder() else { clearSelection(); return false }
+        if let passage = passage(at: point), !passage.isEmpty {
+            selectedTextRange = passage
+        } else {
+            selectedRange = NSRange(location: 0, length: attributedText.length)
+        }
+        if outside.view == nil {
+            // Observe content taps without competing with the edit menu overlay.
+            var page: UIView = self
+            while let parent = page.superview, parent !== window { page = parent }
+            page.addGestureRecognizer(outside)
+        }
+        menu.presentEditMenu(with: UIEditMenuConfiguration(identifier: nil, sourcePoint: point))
+        return true
+    }
+
+    private func passage(at point: CGPoint) -> UITextRange? {
+        if let character = characterRange(at: point), !character.isEmpty,
+           let word = tokenizer.rangeEnclosingPosition(character.start, with: .word, inDirection: .storage(.forward)),
+           !word.isEmpty { return word }
+        guard let position = closestPosition(to: point) else { return nil }
+        for direction in [UITextStorageDirection.forward, .backward] {
+            if let word = tokenizer.rangeEnclosingPosition(position, with: .word, inDirection: .storage(direction)),
+               !word.isEmpty { return word }
+        }
+        return characterRange(at: point)
+    }
+
+    func textViewDidChangeSelection(_ textView: UITextView) {
+        guard !changingSelection, isSelectable else { return }
+        if selectedRange.length == 0 { clearSelection() }
+    }
+
+    func editMenuInteraction(_ interaction: UIEditMenuInteraction, menuFor configuration: UIEditMenuConfiguration,
+                             suggestedActions: [UIMenuElement]) -> UIMenu? {
+        let copy = UIAction(title: String(localized: "Copy"), image: UIImage(systemName: "doc.on.doc")) { [weak self] _ in
+            self?.copy(nil)
+        }
+        return UIMenu(children: [copy])
+    }
+
+    private func equation(at point: CGPoint) -> EquationImage? {
+        // An attachment occupies a single code unit. UIKit may report the
+        // caret immediately after it rather than a character under the finger.
+        if attributedText.length == 1 {
+            return attributedText.attribute(.attachment, at: 0, effectiveRange: nil) as? EquationImage
+        }
+        guard let caret = closestPosition(to: point) else { return nil }
+        let index = offset(from: beginningOfDocument, to: caret)
+        for i in [index, index - 1] where i >= 0 && i < attributedText.length {
+            guard let equation = attributedText.attribute(.attachment, at: i, effectiveRange: nil) as? EquationImage,
+                  let start = position(from: beginningOfDocument, offset: i),
+                  let end = position(from: start, offset: 1), let range = textRange(from: start, to: end),
+                  firstRect(for: range).contains(point) else { continue }
+            return equation
+        }
+        return nil
+    }
+
+    func editMenuInteraction(_ interaction: UIEditMenuInteraction,
+                             targetRectFor configuration: UIEditMenuConfiguration) -> CGRect {
+        guard let selection = selectedTextRange else { return bounds }
+        return firstRect(for: selection)
+    }
+
+    var copyText: String? {
+        if !isSelectable { return displayed?.text }
+        guard isFirstResponder, selectedRange.length > 0 else { return nil }
+        return MessageRenderer.selection(in: attributedText, range: selectedRange)
+    }
+
+    override func copy(_ sender: Any?) {
+        guard isSelectable, let copyText else { return }
+        UIPasteboard.general.string = copyText
+        clearSelection()
+    }
+
+    @objc private func tappedOutside() {
+        if !bounds.contains(outside.location(in: self)) { clearSelection() }
+    }
+
+    override func resignFirstResponder() -> Bool {
+        guard super.resignFirstResponder() else { return false }
+        clearSelection()
+        return true
+    }
+
+    func clearSelection() {
+        guard isSelectable else { return }
+        outside.view?.removeGestureRecognizer(outside)
+        menu.dismissMenu()
+        isSelectable = false
+        selectedRange = NSRange(location: 0, length: 0)
+        if isFirstResponder { _ = super.resignFirstResponder() }
+    }
+
+    override func willMove(toWindow newWindow: UIWindow?) {
+        if newWindow !== window { afterMenu = nil; clearSelection() }
+        super.willMove(toWindow: newWindow)
+    }
+}
+
 struct MessageText: UIViewRepresentable {
     let text: String
     var outgoing = false
+    var bubbleDate: Date?
+    var shareMessage: (() -> Void)?
     var document = false
     var markdown = true
     @Environment(\.colorScheme) private var scheme
@@ -343,7 +553,7 @@ struct MessageText: UIViewRepresentable {
     @Environment(\.legibilityWeight) private var weight
 
     func makeUIView(context: Context) -> UITextView {
-        let view = SelectableTextView()
+        let view = bubbleDate != nil ? BubbleTextView() : SelectableTextView()
         view.delegate = view
         view.isEditable = false
         view.isSelectable = true
@@ -353,14 +563,21 @@ struct MessageText: UIViewRepresentable {
         view.textContainerInset = document ? UIEdgeInsets(top: 18, left: 18, bottom: 18, right: 18) : .zero
         view.textContainer.lineFragmentPadding = 0
         view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        (view as? BubbleTextView)?.prepareBubble()
         return view
     }
 
     func updateUIView(_ uiView: UITextView, context: Context) {
         guard let view = uiView as? SelectableTextView else { return }
+        if let bubble = view as? BubbleTextView {
+            bubble.date = bubbleDate
+            bubble.shareMessage = shareMessage
+            bubble.backgroundColor = UIColor(outgoing ? Color.outgoingBubble : Color.field)
+        }
         let key = SelectableTextView.Content(text: text, outgoing: outgoing, markdown: markdown,
                                              scheme: scheme, dynamicSize: dynamicSize, bold: weight == .bold)
         guard view.displayed != key else { return }
+        (view as? BubbleTextView)?.clearSelection()
         let color: UIColor = outgoing || scheme == .dark ? .white : .black
         let category = UIContentSizeCategory(dynamicSize)
         let traits = UITraitCollection(traitsFrom: [

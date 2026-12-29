@@ -60,16 +60,62 @@ final class ImageCopyOrder {
 }
 
 struct MessageCopyButton: View {
+    let item: HistoryItem
+    var file: Attachment?
+    var complete: Bool?
+
+    var body: some View {
+        CopyControl(item: item, file: file, complete: complete, attachment: file != nil) { label, copying, enabled, copy in
+            Button(action: copy) {
+                Group {
+                    if copying { ProgressView().controlSize(.mini) }
+                    else {
+                        Image(systemName: label.copied ? "checkmark" : "doc.on.doc")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(enabled ? Color.controlInk : .muted)
+                    }
+                }
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain).disabled(!enabled || copying)
+            .accessibilityLabel(label.title)
+            .accessibilityHint(enabled ? Text("") : Text("Download to copy this image."))
+        }
+    }
+}
+
+struct AttachmentCopyMenu: ViewModifier {
+    let item: HistoryItem
+
+    func body(content: Content) -> some View {
+        // The request must outlive the transient menu, but never the row.
+        CopyControl(item: item, attachment: true) { label, copying, enabled, copy in
+            content.contextMenu {
+                Button(action: copy) {
+                    Label(label.title, systemImage: label.copied ? "checkmark" : "doc.on.doc")
+                }.disabled(!enabled || copying)
+            }
+            .accessibilityHint(enabled ? Text("") : Text("Download to copy this image."))
+            .accessibilityActions {
+                if enabled && !copying { Button(label.title, action: copy) }
+            }
+        }
+    }
+}
+
+private struct CopyControl<Content: View>: View {
     @EnvironmentObject private var model: SampleModel
     @Environment(\.scenePhase) private var phase
     let item: HistoryItem
     var file: Attachment?
     var complete: Bool?
-    var belowBubble = false
+    let attachment: Bool
+    let content: ((title: LocalizedStringKey, copied: Bool), Bool, Bool, @escaping () -> Void) -> Content
     @State private var request: ImageCopyOrder.Request?
     private var copying: Bool { request != nil }
     @State private var copied = false
-    private var action: MessageCopy { MessageCopy(item, attachment: file != nil) }
+    private var action: MessageCopy { MessageCopy(item, attachment: attachment) }
     private var label: LocalizedStringKey {
         if copying { return "Copying…" }
         return copied ? "Copied" : action.title
@@ -79,7 +125,7 @@ struct MessageCopyButton: View {
     }
 
     var body: some View {
-        Button {
+        content((label, copied), copying, available) {
             guard available, !copying, phase == .active else { return }
             switch action {
             case .text(let text), .filename(let text):
@@ -88,25 +134,10 @@ struct MessageCopyButton: View {
             case .image:
                 request = ImageCopyOrder.shared.begin(message: item.id, changeCount: UIPasteboard.general.changeCount)
             }
-        } label: {
-            Group {
-                if copying { ProgressView().controlSize(.mini) }
-                else {
-                    Image(systemName: copied ? "checkmark" : "doc.on.doc")
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(available ? Color.controlInk : .muted)
-                }
-            }
-            .padding(.top, belowBubble ? 7 : 0)
-            .frame(minWidth: 44, minHeight: 44, alignment: belowBubble ? .top : .center)
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain).disabled(!available || copying)
-        .accessibilityLabel(label)
-        .onChange(of: phase) { if $0 != .active { cancel() } }
-        .onChange(of: item.id) { _ in cancel() }
+        .onChange(of: phase) { if phase != .active { cancel() } }
+        .onChange(of: item.id) { cancel() }
         .onDisappear { cancel() }
-        .accessibilityHint(available ? Text("") : Text("Download to copy this image."))
         .task(id: request) {
             guard let request, phase == .active else { return }
             defer {
