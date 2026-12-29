@@ -71,7 +71,7 @@ struct SearchControls: View {
                         SheetButton("Done", icon: "checkmark") { filter.day = date; calendarOpen = false }
                     }
                 }
-            }.privateSurface()
+            }
         }
     }
 

@@ -3,6 +3,7 @@ import SwiftUI
 struct SettingsPage: View {
     @EnvironmentObject private var model: SampleModel
     @AppStorage("appearance") private var appearance = "system"
+    @AppStorage(ScenePrivacyCover.preference) private var privacyCover = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.openURL) private var openURL
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -57,6 +58,13 @@ struct SettingsPage: View {
                 }
             }
             Text("Previews appear only while KiteHop is active, for new messages from other chats.")
+                .font(.footnote).foregroundStyle(Color.muted)
+            Panel(title: "Privacy") {
+                Toggle(isOn: $privacyCover) {
+                    Label("Privacy shield", systemImage: "eye.slash")
+                }.tint(.amber).panelRow().accessibilityIdentifier("settings.privacyCover")
+            }
+            Text("Off by default. Your app switcher preview may show messages. Turn on to hide KiteHop on this device during app switching and system prompts. Pairing digits stay hidden either way.")
                 .font(.footnote).foregroundStyle(Color.muted)
             Panel(title: "Across devices") {
                 Toggle(isOn: Binding(get: { model.relayEnabled }, set: { enabled in

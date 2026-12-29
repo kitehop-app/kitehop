@@ -32,6 +32,7 @@ private struct KiteHopView: View {
     @StateObject private var model = SampleModel()
     @StateObject private var nav = Navigation()
     @AppStorage("appearance") private var appearance = "system"
+    @AppStorage(ScenePrivacyCover.preference) private var privacyCover = false
     @State private var firstLaunch = true
     @State private var previous: ChatDirectory?
     @State private var incoming: Chat?
@@ -99,13 +100,12 @@ private struct KiteHopView: View {
         .onChange(of: nav.stack) { stack in
             if let incoming, stack.contains(.conversation(incoming.id)) { self.incoming = nil }
         }
-        .background(ScenePrivacyCover())
+        .background(ScenePrivacyCover(mode: privacyCover ? .scene : .off))
         .operationAlert(model)
-        .sheet(isPresented: $nav.pairing) { PairingView().privateSurface() }
+        .sheet(isPresented: $nav.pairing) { PairingView() }
         .environmentObject(model).environmentObject(nav)
         .tint(.hop)
         .preferredColorScheme(appearance == "system" ? nil : appearance == "dark" ? .dark : .light)
-        .opacity(phase == .active ? 1 : 0)
         .onAppear { observe(phase) }
         .onChange(of: phase) { observe($0) }
     }

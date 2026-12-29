@@ -193,7 +193,7 @@ struct HistoryPage: View {
         .navigationTitle(scope.flatMap(directory.chat)?.title ?? String(localized: "Search chat history"))
         .onChange(of: filter) { _ in loader.pages = 1 }
         .task(id: request) { await loader.watch(request, using: model) }
-        .sheet(item: $loader.selected) { MessageReader(item: $0).privateSurface() }
+        .sheet(item: $loader.selected) { MessageReader(item: $0) }
     }
 
     private func result(_ item: HistoryItem) -> some View {

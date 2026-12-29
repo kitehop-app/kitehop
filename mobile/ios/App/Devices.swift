@@ -179,7 +179,7 @@ struct DeviceDetail: View {
                 NavigationLink("Invite to a Chat", value: Route.choose(peer.id)).buttonStyle(PrimaryButtonStyle())
             }
         }.navigationTitle("Device Details")
-            .sheet(isPresented: $rename) { RenameDevice(peer: peer, directory: directory).privateSurface() }
+            .sheet(isPresented: $rename) { RenameDevice(peer: peer, directory: directory) }
     }
 }
 

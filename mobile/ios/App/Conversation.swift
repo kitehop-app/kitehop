@@ -78,7 +78,7 @@ struct Conversation: View {
             }
         }
         .task(id: request) { await loader.watch(request, using: model) }
-        .sheet(item: $loader.selected) { MessageReader(item: $0).privateSurface() }
+        .sheet(item: $loader.selected) { MessageReader(item: $0) }
     }
 }
 

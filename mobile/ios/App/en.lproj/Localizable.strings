@@ -223,3 +223,6 @@
 "Enable only" = "Enable only";
 "Paste settings" = "Paste settings";
 "To avoid repeated prompts, open Settings → KiteHop → Paste from Other Apps and choose Allow. This option may appear only after your first paste. If you deny access, this copy is skipped." = "To avoid repeated prompts, open Settings → KiteHop → Paste from Other Apps and choose Allow. This option may appear only after your first paste. If you deny access, this copy is skipped.";
+"Privacy" = "Privacy";
+"Privacy shield" = "Privacy shield";
+"Off by default. Your app switcher preview may show messages. Turn on to hide KiteHop on this device during app switching and system prompts. Pairing digits stay hidden either way." = "Off by default. Your app switcher preview may show messages. Turn on to hide KiteHop on this device during app switching and system prompts. Pairing digits stay hidden either way.";

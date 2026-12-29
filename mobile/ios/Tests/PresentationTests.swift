@@ -133,14 +133,66 @@ final class PresentationTests: XCTestCase {
         let observer = ScenePrivacyCover.Observer()
         host.addSubview(observer)
         observer.hideContent()
+        XCTAssertNil(observer.cover)
+        let original = scene.keyWindow
+        observer.mode = .scene
         let curtain = try XCTUnwrap(observer.cover)
         XCTAssertFalse(curtain.isHidden)
         XCTAssertFalse(curtain.isKeyWindow)
+        XCTAssertFalse(curtain.canBecomeKey)
+        XCTAssertTrue(scene.keyWindow === original)
+        XCTAssertFalse(curtain.isUserInteractionEnabled)
         XCTAssertGreaterThan(curtain.windowLevel, .alert)
+        let brand = try XCTUnwrap(curtain.rootViewController?.view)
+        XCTAssertEqual(brand.backgroundColor, UIColor(red: 1, green: 190 / 255, blue: 77 / 255, alpha: 1))
+        let images = brand.subviews.compactMap { $0 as? UIImageView }
+        XCTAssertEqual(images.count, 2)
+        let rabbit = try XCTUnwrap(images.first)
+        let name = try XCTUnwrap(images.last)
+        for size in [CGSize(width: 320, height: 540), CGSize(width: 1194, height: 834)] {
+            brand.bounds = CGRect(origin: .zero, size: size)
+            brand.layoutIfNeeded()
+            for image in images {
+                XCTAssertNotNil(image.image)
+                XCTAssertTrue(brand.bounds.contains(image.frame))
+                XCTAssertEqual(image.center.x, brand.bounds.midX, accuracy: 2)
+            }
+            XCTAssertLessThan(rabbit.frame.maxY, name.frame.minY)
+        }
+        observer.hideContent()
+        XCTAssertTrue(observer.cover === curtain)
         observer.showContent()
         XCTAssertTrue(curtain.isHidden)
         XCTAssertNil(observer.cover)
         observer.removeFromSuperview()
+    }
+
+    @MainActor
+    func testPairingMaskIsIndependentOfScenePreference() throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let host = UIWindow(windowScene: scene)
+        let screen = ScenePrivacyCover.Observer()
+        let code = ScenePrivacyCover.Observer()
+        code.mode = .digits
+        host.addSubview(screen)
+        host.addSubview(code)
+        defer { screen.removeFromSuperview(); code.removeFromSuperview() }
+        screen.hideContent()
+        code.hideContent()
+        XCTAssertNil(screen.cover)
+        XCTAssertNil(code.cover)
+        XCTAssertEqual(code.backgroundColor?.cgColor.alpha, 1)
+        screen.mode = .scene
+        XCTAssertNotNil(screen.cover)
+        screen.mode = .off
+        XCTAssertNil(screen.cover)
+        XCTAssertEqual(code.backgroundColor?.cgColor.alpha, 1)
+        code.showContent()
+        XCTAssertEqual(code.backgroundColor?.cgColor.alpha, 0)
+        screen.mode = .scene
+        XCTAssertNotNil(screen.cover)
+        screen.detach()
+        XCTAssertNil(screen.cover)
     }
 
     func testUnknownNotificationPreferenceIsPrivate() {

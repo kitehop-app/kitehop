@@ -223,3 +223,6 @@
 "Enable only" = "仅开启";
 "Paste settings" = "粘贴权限设置";
 "To avoid repeated prompts, open Settings → KiteHop → Paste from Other Apps and choose Allow. This option may appear only after your first paste. If you deny access, this copy is skipped." = "为避免反复询问，请在「设置」→ KiteHop →「从其他 App 粘贴」中选择「允许」。首次粘贴后才可能出现此项。若拒绝，本次复制的内容将跳过。";
+"Privacy" = "隐私";
+"Privacy shield" = "隐私遮罩";
+"Off by default. Your app switcher preview may show messages. Turn on to hide KiteHop on this device during app switching and system prompts. Pairing digits stay hidden either way." = "默认关闭，多任务预览中可能显示消息。开启后，在本机切换 App 或弹出系统提示时隐藏 KiteHop 内容。无论是否开启，配对数字都会在这些情况下隐藏。";

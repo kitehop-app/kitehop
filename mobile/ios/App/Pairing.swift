@@ -214,7 +214,7 @@ struct PairingView: View {
             Text(verbatim: "\(status.code.prefix(3)) \(status.code.suffix(3))")
                 .font(.system(.largeTitle, design: .rounded).weight(.bold)).monospacedDigit()
                 .tracking(4).foregroundStyle(Color.hop).frame(maxWidth: .infinity, minHeight: 84)
-                .background(Color.field, in: RoundedRectangle(cornerRadius: 18)).privacySensitive()
+                .background(Color.field, in: RoundedRectangle(cornerRadius: 18)).protectPairingDigits()
             if status.step == "confirm" && !status.token.isEmpty {
                 Text("Does the other device say the digits match?").font(.headline)
                 Button("Yes, pair this device") { model.perform(.confirm(token: status.token, accept: true)) }
@@ -248,7 +248,7 @@ private struct DigitsEntry: View {
 
     var body: some View {
         Text("Enter the six digits on the new device").font(.title2.bold())
-        PairingDigits(text: $digits).frame(maxWidth: 398).frame(maxWidth: .infinity).privacySensitive()
+        PairingDigits(text: $digits).frame(maxWidth: 398).frame(maxWidth: .infinity).protectPairingDigits()
         Button("Check digits") {
             model.perform(.digits(token: token, value: digits))
             digits = ""
