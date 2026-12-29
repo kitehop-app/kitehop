@@ -17,28 +17,11 @@ func iconPNG(size int) ([]byte, error) {
 	return artwork.ReadFile(fmt.Sprintf("icons/app-%d.png", size))
 }
 
-func macIcon() ([]byte, error) {
-	// PNG representations at standard and Retina resolutions.
-	layers := []struct {
-		tag  string
-		size int
-	}{
-		{"icp4", 16}, {"icp5", 32}, {"ic07", 128}, {"ic08", 256}, {"ic09", 512},
-		{"ic11", 32}, {"ic12", 64}, {"ic13", 256}, {"ic14", 512}, {"ic10", 1024},
-	}
-	data := []byte("icns\x00\x00\x00\x00")
-	for _, layer := range layers {
-		png, err := iconPNG(layer.size)
-		if err != nil {
-			return nil, err
-		}
-		data = append(data, layer.tag...)
-		data = binary.BigEndian.AppendUint32(data, uint32(8+len(png)))
-		data = append(data, png...)
-	}
-	binary.BigEndian.PutUint32(data[4:], uint32(len(data)))
-	return data, nil
-}
+// Keep the native iconutil representations. The small 1x layers use ARGB,
+// while the larger and Retina layers use PNG.
+//
+//go:embed icons/dock.icns
+var dockIcon []byte
 
 func windowsIcon() ([]byte, error) {
 	sizes := [...]int{16, 24, 32, 48, 64, 128, 256}
@@ -65,11 +48,7 @@ func windowsIcon() ([]byte, error) {
 func (t target) installIcon(root, resources string) error {
 	switch t.os {
 	case "darwin":
-		icon, err := macIcon()
-		if err != nil {
-			return err
-		}
-		return os.WriteFile(filepath.Join(resources, "KiteHop.icns"), icon, 0o644)
+		return os.WriteFile(filepath.Join(resources, "KiteHop.icns"), dockIcon, 0o644)
 	case "windows":
 		icon, err := windowsIcon()
 		if err != nil {

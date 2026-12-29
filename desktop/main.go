@@ -57,6 +57,27 @@ func main() {
 	}
 }
 
+func (w *shell) options(macBundle bool) application.Options {
+	options := application.Options{
+		Name:    "KiteHop",
+		Mac:     application.MacOptions{ApplicationShouldTerminateAfterLastWindowClosed: false},
+		Windows: application.WindowsOptions{DisableQuitOnLastWindowClosed: true},
+		Linux:   application.LinuxOptions{DisableQuitOnLastWindowClosed: true},
+		// The ephemeral loopback origin is the only frontend. No Go bindings,
+		// embedded pages or URL-bearing framework logs are needed here.
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Assets: application.AssetOptions{Handler: http.NotFoundHandler(), DisableLogging: true},
+	}
+	// Let macOS keep the bundle's multi-resolution Dock icon and its margins.
+	if !macBundle {
+		options.Icon = icons.App
+	}
+	if runtime.GOOS == "windows" {
+		options.RawMessageHandler = w.caption
+	}
+	return options
+}
+
 func run(assets string, smoke bool) error {
 	exe, err := os.Executable()
 	if err != nil {
@@ -67,10 +88,11 @@ func run(assets string, smoke bool) error {
 		return err
 	}
 	bin := filepath.Dir(exe)
+	macBundle := runtime.GOOS == "darwin" && filepath.Base(bin) == "MacOS" && filepath.Base(filepath.Dir(bin)) == "Contents"
 	packaged := assets == ""
 	if packaged {
 		assets = filepath.Join(bin, "web", "dist")
-		if runtime.GOOS == "darwin" && filepath.Base(bin) == "MacOS" && filepath.Base(filepath.Dir(bin)) == "Contents" {
+		if macBundle {
 			assets = filepath.Join(filepath.Dir(bin), "Resources", "web", "dist")
 		}
 	}
@@ -105,20 +127,7 @@ func run(assets string, smoke bool) error {
 	if smoke {
 		w.smoke = make(chan opened, 1)
 	}
-	options := application.Options{
-		Name:    "KiteHop",
-		Icon:    icons.App,
-		Mac:     application.MacOptions{ApplicationShouldTerminateAfterLastWindowClosed: false},
-		Windows: application.WindowsOptions{DisableQuitOnLastWindowClosed: true},
-		Linux:   application.LinuxOptions{DisableQuitOnLastWindowClosed: true},
-		// The ephemeral loopback origin is the only frontend. No Go bindings,
-		// embedded pages or URL-bearing framework logs are needed here.
-		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
-		Assets: application.AssetOptions{Handler: http.NotFoundHandler(), DisableLogging: true},
-	}
-	if runtime.GOOS == "windows" {
-		options.RawMessageHandler = w.caption
-	}
+	options := w.options(macBundle)
 	if !smoke && packaged {
 		options.SingleInstance = &application.SingleInstanceOptions{
 			UniqueID:               "app.kitehop.desktop",

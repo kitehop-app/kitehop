@@ -4,16 +4,20 @@ import (
 	"bytes"
 	"debug/pe"
 	"encoding/binary"
+	"fmt"
+	"image"
+	"image/color"
 	"image/png"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/kitehop-app/kitehop/packaging/icons"
 )
 
-func checkFrame(t *testing.T, frame []byte, size int) {
+func checkFrame(t *testing.T, frame []byte, size int) image.Image {
 	t.Helper()
 	img, err := png.Decode(bytes.NewReader(frame))
 	must(t, err)
@@ -30,6 +34,7 @@ func checkFrame(t *testing.T, frame []byte, size int) {
 	if r != 0x2727 || g != 0x2121 || b != 0x2222 || a != 0xffff {
 		t.Fatalf("missing dark rabbit at %dpx", size)
 	}
+	return img
 }
 
 func checkWindowsIcon(t *testing.T, ico []byte) {
@@ -55,14 +60,50 @@ func checkWindowsIcon(t *testing.T, ico []byte) {
 	}
 }
 
+func checkDockFrame(t *testing.T, tag string, frame []byte, size int) {
+	t.Helper()
+	img := checkFrame(t, frame, size)
+	// The 824px face is centered on a 1024px canvas. Allow one
+	// partially covered pixel at either edge when scaling down.
+	margin := size * 100 / 1024
+	solid := (size*100 + 1023) / 1024
+	for i := range size {
+		for _, c := range []color.Color{img.At(i, size/2), img.At(size/2, i)} {
+			_, _, _, a := c.RGBA()
+			distance := min(i, size-1-i)
+			if (distance < margin && a != 0) || (distance >= solid && a != 0xffff) {
+				t.Fatalf("%s: unexpected Dock margin at pixel %d (alpha %d)", tag, i, a)
+			}
+		}
+	}
+}
+
+// Test the OS decoder too. A PNG payload that decodes in Go can still
+// display as corrupt artwork if the ICNS type is wrong.
+func TestMacIconSet(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("iconutil is a macOS tool")
+	}
+	out := filepath.Join(t.TempDir(), "KiteHop.iconset")
+	if log, err := exec.Command("/usr/bin/iconutil", "-c", "iconset", "icons/dock.icns", "-o", out).CombinedOutput(); err != nil {
+		t.Fatalf("iconutil: %v: %s", err, log)
+	}
+	for _, size := range []int{16, 32, 128, 256, 512} {
+		base := fmt.Sprintf("icon_%dx%d", size, size)
+		for suffix, pixels := range map[string]int{".png": size, "@2x.png": size * 2} {
+			name := base + suffix
+			checkDockFrame(t, name, read(t, filepath.Join(out, name)), pixels)
+		}
+	}
+}
+
 func TestDockAndTrayIcons(t *testing.T) {
-	data, err := macIcon()
-	must(t, err)
+	data := dockIcon
 	if len(data) < 8 || string(data[:4]) != "icns" || int(binary.BigEndian.Uint32(data[4:])) != len(data) {
 		t.Fatal("invalid icon header")
 	}
 	expected := map[string]int{
-		"icp4": 16, "icp5": 32, "ic07": 128, "ic08": 256, "ic09": 512,
+		"ic04": 16, "ic05": 32, "ic07": 128, "ic08": 256, "ic09": 512,
 		"ic11": 32, "ic12": 64, "ic13": 256, "ic14": 512, "ic10": 1024,
 	}
 	for rest := data[8:]; len(rest) > 0; {
@@ -70,10 +111,19 @@ func TestDockAndTrayIcons(t *testing.T) {
 			t.Fatal("short icon chunk")
 		}
 		tag, end := string(rest[:4]), int(binary.BigEndian.Uint32(rest[4:]))
-		if end <= 8 || end > len(rest) || expected[tag] == 0 {
+		if end <= 8 || end > len(rest) || (tag != "info" && expected[tag] == 0) {
 			t.Fatal("invalid icon chunk", tag)
 		}
-		checkFrame(t, rest[8:end], expected[tag])
+		switch tag {
+		case "info":
+			// Optional asset metadata.
+		case "ic04", "ic05":
+			if !bytes.HasPrefix(rest[8:end], []byte("ARGB")) {
+				t.Fatalf("invalid native icon layer %s", tag)
+			}
+		default:
+			checkDockFrame(t, tag, rest[8:end], expected[tag])
+		}
 		delete(expected, tag)
 		rest = rest[end:]
 	}
