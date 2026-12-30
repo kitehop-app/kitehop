@@ -94,7 +94,7 @@ func (s *Server) Directory(ctx context.Context, withChanges bool) (List, string)
 type change struct {
 	name, icon, device string
 	devices            []string
-	join               bool
+	join, hidden       bool
 }
 
 func readChange(r io.Reader, op string) (change, string) {
@@ -117,18 +117,22 @@ func readChange(r io.Reader, op string) (change, string) {
 		}
 		value, str := v.(string)
 		switch {
-		case k == "name" && op != "/invite" && !isDeparture(op) && str:
+		case k == "name" && (op == "/chats" || op == "/alias" || op == "/name") && str:
 			in.name = strings.TrimSpace(value)
 		case k == "icon" && (op == "/chats" || op == "/name") && str && validIcon(value):
 			in.icon = value
-		case k == "device" && (op == "/alias" || isDeparture(op)) && str && validDevice(value):
+		case k == "device" && (op == "/alias" || op == "/visibility" || isDeparture(op)) && str && validDevice(value):
 			in.device = value
-		case k == "join" && op == "/chats":
+		case k == "hidden" && op == "/visibility", k == "join" && op == "/chats":
 			b, ok := v.(bool)
 			if !ok {
 				return in, "input"
 			}
-			in.join = b
+			if k == "hidden" {
+				in.hidden = b
+			} else {
+				in.join = b
+			}
 		case k == "devices" && (op == "/chats" || op == "/invite") && v == json.Delim('['):
 			for d.More() {
 				var id string
@@ -147,8 +151,8 @@ func readChange(r io.Reader, op string) (change, string) {
 	if t, err := d.Token(); err != nil || t != json.Delim('}') || d.Decode(new(any)) != io.EOF {
 		return in, "input"
 	}
-	if isDeparture(op) {
-		if in.device == "" {
+	if isDeparture(op) || op == "/visibility" {
+		if in.device == "" || op == "/visibility" && !seen["hidden"] {
 			return in, "input"
 		}
 		return in, ""
@@ -187,6 +191,18 @@ func (s *Server) validTargets(ids []string) bool {
 func (s *Server) modify(ctx context.Context, i int, op string, in change) (any, string) {
 	c := s.catalog.Entries[i]
 	switch op {
+	case "/visibility":
+		// Only change the directory entry. The archived service stays read-only.
+		if i == 0 || !c.Dissolved {
+			return nil, "forbidden"
+		}
+		if deviceString(s.active[c.ID].app.DeviceID()) != in.device {
+			return nil, "expired"
+		}
+		if c.Hidden == in.hidden {
+			return api.Result{}, ""
+		}
+		c.Hidden = in.hidden
 	case "/alias":
 		if i != 0 || in.device != deviceString(s.primary.DeviceID()) && !s.validTargets([]string{in.device}) {
 			return nil, "input"
@@ -239,6 +255,9 @@ func (s *Server) modify(ctx context.Context, i int, op string, in change) (any, 
 	out, err := s.update(ctx, i, c)
 	if err != nil {
 		return nil, "storage"
+	}
+	if op == "/visibility" {
+		return api.Result{}, ""
 	}
 	if op == "/alias" {
 		s.mu.Lock()

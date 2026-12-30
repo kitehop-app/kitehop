@@ -10,6 +10,7 @@ import (
 
 func TestChatWindowBoundary(t *testing.T) {
 	prefix := "/chats/" + strings.Repeat("e", 32)
+	visibility := `{"device":"` + deviceID + `","hidden":true}`
 	dir := localService(t, func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method + " " + r.URL.Path {
 		case "GET /chats", "POST /chats", "POST " + prefix + "/name", "DELETE " + prefix,
@@ -23,6 +24,11 @@ func TestChatWindowBoundary(t *testing.T) {
 				t.Error("lost chat identity")
 			}
 			io.WriteString(w, `{"cleanup":true}`)
+		case "POST " + prefix + "/visibility":
+			if b, err := io.ReadAll(r.Body); err != nil || string(b) != visibility {
+				t.Error("lost visibility choice or local identity")
+			}
+			io.WriteString(w, "{}")
 		case "POST " + prefix + "/files":
 			if b, err := io.ReadAll(r.Body); err != nil || string(b) != "data" {
 				t.Error("upload was redirected")
@@ -43,18 +49,22 @@ func TestChatWindowBoundary(t *testing.T) {
 	})
 	s := window(t, t.Context(), dir)
 	auth := login(t, s)
-	for _, action := range []string{"/leave", "/dissolve"} {
+	for _, action := range []string{"/leave", "/dissolve", "/visibility"} {
+		body, want := actionBody, `{"cleanup":true}`
+		if action == "/visibility" {
+			body, want = visibility, "{}"
+		}
 		path := "/api" + prefix + action
-		perform(t, request(t, s, "POST", path, actionBody, nil), 403)
-		res := perform(t, request(t, s, "POST", path, actionBody, auth), 200)
-		if b, err := io.ReadAll(res.Body); err != nil || string(b) != `{"cleanup":true}` {
-			t.Error("lost cleanup result")
+		perform(t, request(t, s, "POST", path, body, nil), 403)
+		res := perform(t, request(t, s, "POST", path, body, auth), 200)
+		if b, err := io.ReadAll(res.Body); err != nil || string(b) != want {
+			t.Error("lost chat action result")
 		}
 		for _, method := range []string{"GET", "DELETE"} {
 			perform(t, request(t, s, method, path, "", auth), 404)
 		}
 		for _, bad := range []string{action, prefix + prefix + action, prefix + action + "?extra=true"} {
-			perform(t, request(t, s, "POST", "/api"+bad, actionBody, auth), 404)
+			perform(t, request(t, s, "POST", "/api"+bad, body, auth), 404)
 		}
 	}
 	for _, route := range []string{"GET /chats", "POST /chats", "POST " + prefix + "/name", "DELETE " + prefix,

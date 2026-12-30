@@ -10,6 +10,12 @@
 .chat-list .pinned { position:sticky; top:0; z-index:1; background:var(--bg) }
 .chat-list button[aria-current=page] { background:var(--active) }
 .chat-list button:hover:not([aria-current]) { background:var(--panel) }
+.chat-group { font-size:12px; font-weight:560; color:var(--muted); margin:9px 10px 3px }
+.closed-chat { position:relative; flex:none }
+.closed-chat > button:first-child { padding-right:42px }
+.chat-list .chat-more { position:absolute; right:6px; top:50%; transform:translateY(-50%); padding:0; width:32px; height:32px; justify-content:center; color:var(--muted) }
+.chat-list .chat-more:is(:hover,:focus-visible,[aria-expanded=true]) { color:var(--ink); background:var(--hover) }
+.chat-notice { position:fixed; z-index:8 }
 .chat-list .summary { min-width:0; flex:1; display:flex; flex-direction:column; gap:4px }
 .chat-line { display:flex; align-items:center; gap:6px; font-size:14px; font-weight:620 }
 .chat-line svg,.chat-line time,.snippet { color:var(--muted) }
@@ -107,6 +113,9 @@ article.found :is(.bubble,.album,.compact-file .file-open) { outline:2px solid v
   .find-all { padding:0; width:35px; align-self:center; margin:0 0 10px; justify-content:center }
   .chat-list { padding:5px 6px; gap:6px }
   .chat-list button { padding:6px 0; justify-content:center }
+  .closed-chat > button:first-child { padding-right:0 }
+  .chat-list .chat-more { width:24px; height:24px; top:auto; bottom:-2px; right:0; transform:none; background:var(--surface); border:1px solid var(--hair) }
+  .chat-group { font-size:10px; text-align:center; overflow-wrap:anywhere; margin-inline:0 }
   .chat-list .chat-icon { width:39px; height:39px; border-radius:12px }
   .chat-list button[aria-current=page] { box-shadow:inset 0 0 0 1.5px var(--muted) }
 }

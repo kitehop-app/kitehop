@@ -249,6 +249,7 @@ export interface Chat {
   pending:boolean
   incoming?:boolean
   dissolved?:boolean
+  hidden?:boolean
   can_dissolve?:boolean
   icon?:string
   last_message?:Message
@@ -260,6 +261,11 @@ export type ChatAction='leave'|'dissolve'
 export function canEndChat(chat:Chat, action:ChatAction) {
   return !chat.primary && chat.grouped && !chat.pending && !chat.incoming &&
     (action==='leave' || action==='dissolve' && !chat.dissolved && chat.can_dissolve===true)
+}
+export async function archiveChat(chat:Chat,signal:AbortSignal) {
+  if(!isChat(chat)||!chat.dissolved||!canEndChat(chat,'leave'))throw Error('forbidden')
+  const result=await client(chat.id).action('visibility',signal,{device:chat.device,hidden:!chat.hidden})
+  if(!result||typeof result!=='object'||Array.isArray(result)||'error' in result)throw Error('service')
 }
 export function canInvite(chat:Chat) {
   return !chat.primary && chat.grouped && !chat.incoming && !chat.pending && !chat.dissolved
@@ -367,15 +373,29 @@ export function isChat(c:unknown):c is Chat{
   for(const ids of [row.members,row.pending_devices]){
     if(ids!==undefined&&(!Array.isArray(ids)||!ids.every(validDevice)))return false
   }
-  for(const flag of [row.incoming,row.dissolved,row.can_dissolve]){
+  for(const flag of [row.incoming,row.dissolved,row.hidden,row.can_dissolve]){
     if(flag!==undefined&&typeof flag!=='boolean')return false
   }
   if(row.primary&&row.dissolved)return false
+  if(row.hidden&&(!row.dissolved||!row.grouped||row.pending||row.incoming))return false
   if(row.icon!==undefined&&typeof row.icon!=='string'||row.author_name!==undefined&&typeof row.author_name!=='string')return false
   return typeof row.id==='string'&&/^[a-f0-9]{32}$/.test(row.id)&&typeof row.name==='string'&&
     validDevice(row.device)&&typeof row.primary==='boolean'&&
     typeof row.grouped==='boolean'&&typeof row.pending==='boolean'
 }
+// A pending archive action refers to a particular snapshot of its row.
+// An unrelated chat changing must not invalidate it. A visibility change
+// followed by a restore must, even when the final values look the same.
+export function mergeDirectory(old:Chat[]|undefined,list:Chat[]):Chat[]{
+  if(!old)return list
+  const previous=new Map(old.map(row=>[row.id,row]))
+  const next=list.map(row=>{
+    const before=previous.get(row.id)
+    return before&&JSON.stringify(before)===JSON.stringify(row)?before:row
+  })
+  return old.length===next.length&&next.every((row,i)=>row===old[i])?old:next
+}
+
 export async function listChats(signal:AbortSignal) {
   const result=await get<{chats:Chat[]}>('chats',signal)
   if(!Array.isArray(result?.chats) || !result.chats.every(isChat)||result.chats.filter(c=>c.primary).length!==1) throw Error('service')

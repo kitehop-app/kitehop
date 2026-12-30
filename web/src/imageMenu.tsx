@@ -1,5 +1,5 @@
 import {useLayoutEffect,useRef,useState,type KeyboardEvent as Key,type MouseEvent as Mouse} from 'react'
-import {createPortal} from 'react-dom'
+import {ActionMenu,type MenuAnchor} from './ActionMenu'
 import {Icon} from './art'
 import {format,type Page} from './formats'
 import {useT} from './language'
@@ -7,7 +7,7 @@ import {useAPI} from './live'
 import {imageURL} from './reader'
 
 type Photo=Omit<Page,'mark'> & {rotation?:number,signal?:AbortSignal}
-type Selection={id:string,device:string,origin:HTMLElement,x:number,y:number}
+type Selection=MenuAnchor & {id:string,device:string}
 interface Options {
   lookup:(id:string)=>Photo|undefined
   notify:(message:string)=>void
@@ -49,7 +49,6 @@ export function useImageMenu({lookup,notify,save,remove,busy}:Options){
   const [selection,set]=useState<Selection>()
   const [copying,setCopying]=useState<Selection>()
   const task=useRef<AbortController|null>(null)
-  const popup=useRef<HTMLDivElement>(null)
   function valid(entry:Selection){
     const file=lookup(entry.id)
     return file?.device===entry.device&&!file.signal?.aborted&&entry.origin.isConnected&&!entry.origin.closest('[inert]')
@@ -59,29 +58,6 @@ export function useImageMenu({lookup,notify,save,remove,busy}:Options){
     if(copying&&!valid(copying))task.current?.abort()
   })
   useLayoutEffect(()=>()=>task.current?.abort(),[])
-  useLayoutEffect(()=>{
-    const el=popup.current
-    if(!el||!selection)return
-    const x=Math.max(6,Math.min(selection.x,innerWidth-el.offsetWidth-6))
-    const y=Math.max(6,Math.min(selection.y,innerHeight-el.offsetHeight-6))
-    el.style.left=x+'px'
-    el.style.top=y+'px'
-    el.querySelector('button')?.focus({preventScroll:true})
-    const close=()=>set(undefined)
-    const outside=(event:Event)=>{if(!el.contains(event.target as Node))close()}
-    const ctl=new AbortController()
-    const opts={capture:true,signal:ctl.signal}
-    document.addEventListener('pointerdown',outside,opts)
-    document.addEventListener('focusin',outside,opts)
-    // New touches already dismiss via pointerdown. Ignore the original
-    // long press and queued layout scrolls, but dismiss on any wheel input.
-    document.addEventListener('wheel',close,{...opts,passive:true})
-    window.addEventListener('resize',close,opts)
-    // Ignore button blur as focus moves between menu items.
-    window.addEventListener('blur',close,{signal:ctl.signal})
-    return ()=>ctl.abort()
-  },[selection])
-
   async function copy(entry:Selection,file:Photo){
     if(task.current)return
     const ctrl=task.current=new AbortController()
@@ -129,26 +105,13 @@ export function useImageMenu({lookup,notify,save,remove,busy}:Options){
     if(action==='save')save(selection.id)
     if(action==='delete')remove?.(selection.id)
   }
-  const menu=selection&&createPortal(<div className="image-menu" role="menu" aria-label={t('Image actions','图片操作')} ref={popup}
-    onContextMenu={e=>e.preventDefault()}
-    onKeyDown={e=>{
-      if(e.key==='Escape'||e.key==='Tab'){
-        e.stopPropagation()
-        if(e.key==='Escape')e.preventDefault()
-        choose('cancel')
-        return
-      }
-      if(!['Home','End','ArrowUp','ArrowDown'].includes(e.key))return
-      e.preventDefault()
-      const buttons=Array.from(e.currentTarget.querySelectorAll('button'))
-      const index=buttons.indexOf(document.activeElement as HTMLButtonElement)
-      buttons[e.key==='Home'?0:e.key==='End'?buttons.length-1:(index+(e.key==='ArrowUp'?-1:1)+buttons.length)%buttons.length]?.focus()
-    }}>
+  const menu=selection&&<ActionMenu className="image-menu" label={t('Image actions','图片操作')}
+    selection={selection} close={set} cancel={()=>choose('cancel')}>
     <button role="menuitem" tabIndex={-1} aria-disabled={!!copying} onClick={()=>choose('copy')}><Icon name="copy" size={16}/>{t('Copy image','复制图片')}</button>
     <button role="menuitem" tabIndex={-1} aria-disabled={busy} onClick={()=>choose('save')}><Icon name="save" size={16}/>{t('Save as…','另存为…')}</button>
     {remove&&<><div role="separator"/>
       <button role="menuitem" tabIndex={-1} aria-disabled={busy} className="danger" onClick={()=>choose('delete')}><Icon name="trash" size={16}/>{t('Delete','删除')}</button></>}
-  </div>,document.body)
+  </ActionMenu>
   function copyFrom(id:string,origin:HTMLElement){
     const file=lookup(id)
     if(!file||format(file.name)!=='image')return

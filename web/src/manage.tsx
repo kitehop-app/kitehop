@@ -35,7 +35,7 @@ export function deviceList(status:Status) {
 }
 
 export function Manage({panel,status,primary,show,pair,forget,saved}:Props){
-  const {current,entries,refresh,switchTo,confirmEnd}=useChats()
+  const {current,entries,refresh,switchTo,confirmEnd,moving}=useChats()
   const t=useT()
   const {kind}=panel
   const editing=kind==='rename'
@@ -82,7 +82,7 @@ export function Manage({panel,status,primary,show,pair,forget,saved}:Props){
   function endButton(action:ChatAction){
     if(!current||current.device!==status.id||!canEndChat(current,action))return null
     const choice={chat:current,action}
-    return <button className="button danger" onClick={()=>{show();confirmEnd(choice)}}>
+    return <button className="button danger" disabled={moving} onClick={()=>{show();confirmEnd(choice)}}>
       <Icon name={action==='leave'?'trash':'close'} size={16}/>{endLabel(choice,t)}
     </button>
   }

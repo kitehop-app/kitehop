@@ -2,6 +2,7 @@ package chats
 
 import (
 	"context"
+	"encoding/json"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -229,5 +230,112 @@ func TestLeaveDuringAddressUpdate(t *testing.T) {
 	}
 	if result.Code != 200 || len(list(t, h)) != 1 {
 		t.Fatal("leave failed", result.Code)
+	}
+}
+
+func TestDissolvedListVisibility(t *testing.T) {
+	cfg := config(t)
+	s := start(t, cfg)
+	request(t, s, "POST", "/init", "{}", "")
+	main := list(t, s)[0]
+	group := call[Chat](t, s, "POST", "/chats", `{"name":"Study"}`)
+	path := "/chats/" + group.ID
+	hide := `{"device":"` + group.Device + `","hidden":true}`
+	show := `{"device":"` + group.Device + `","hidden":false}`
+	request(t, s, "POST", path+"/visibility", hide, "forbidden")
+	request(t, s, "POST", "/chats/"+main.ID+"/visibility", strings.Replace(hide, group.Device, main.Device, 1), "forbidden")
+
+	request(t, s, "POST", path+"/messages", `{"text":"Keep this message"}`, "")
+	upload := httptest.NewRequestWithContext(t.Context(), "POST", path+"/files?name=study.txt&device="+group.Device, strings.NewReader("local file"))
+	upload.Header.Set("Content-Type", "application/octet-stream")
+	w := httptest.NewRecorder()
+	s.ServeHTTP(w, upload)
+	var file api.Result
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &file) != nil || file.ID == "" {
+		t.Fatal("upload failed")
+	}
+	request(t, s, "POST", path+"/dissolve", confirm(group), "")
+	request(t, s, "POST", path+"/visibility", strings.Replace(hide, group.Device, main.Device, 1), "expired")
+	for _, bad := range []string{
+		confirm(group), `{"hidden":true}`, strings.Replace(hide, "true", "null", 1),
+		strings.Replace(hide, "true", `"true"`, 1), strings.Replace(hide, "true", `true,"hidden":false`, 1),
+		strings.Replace(hide, "true", `true,"name":"extra"`, 1), hide + "{}",
+	} {
+		request(t, s, "POST", path+"/visibility", bad, "input")
+	}
+	if list(t, s)[1].Hidden {
+		t.Fatal("invalid action hid the chat")
+	}
+	request(t, s, "POST", path+"/visibility", hide, "")
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s = start(t, cfg)
+	rows := list(t, s)
+	if len(rows) != 2 || !rows[1].Dissolved || !rows[1].Hidden {
+		t.Fatal("visibility did not survive restart")
+	}
+	d := request(t, s, "GET", path+"/messages", "", "")
+	if msg := event(t, d, "message"); msg.Message.Text != "Keep this message" {
+		t.Fatal("archiving changed history")
+	}
+	if msg := event(t, d, "message"); msg.Message.ID != file.ID {
+		t.Fatal("archiving changed the file")
+	}
+	event(t, d, "done")
+	event(t, request(t, s, "GET", "/chats/"+main.ID+"/archives", "", ""), "done")
+	download := httptest.NewRequestWithContext(t.Context(), "GET", path+"/files/"+file.ID+"/content?device="+group.Device, nil)
+	w = httptest.NewRecorder()
+	s.ServeHTTP(w, download)
+	if w.Code != 200 || w.Body.String() != "local file" {
+		t.Fatal("archiving removed the local copy")
+	}
+	request(t, s, "POST", path+"/messages", `{"text":"read-only"}`, "read_only")
+
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	first := stream(t, ctx, s, "GET", "/chats/"+main.ID+"/events", api.Input{})
+	second := stream(t, ctx, s, "GET", path+"/events", api.Input{})
+	event(t, first, "ready")
+	event(t, second, "ready")
+	request(t, s, "POST", path+"/visibility", show, "")
+	for _, events := range []*json.Decoder{first, second} {
+		if event(t, events, "chats") != (api.Event{Type: "chats"}) {
+			t.Fatal("private data in directory notification")
+		}
+	}
+	cancel()
+	if g := list(t, s)[1]; g.Hidden || !g.Dissolved {
+		t.Fatal("showing the chat reactivated it")
+	}
+	request(t, s, "POST", path+"/messages", `{"text":"read-only"}`, "read_only")
+	request(t, s, "POST", path+"/visibility", hide, "")
+	request(t, s, "POST", path+"/leave", confirm(group), "")
+	if len(list(t, s)) != 1 {
+		t.Fatal("archived chat survived local deletion")
+	}
+	if _, err := os.Stat(filepath.Join(cfg.Dir, "local", "chats", group.ID)); !os.IsNotExist(err) {
+		t.Fatal("deleted chat left its file directory behind")
+	}
+	request(t, s, "POST", path+"/visibility", show, "not_found")
+}
+
+func TestDissolvedListIsLocal(t *testing.T) {
+	host, peer := start(t, config(t)), start(t, config(t))
+	request(t, host, "POST", "/init", "{}", "")
+	pairForRestore(t, host, peer, "all")
+	target := deviceString(peer.primary.DeviceID())
+	group := call[Chat](t, host, "POST", "/chats", `{"name":"Shared","devices":["`+target+`"]}`)
+	waitRestore(t, "shared group joined", func() bool { return slices.Contains(list(t, host)[1].Members, target) })
+	path := "/chats/" + group.ID
+	request(t, host, "POST", path+"/dissolve", confirm(group), "")
+	waitRestore(t, "dissolution", func() bool { return list(t, peer)[1].Dissolved })
+	request(t, host, "POST", path+"/visibility", `{"device":"`+group.Device+`","hidden":true}`, "")
+	if !list(t, host)[1].Hidden || list(t, peer)[1].Hidden {
+		t.Fatal("visibility crossed installations")
+	}
+	request(t, host, "POST", path+"/leave", confirm(group), "")
+	if len(list(t, host)) != 1 || len(list(t, peer)) != 2 || list(t, peer)[1].Hidden {
+		t.Fatal("local deletion changed the peer's list")
 	}
 }

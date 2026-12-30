@@ -1,5 +1,6 @@
-import {createContext,useCallback,useContext,useEffect,useMemo,useRef,useState,type ReactNode} from 'react'
-import {canEndChat,client,content,endChat,listChats,supportsChats,type Chat,type ChatAction,type Message,type Status} from './api'
+import {Fragment,createContext,useLayoutEffect,useCallback,useContext,useEffect,useMemo,useRef,useState,type ReactNode} from 'react'
+import {archiveChat,canEndChat,client,content,endChat,listChats,mergeDirectory,supportsChats,type Chat,type ChatAction,type Message,type Status} from './api'
+import {ActionMenu,type MenuAnchor} from './ActionMenu'
 import {Icon} from './art'
 import {Modal} from './dialog'
 import {describe,useT} from './language'
@@ -16,6 +17,8 @@ interface Directory {
   arrived:()=>void
   drafts:Map<string,{text:string,file?:File}>
   confirmEnd:(choice:Choice)=>void
+  move:(chat:Chat)=>void
+  moving:boolean
 }
 type Choice={chat:Chat,action:ChatAction}
 const ChatContext=createContext<Directory|null>(null)
@@ -28,6 +31,14 @@ export function ChatWindow({children}:{children:ReactNode}){
   const [choice,confirmEnd]=useState<Choice>()
   const [cleanup,pendingCleanup]=useState(false)
   const [destination,target]=useState<Directory['destination']>()
+  const [notice,announce]=useState('')
+  const [moving,progress]=useState(false)
+  const life=useLifetime()
+  useEffect(()=>{
+    if(!notice)return
+    const timer=setTimeout(()=>announce(''),3200)
+    return ()=>clearTimeout(timer)
+  },[notice])
   const [attempt,retry]=useState(0)
   const [drafts]=useState(()=>new Map<string,{text:string,file?:File}>())
   const requests=useRef<AbortController|null>(null)
@@ -44,7 +55,7 @@ export function ChatWindow({children}:{children:ReactNode}){
       if(signal.aborted)return
       const active=new Set(list.filter(c=>!c.dissolved).map(c=>c.id+'/'+c.device))
       if(supported)for(const key of drafts.keys())if(!active.has(key))drafts.delete(key)
-      update(old=>JSON.stringify(old)===JSON.stringify(list)?old:list)
+      update(old=>mergeDirectory(old,list))
       setError(undefined)
       // The deleted-chat page has no live subscription. Bind a click to
       // the fresh catalog before mounting any editor or history actions.
@@ -69,10 +80,32 @@ export function ChatWindow({children}:{children:ReactNode}){
     select(chat.id)
     target({device:chat.device,message})
   }
+  // The selected conversation can change while a sidebar request is in flight.
+  // Keep the write in this window and reload the catalog, never change recipients.
+  async function move(chat:Chat){
+    const signal=life.current
+    if(moving||choice||!signal||signal.aborted||!entries?.some(row=>sameChat(row,chat)))return
+    progress(true)
+    announce('')
+    try{
+      await archiveChat(chat,signal)
+      if(signal.aborted)return
+      // A newer directory from another window wins over a late reply.
+      update(old=>old?.map(c=>c===chat?{...c,hidden:!chat.hidden}:c))
+      announce(chat.hidden?t('Moved back to Messages','已放回消息列表'):
+        t('Moved to local archive','已移至本机存档'))
+    }catch(err){
+      if(!signal.aborted)announce(describe(err,t))
+    }finally{
+      if(!signal.aborted){progress(false);refresh()}
+    }
+  }
   function completed({chat,action}:Choice,cleanup:boolean){
     drafts.delete(chat.id+'/'+chat.device)
-    target(undefined)
-    pendingCleanup(cleanup)
+    if(selected===chat.id){
+      target(undefined)
+      pendingCleanup(cleanup)
+    }else if(cleanup)announce(t('Disk cleanup pending.','磁盘空间待释放。'))
     confirmEnd(undefined)
     update(old=>old?.flatMap(c=>{
       if(chat.id!==c.id||chat.device!==c.device)return [c]
@@ -83,7 +116,7 @@ export function ChatWindow({children}:{children:ReactNode}){
   const api=useMemo(()=>client(id),[id])
   if(!entries)return <div className="center boot">{error?<><p role="alert">{describe(error,t)}</p>
     <button className="button" onClick={()=>retry(n=>n+1)}>{t('Retry','重试')}</button></>:'KiteHop'}</div>
-  return <ChatContext.Provider value={{current,entries,refresh,switchTo,drafts,locate,destination,confirmEnd,arrived:()=>target(undefined)}}>
+  return <ChatContext.Provider value={{current,entries,refresh,switchTo,drafts,locate,destination,confirmEnd,move,moving,arrived:()=>target(undefined)}}>
     {/* Never install a different recipient under a deleted chat's composer. */}
     {selected&&!current?<section className="center deleted-chat">
       <Icon name="message" size={30}/>
@@ -91,11 +124,12 @@ export function ChatWindow({children}:{children:ReactNode}){
       {cleanup&&<p role="status">{t('Disk cleanup pending.','磁盘空间待释放。')}</p>}
       <p>{t('Choose another chat to continue.','请选择其他聊天。')}</p>
       {!!error&&<p role="alert">{describe(error,t)}</p>}
-      <div className="chat-actions">{entries.map(c=><button key={c.id} onClick={()=>refresh(c)}>
+      <div className="chat-actions">{entries.filter(c=>!c.hidden).map(c=><button key={c.id} onClick={()=>refresh(c)}>
         <ChatIcon icon={c.icon} primary={c.primary}/><bdi>{chatName(c,t,entries)}</bdi><Icon name="next"/>
       </button>)}</div>
     </section>:<ClientContext.Provider key={id+(current?.dissolved?'/local':'')} value={api}>{children}</ClientContext.Provider>}
     {/* The catalog event can retire the active feed before the POST responds. */}
+    {notice&&<div role="status" className="toast chat-notice">{notice}</div>}
     {choice&&<EndChat choice={choice} close={()=>confirmEnd(undefined)} done={completed}/>}
   </ChatContext.Provider>
 }
@@ -105,15 +139,21 @@ export function endLabel({chat,action}:Choice,t:Translate) {
     action==='leave'?t('Leave and delete','退出并删除'):t('Dissolve chat','解散群聊')
 }
 
+function sameChat(row:Chat,chat:Chat){
+  return row.id===chat.id&&row.device===chat.device&&row.name===chat.name&&
+    !!row.dissolved===!!chat.dissolved&&!!row.hidden===!!chat.hidden
+}
+
 function EndChat({choice,close,done}:{choice:Choice,close:()=>void,done:(choice:Choice,cleanup:boolean)=>void}) {
-  const {current,entries,refresh}=useChats()
+  const {current,entries,refresh,moving}=useChats()
   const {chat,action}=choice
   const t=useT()
   const life=useLifetime()
   const [busy,setBusy]=useState(false)
   const [error,fail]=useState<unknown>()
-  const valid=current?.id===chat.id&&current.device===chat.device&&current.name===chat.name&&
-    !!current.dissolved===!!chat.dissolved&&canEndChat(current,action)
+  // Only a local read-only copy can be deleted without opening it first.
+  const row=chat.dissolved&&action==='leave'?entries.find(c=>c.id===chat.id):current
+  const valid=!moving&&!!row&&sameChat(row,chat)&&canEndChat(row,action)
   async function submit(){
     const signal=life.current
     if(busy||!valid||!signal||signal.aborted)return
@@ -130,7 +170,7 @@ function EndChat({choice,close,done}:{choice:Choice,close:()=>void,done:(choice:
   const stale=t('This chat has changed. Check its details and try again.','聊天状态已变化，请核对后重试。')
   const problem=error instanceof Error&&error.message==='busy'?t('Another action is in progress. Try again shortly.','正在处理其他操作，请稍后重试。'):
     t('Couldn’t complete the action. Check the chat and try again.','操作未完成，请检查聊天状态后重试。')
-  return <Modal title={label+t('?','？')} close={()=>{if(!busy)close()}}>
+  return <Modal busy={busy} title={label+t('?','？')} close={()=>{if(!busy)close()}}>
     <blockquote><bdi>{chatName(chat,t,entries)}</bdi></blockquote>
     {action==='dissolve'?<p>{t(
       'Each device stops syncing when it receives the notice. Messages and files already on that device stay there as read-only history. This can’t be undone.',
@@ -178,15 +218,37 @@ function when(ms:number,t:Translate){
   return date.toLocaleDateString(locale,{month:'short',day:'numeric'})
 }
 
-export function Sidebar({choose,menu,search,last,status,live}:{choose:(chat:Chat)=>void,menu:()=>void,search:()=>void,last?:Message,status?:Status,live:boolean}){
+type ChatMenu=MenuAnchor & {chat:Chat}
+
+export function Sidebar({choose,menu,search,last,status,live,archive}:{archive:boolean,choose:(chat:Chat)=>void,menu:()=>void,search:()=>void,last?:Message,status?:Status,live:boolean}){
   const t=useT()
-  const {entries,current,drafts}=useChats()
+  const {entries,current,drafts,confirmEnd,move,moving}=useChats()
+  const [popup,setPopup]=useState<ChatMenu>()
+  const selectedRow=popup&&entries.find(c=>sameChat(c,popup.chat)&&canEndChat(c,'leave'))
+  useLayoutEffect(()=>{
+    if(popup&&(!selectedRow||!popup.origin.isConnected||moving||popup.origin.closest('[inert]')))setPopup(undefined)
+  })
+  function open(chat:Chat,origin:HTMLElement,point?:{clientX:number,clientY:number}){
+    if(moving||!chat.dissolved||!canEndChat(chat,'leave'))return
+    const rect=origin.getBoundingClientRect()
+    const mouse=point&&(point.clientX||point.clientY)
+    setPopup({chat,origin,x:mouse?point.clientX:rect.left+rect.width/2,y:mouse?point.clientY:rect.bottom})
+  }
+  function act(action?:'move'|'delete'){
+    setPopup(undefined)
+    if(!popup||!selectedRow||!popup.origin.isConnected||popup.origin.closest('[inert]'))return
+    popup.origin.focus({preventScroll:true})
+    if(action==='move')move(selectedRow)
+    if(action==='delete')confirmEnd({chat:selectedRow,action:'leave'})
+  }
   const previewFor=(chat:Chat)=>{
     if(chat.id!==current?.id)return chat.last_message
     if(status&&status.id!==chat.device)return
     return live?last:chat.last_message
   }
   const sorted=entries.slice().sort((a,b)=>Number(b.primary)-Number(a.primary)||(previewFor(b)?.time_ms||0)-(previewFor(a)?.time_ms||0))
+  const saved=archive?sorted.filter(c=>c.hidden):[]
+  const messages=sorted.filter(c=>!c.hidden)
   const shortcut=document.documentElement.classList.contains('mac')||
     !document.documentElement.classList.contains('windows')&&navigator.platform.startsWith('Mac')?'⌘K':'Ctrl K'
   return <section className="sidebar" aria-label={t('Chats','聊天')}>
@@ -199,8 +261,10 @@ export function Sidebar({choose,menu,search,last,status,live}:{choose:(chat:Chat
       <kbd>{shortcut}</kbd>
     </button>
     <div className="chat-list">
-      {sorted.map(chat=>{
+      {saved.length>0&&<h3 className="chat-group">{t('Local archive','本机存档')}</h3>}
+      {[...saved,...messages].map(chat=>{
         const selected=chat.id===current?.id
+        const actions=!!chat.dissolved&&canEndChat(chat,'leave')
         const draft=!selected&&!chat.dissolved&&drafts.get(chat.id+'/'+chat.device)
         const name=chatName(chat,t)
         const direct=live&&selected&&status?.id===chat.device
@@ -211,8 +275,15 @@ export function Sidebar({choose,menu,search,last,status,live}:{choose:(chat:Chat
         const preview=chat.dissolved?t('Dissolved · Read-only','已解散 · 本机只读'):draft?t('[Draft] ','[草稿] ')+(draft.text||draft.file?.name):
           m?content(m,t('Attachment','附件')):chat.incoming?t('Joining…','正在加入…'):chat.pending?t('Resume pairing','继续配对'):
           !chat.grouped?t('Not paired','尚未配对'):t('No messages yet','暂无消息')
-        return <button key={chat.id} className={chat.primary?'pinned':undefined} aria-current={selected?'page':undefined} onClick={()=>choose(chat)}
-          title={label}>
+        const row=<button className={chat.primary?'pinned':undefined} aria-current={selected?'page':undefined} onClick={()=>choose(chat)}
+          title={label} aria-haspopup={actions?'menu':undefined}
+          onKeyDown={e=>{
+            if(actions&&(e.key==='ContextMenu'||(e.shiftKey&&e.key==='F10'))){
+              e.preventDefault()
+              open(chat,e.currentTarget)
+            }
+          }}
+          onContextMenu={actions?e=>{e.preventDefault();open(chat,e.currentTarget,e)}:undefined}>
           <ChatIcon icon={chat.icon} primary={chat.primary}/>
           <span className="summary">
             <span className="chat-line"><bdi>{name}</bdi>{label!==name&&<small>{chat.id.slice(0,6)}</small>}
@@ -224,7 +295,29 @@ export function Sidebar({choose,menu,search,last,status,live}:{choose:(chat:Chat
             </span>
           </span>
         </button>
+        return <Fragment key={chat.id}>
+          {!!saved.length&&chat===messages[0]&&<h3 className="chat-group">{t('Messages','消息')}</h3>}
+          {actions?<div className="closed-chat">
+            {row}
+            <button className="chat-more" title={t('Chat actions','聊天操作')} aria-label={t('Chat actions','聊天操作')+' · '+label}
+              aria-haspopup="menu" aria-expanded={popup?.chat.id===chat.id} disabled={moving}
+              onClick={e=>popup?.chat.id===chat.id?act():open(chat,e.currentTarget)}
+              onContextMenu={e=>{e.preventDefault();open(chat,e.currentTarget,e)}}>
+              <Icon name="more" size={18}/>
+            </button>
+          </div>:row}
+        </Fragment>
       })}
     </div>
+    {popup&&selectedRow&&<ActionMenu selection={popup} label={t('Chat actions','聊天操作')} close={setPopup} cancel={()=>act()}>
+      <button role="menuitem" tabIndex={-1} onClick={()=>act('move')}>
+        <Icon name={selectedRow.hidden?'message':'archive'} size={16}/>
+        {selectedRow.hidden?t('Move back to Messages','放回消息列表'):t('Move to local archive','移至本机存档')}
+      </button>
+      <div role="separator"/>
+      <button role="menuitem" tabIndex={-1} className="danger" onClick={()=>act('delete')}>
+        <Icon name="trash" size={16}/>{endLabel({chat:selectedRow,action:'leave'},t)}
+      </button>
+    </ActionMenu>}
   </section>
 }

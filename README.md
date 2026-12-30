@@ -49,6 +49,8 @@ For a chat created by invitation, open its members or use the commands below. Up
 - **Leave and delete** (`kitehop --chat ID chat leave`) permanently removes the copy on this device. Other devices can keep chatting.
 - **Dissolve chat** (`kitehop --chat ID chat dissolve`) requires confirmation. Any active member can do it. Each device stops syncing when it receives the notice and keeps its local history and downloaded files read-only. Devices paired directly with `chat join` alone have no invitation channel for these notices.
 
+On desktop, right-click a dissolved chat or click **…**. Choose **Move to local archive** to take it off the Messages list and keep its read-only history. In **Local archive**, choose **Move back to Messages** to put it back. **Delete from this computer** asks for confirmation and permanently removes the local history and attachments. Other devices and separately saved files are unaffected.
+
 Use the copy button below a message to copy its Markdown and LaTeX, or select a passage and copy it separately. Use `$x^2$` for inline math and `$$x^2$$` for a separate equation. Code blocks stay literal. The app displays the original source for unsupported formulas and oversized messages.
 
 Open **Settings** for language and notification previews. Use search to filter by files, photos and videos, links, music or date. On desktop, select a downloaded file to preview it. Open more files in separate tabs and switch between them. Office previews focus on text and tables. Media playback depends on the system.
@@ -128,6 +130,8 @@ KiteHop 用来在你自己的多台设备之间互传文件、文字和图片。
 
 - **退出并删除**（`kitehop --chat 编号 chat leave`）永久删除此聊天在本机的副本，其他设备仍能使用。
 - **解散群聊**（`kitehop --chat 编号 chat dissolve`）需要再次确认。任一有效成员都能解散。各设备收到通知后停止同步，已收到的历史和下载完整的文件保留在本机，只能查看和另存。仅用 `chat join` 单独配对的设备没有接收这类通知的邀请通道。
+
+在电脑上，右键点击已解散的群聊，或点这一行的 **…**。选择**移至本机存档**，群聊会从消息列表移除，历史仍可只读查看。在**本机存档**中可以将它**放回消息列表**。选择**从本机删除**并确认后，这台电脑上的聊天记录和附件将永久删除。其他设备和已另存的文件不受影响。
 
 点消息下方的复制图标可复制含 Markdown 和 LaTeX 的原文，也可以直接选中一段文字复制。行内公式写作 `$x^2$`，独立公式写作 `$$x^2$$`。代码块保留原样。遇到不支持的公式或过长的消息，应用会显示原文。
 

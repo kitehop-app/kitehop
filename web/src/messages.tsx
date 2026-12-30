@@ -98,7 +98,7 @@ export function History({active,items,status,archive,query,focus,files,remove,no
     setBelow(false)
     if (populated) {if(library) virtual.scrollToOffset(0); else virtual.scrollToEnd()}
   }, [populated,virtual,library])
-  const {arrived}=useChats()
+  const {arrived,entries}=useChats()
   const [highlight,mark]=useState<string>()
   useLayoutEffect(jump, [jump,query?.text.trim()||'',query?.kind,query?.date])
   useLayoutEffect(()=>{
@@ -136,6 +136,12 @@ export function History({active,items,status,archive,query,focus,files,remove,no
     </button>
   }
   const justFiles=library&&!query?.text.trim()&&!query?.date
+  if(!populated&&archive&&!searching&&entries.some(chat=>chat.hidden))return <div className="center" role="status">
+    <Illustration/>
+    <h2>{t('Select an archived chat','选择已存档的群聊')}</h2>
+    <p>{t('Choose a chat under Local archive to read its messages and view files saved on this computer.',
+      '从左侧「本机存档」选择群聊，查看这台电脑上保留的消息和附件。')}</p>
+  </div>
   if (!populated) return <div className="center" role="status">
     <Illustration/>
     <h2>{!remove&&!archive&&!searching?t('No local history','暂无本机记录'):justFiles?t('No files yet','暂无文件'):searching ? t('No matching messages','没有匹配的消息') : archive ? t('No archived messages','暂无存档消息') : t('Send your first note','发送第一条消息')}</h2>

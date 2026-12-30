@@ -52,7 +52,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		r = r.Clone(r.Context())
 		r.URL.Path, r.URL.RawPath = p, ""
 	}
-	if p == "/chats" || id != "" && (p == "/" || p == "/name" || p == "/invite" || p == "/alias" || p == "/restore" || isDeparture(p)) {
+	if p == "/chats" || id != "" && (p == "/" || p == "/name" || p == "/invite" || p == "/alias" || p == "/visibility" || p == "/restore" || isDeparture(p)) {
 		reply, code := s.manage(w, r, id)
 		if code != "" {
 			fail(w, code)
@@ -220,7 +220,7 @@ func (s *Server) manage(w http.ResponseWriter, r *http.Request, id string) (any,
 	case r.Method == "GET" && id == "":
 		return s.Directory(r.Context(), false)
 	case r.Method == "DELETE" && r.URL.Path == "/":
-	case r.Method == "POST" && (id == "" || r.URL.Path == "/name" || r.URL.Path == "/invite" || r.URL.Path == "/alias" || isDeparture(r.URL.Path)):
+	case r.Method == "POST" && (id == "" || r.URL.Path == "/name" || r.URL.Path == "/invite" || r.URL.Path == "/alias" || r.URL.Path == "/visibility" || isDeparture(r.URL.Path)):
 		var code string
 		in, code = readChange(http.MaxBytesReader(w, r.Body, 32<<10), r.URL.Path)
 		if code != "" {
@@ -268,7 +268,7 @@ func (s *Server) manage(w http.ResponseWriter, r *http.Request, id string) (any,
 		if isDeparture(r.URL.Path) {
 			return s.depart(ctx, i, in.device, r.URL.Path == "/dissolve")
 		}
-		if s.catalog.Entries[i].Dissolved {
+		if s.catalog.Entries[i].Dissolved && r.URL.Path != "/visibility" {
 			return nil, "read_only"
 		}
 		return s.modify(ctx, i, r.URL.Path, in)

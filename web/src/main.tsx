@@ -60,9 +60,15 @@ function ConfirmDialog({choice, close, done}: {choice:Confirm,close:()=>void,don
 
 function App({systemZh,setLanguage}:{systemZh:boolean,setLanguage:(value:Preferences['language'])=>void}) {
   const t = useT()
-  const [archive,setArchive] = useState(false)
-  const [revision,refresh] = useState(0)
   const chats=useChats()
+  const [revision,refresh] = useState(0)
+  // Dissolved groups keep their local message feed. Only the previous
+  // identity's history is read from the separate /archives endpoint.
+  const [previous,setPrevious]=useState(false)
+  const saved=!!chats.current?.hidden
+  const archive=previous&&!saved
+  const inArchive=archive||saved
+  useLayoutEffect(()=>{if(saved)setPrevious(false)},[saved])
   const dissolved=!!chats.current?.dissolved
   const {status:s,items,error,files,stalled} = useLive(archive,revision,chats.refresh)
   const [drawer,setDrawer] = useState(false)
@@ -234,7 +240,7 @@ function App({systemZh,setLanguage}:{systemZh:boolean,setLanguage:(value:Prefere
   function navigate(history:boolean) {
     selectDevice(undefined)
     select('')
-    setArchive(history)
+    setPrevious(history&&!saved)
     setDrawer(false)
     setQuery(undefined)
   }
@@ -283,9 +289,12 @@ function App({systemZh,setLanguage}:{systemZh:boolean,setLanguage:(value:Prefere
     <aside>
       <div className="brand" aria-label="KiteHop"><Logo/></div>
       <nav>
-        <button title={t('Messages','消息')} className={!archive&&!covered?'selected':''} onClick={()=>{
+        <button title={t('Messages','消息')} className={!inArchive&&!covered?'selected':''} onClick={()=>{
           navigate(false)
-          if(!drawer&&!archive&&!covered&&!tabs.active&&chats.current&&matchMedia('(max-width:760px)').matches)setDrawer(true)
+          // Enter All devices only on an explicit return to Messages.
+          // Moving a chat between lists never installs a new recipient.
+          if(saved)chats.switchTo('')
+          else if(!drawer&&!archive&&!covered&&!tabs.active&&chats.current&&matchMedia('(max-width:760px)').matches)setDrawer(true)
         }}><Icon name="message" size={22}/></button>
         <button className={'devices-link'+(devices&&!setting?' selected':'')} title={t('Devices','设备')} disabled={!s} onClick={()=>{
           if(!base){show({kind:'devices'});return}
@@ -293,7 +302,10 @@ function App({systemZh,setLanguage}:{systemZh:boolean,setLanguage:(value:Prefere
           selectDevice(selectedDevice??'')
           setDrawer(matchMedia('(max-width:760px)').matches&&(!devices||setting||!drawer))
         }}><Icon name="devices" size={21}/></button>
-        {s && typeof s.removed==='boolean' && <button title={archiveLabel} className={archive&&!covered?'selected':''} onClick={()=>navigate(true)}><Icon name="archive" size={21}/></button>}
+        {s && typeof s.removed==='boolean' && <button title={archiveLabel} className={inArchive&&!covered?'selected':''} onClick={()=>{
+          navigate(true)
+          setDrawer(matchMedia('(max-width:760px)').matches&&chats.entries.some(c=>c.hidden)&&(!inArchive||covered||!drawer))
+        }}><Icon name="archive" size={21}/></button>}
       </nav>
       <button disabled={!s} title={t('Settings','设置')} className={'settings-link'+(setting?' selected':'')} onClick={()=>{setSetting(true);setDrawer(false)}}><Icon name="gear" size={21}/></button>
     </aside>
@@ -301,7 +313,7 @@ function App({systemZh,setLanguage}:{systemZh:boolean,setLanguage:(value:Prefere
       restores={base&&primary?.id===base.device&&!primary.removed&&<RestoreLinks key={base.id+base.device+restoreRevision}
         base={base} status={primary} open={replacement=>setRestore({chat:base.id,owner:base.device,replacement})}/>}
       error={needsPrimary?baseError:error} retry={()=>refresh(v=>v+1)}
-      choose={id=>{selectDevice(id);setSetting(false);setDrawer(false)}}/>:chats.current&&<Sidebar choose={chat=>{navigate(false);chats.switchTo(chat.id)}}
+      choose={id=>{selectDevice(id);setSetting(false);setDrawer(false)}}/>:chats.current&&<Sidebar archive={inArchive} choose={chat=>{navigate(false);chats.switchTo(chat.id)}}
       menu={()=>{setDrawer(false);show({kind:'menu'})}} search={()=>{setDrawer(false);findAll(true)}}
       status={s} live={!archive&&!!items} last={items?.at(-1)}/>}
     {searchAll&&<SearchAll close={()=>findAll(false)} show={(chat,id)=>{
@@ -323,7 +335,7 @@ function App({systemZh,setLanguage}:{systemZh:boolean,setLanguage:(value:Prefere
             <button className="switch-chat" disabled={!s||archive||chats.current?.incoming} title={detailsLabel} onClick={()=>show({kind:custom?'members':'devices'})}>
               <bdi>{name}</bdi><Icon name="caret" size={15}/>
             </button>
-            {archive&&<span>{archiveLabel}</span>}
+            {(archive||chats.current?.hidden)&&<span>{archiveLabel}</span>}
           </h1>
           <button className="connection" disabled={!s||archive||chats.current?.incoming} title={detailsLabel} onClick={()=>show({kind:custom?'members':'devices'})}>{activity}</button>
         </div>

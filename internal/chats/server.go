@@ -20,6 +20,7 @@ import (
 
 type Chat struct {
 	Dissolved      bool         `json:"dissolved"`
+	Hidden         bool         `json:"hidden,omitempty"`
 	CanDissolve    bool         `json:"can_dissolve"`
 	Revision       uint64       `json:"revision,omitempty"`
 	Incoming       bool         `json:"incoming,omitempty"`
@@ -282,7 +283,7 @@ func (s *Server) describe(c location) Chat {
 	app := s.active[c.ID].app
 	device := app.DeviceID()
 	_, grouped, pending := app.PairContext()
-	result := Chat{Dissolved: c.Dissolved, Incoming: c.Incoming != nil, ID: c.ID, Name: c.Name, Icon: c.Icon, Primary: app == s.primary, Device: hex.EncodeToString(device[:]), Grouped: grouped, Pending: pending}
+	result := Chat{Dissolved: c.Dissolved, Hidden: c.Hidden, Incoming: c.Incoming != nil, ID: c.ID, Name: c.Name, Icon: c.Icon, Primary: app == s.primary, Device: hex.EncodeToString(device[:]), Grouped: grouped, Pending: pending}
 	if !result.Primary && grouped && !c.Dissolved && c.Incoming == nil && !pending {
 		result.CanDissolve = s.canDissolve(c, app.Node())
 	}

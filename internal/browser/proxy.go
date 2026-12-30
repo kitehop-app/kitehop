@@ -87,7 +87,7 @@ func splitScope(method, path string) (prefix, local string, catalog bool) {
 	}
 	if method == "POST" {
 		switch tail {
-		case "name", "alias", "invite", "leave", "dissolve":
+		case "name", "alias", "invite", "leave", "dissolve", "visibility":
 			return "", path, true
 		}
 	}

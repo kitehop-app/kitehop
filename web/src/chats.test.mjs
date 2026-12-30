@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {canEndChat,canInvite,canPair,client,endChat,listChats,searchScope,supportsChats} from './api.ts'
+import {canEndChat,archiveChat,mergeDirectory,canInvite,canPair,client,endChat,listChats,searchScope,supportsChats} from './api.ts'
 
 test('chat clients have immutable paths across delayed reads and writes',async t=>{
   const paths=[]
@@ -135,4 +135,52 @@ test('search ownership changes with chat membership or identity, not previews',(
   assert.notEqual(searchScope([a,{...b,device:'3'}]),scope)
   assert.notEqual(searchScope([a,{...b,grouped:false}]),scope)
   assert.notEqual(searchScope([a,{...b,id:'c'}]),scope)
+})
+
+test('archiving and restoring a dissolved chat use local visibility, never departure',async t=>{
+  const chat={id:'1'.repeat(32),device:'2'.repeat(64),name:'Study',primary:false,grouped:true,pending:false,dissolved:true}
+  const signal=new AbortController().signal
+  const calls=[]
+  t.mock.method(globalThis,'fetch',async (url,{method,body})=>{
+    calls.push([url,method,JSON.parse(body)])
+    return Response.json({})
+  })
+  for(const flags of [{primary:true},{incoming:true},{pending:true},{grouped:false},{dissolved:false},{device:''},{hidden:'true'}]){
+    await assert.rejects(archiveChat({...chat,...flags},signal),/^Error: forbidden$/)
+  }
+  await archiveChat(chat,signal)
+  await archiveChat({...chat,hidden:true},signal)
+  assert.deepEqual(calls,[true,false].map(hidden=>['/api/chats/'+chat.id+'/visibility','POST',{device:chat.device,hidden}]))
+  assert.ok(canEndChat({...chat,hidden:true},'leave'))
+})
+
+test('hidden history cannot be a live chat or imply a successful write on malformed responses',async t=>{
+  const chat={id:'1'.repeat(32),device:'2'.repeat(64),name:'Study',primary:false,grouped:true,pending:false,dissolved:true,hidden:true}
+  const base={...chat,id:'3'.repeat(32),primary:true,dissolved:false,hidden:false}
+  const signal=new AbortController().signal
+  let reply={chats:[base,chat]}
+  t.mock.method(globalThis,'fetch',async()=>Response.json(reply))
+  assert.deepEqual(await listChats(signal),[base,chat])
+  for(const override of [{hidden:1},{dissolved:false},{primary:true},{incoming:true},{grouped:false},{pending:true}]){
+    reply={chats:[base,{...chat,...override}]}
+    await assert.rejects(listChats(signal),/^Error: service$/)
+  }
+  for(reply of [null,[],false,{error:'expired'}]){
+    await assert.rejects(archiveChat(chat,signal),/^Error: service$/)
+  }
+})
+
+test('an unrelated preview refresh preserves the archived row but a round trip invalidates it',()=>{
+  const group={id:'1'.repeat(32),device:'2'.repeat(64),name:'Study',primary:false,grouped:true,pending:false,dissolved:true}
+  const main={...group,id:'3'.repeat(32),primary:true,dissolved:false}
+  const initial=[main,group]
+  assert.equal(mergeDirectory(initial,structuredClone(initial)),initial)
+  const changed=mergeDirectory(initial,[{...main,last_message:{text:'New',author:main.device,time_ms:1}},{...group}])
+  assert.equal(changed[1],group)
+  assert.equal(changed[0].last_message.text,'New')
+  const archived=mergeDirectory(changed,[{...main},{...group,hidden:true}])
+  const restored=mergeDirectory(archived,structuredClone(initial))
+  assert.notEqual(restored[1],group)
+  assert.deepEqual(restored,initial)
+  assert.deepEqual(mergeDirectory(restored,[main]),[main])
 })

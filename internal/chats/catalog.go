@@ -24,6 +24,7 @@ import (
 // are local display labels. Only the random ID is used to resolve a path.
 type location struct {
 	Dissolved bool `json:",omitempty"`
+	Hidden    bool `json:",omitempty"`
 	ID        string
 	Name      string
 	Icon      string `json:",omitempty"`
@@ -79,6 +80,9 @@ func (c catalog) valid() bool {
 	}
 	seen := make(map[string]bool)
 	for i, e := range c.Entries {
+		if e.Hidden && !e.Dissolved {
+			return false
+		}
 		if e.Dissolved && (i == 0 || e.Incoming != nil || len(e.Invites) != 0) {
 			return false
 		}
