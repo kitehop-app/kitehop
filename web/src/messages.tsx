@@ -1,5 +1,6 @@
 import {lazy, memo, Suspense, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore} from 'react'
 import {useVirtualizer} from '@tanstack/react-virtual'
+import {anchorHistoryResize} from './historyScroll'
 import {useImageMenu} from './imageMenu'
 import {Screen} from './Screen'
 import {chatName,useChats} from './chats'
@@ -91,6 +92,9 @@ export function History({active,items,status,archive,query,focus,files,remove,no
     getItemKey: itemKey,
     overscan: 6, anchorTo:library?'start':'end', followOnAppend:library?false:'auto', scrollEndThreshold: bottomThreshold,
   })
+  useLayoutEffect(()=>{
+    virtual.shouldAdjustScrollPositionOnItemSizeChange=library?undefined:anchorHistoryResize
+  },[virtual,library])
   const populated = rows.length > 0
   const detail=details && !covered && !noFiles ? items.find(item=>item.id===details && item.file) : undefined
   useLayoutEffect(()=>{if(details&&!detail)showDetails(undefined)},[details,detail])

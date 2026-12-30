@@ -80,6 +80,7 @@ i { display:inline-block; width:7px; height:7px; background:var(--muted); border
 
 .timeline { flex:1; min-height:0; position:relative }
 .scroll { position:absolute; inset:0; overflow:auto; overscroll-behavior:contain; scrollbar-width:thin; padding:12px clamp(20px,3vw,40px) 2px }
+.timeline:not(.library) > .scroll { overflow-anchor:none }
 .thread { position:relative; width:100%; max-width:980px; margin:auto }
 article { width:100%; position:absolute; left:0; top:0; padding:13px 0 4px }
 .day { display:flex; align-items:center; gap:14px; justify-content:center; color:var(--muted); font-size:12px; margin:6px auto 20px }

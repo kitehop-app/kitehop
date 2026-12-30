@@ -182,5 +182,7 @@ export function Thumbnail({device,id,name,size}:{device:string,id:string,name:st
     void imageURL(api,{device,id,name,size},ctl.signal).then(u=>{if(!ctl.signal.aborted)set(u)}).catch(()=>{})
     return ()=>ctl.abort()
   },[api,device,id,name,size])
-  return url?<img alt={name} loading="lazy" draggable={false} src={url} onError={()=>{owner.current?.abort();set(undefined)}}/>:null
+  return url?<img key={url} alt={name} loading="lazy" draggable={false} src={url}
+    onLoad={e=>{e.currentTarget.dataset.ready=''}}
+    onError={()=>{owner.current?.abort();set(undefined)}}/>:null
 }

@@ -159,11 +159,13 @@ article.grouped { padding-top:2px }
 .compact-file .details { right:9px; top:calc(50% - 14px); height:28px; background:var(--note); color:var(--muted) }
 .file-card .details:not(:disabled):hover { color:white; background:#282828 }
 .file-card .file-open:is([aria-pressed=true],:focus-visible)::after { content:""; position:absolute; inset:0; box-shadow:inset 0 0 0 2px var(--accent); border-radius:inherit; pointer-events:none }
-.album .file-open:has(img) .fallback { visibility:hidden }
-.album.count-1:has(img) { width:fit-content; min-width:64px; max-width:min(88%,292px); height:auto; min-height:64px; grid-template-columns:minmax(0,1fr) }
-.album.count-1 .file-open:has(img) { display:flex; align-items:center; justify-content:center }
-.album.count-1 .file-open:has(img) .fallback { display:none }
-.album.count-1 .file-open img { position:static; display:block; width:auto; height:auto; max-width:100%; max-height:280px; object-fit:contain }
+.album .file-open:has(img[data-ready]) .fallback { visibility:hidden }
+/* Keep the single-photo placeholder in flow until the image has its intrinsic size. */
+.album.count-1 .file-open img:not([data-ready]) { opacity:0 }
+.album.count-1:has(img[data-ready]) { width:fit-content; min-width:64px; max-width:min(88%,292px); height:auto; min-height:64px; grid-template-columns:minmax(0,1fr) }
+.album.count-1 .file-open:has(img[data-ready]) { display:flex; align-items:center; justify-content:center }
+.album.count-1 .file-open:has(img[data-ready]) .fallback { display:none }
+.album.count-1 .file-open img[data-ready] { position:static; display:block; width:auto; height:auto; max-width:100%; max-height:280px; object-fit:contain }
 .album .file-open:focus-visible { outline:none }
 .album .file-card:first-child { border-top-left-radius:14px }
 .album.count-1 .file-card { border-radius:14px }
