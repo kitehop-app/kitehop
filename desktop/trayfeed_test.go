@@ -4,10 +4,13 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/kitehop-app/kitehop/desktop/internal/applock"
 	"github.com/kitehop-app/kitehop/internal/api"
 	"github.com/wailsapp/wails/v3/pkg/services/notifications"
 )
@@ -97,6 +100,33 @@ func TestTrayDelivery(t *testing.T) {
 	f.notifyChat(ctx, request, "", device, id)
 	if calls != 4 || sent != 1 {
 		t.Fatal("expected one notification with burst suppression", calls, sent)
+	}
+}
+
+func TestLockedTrayDelivery(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "local"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "local", "app-lock-enabled"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	w := &shell{lock: applock.Open(dir)}
+	if w.lock == nil {
+		t.Skip("no native app lock")
+	}
+	f := &trayFeed{window: w}
+	var body string
+	f.sender.Store(&delivery{calls: new(notificationCalls), send: func(n notifications.NotificationOptions) error {
+		body = n.Body
+		return nil
+	}})
+	transport := localRequest(func(*http.Request) *http.Response {
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"language":"en","preview":"full","source":"Other","text":"do not show"}`))}
+	})
+	f.notifyChat(t.Context(), transport, "", strings.Repeat("a", 64), strings.Repeat("b", 64))
+	if body != "New message" {
+		t.Fatal("locked tray exposed message details")
 	}
 }
 

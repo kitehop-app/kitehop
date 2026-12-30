@@ -43,8 +43,10 @@ func (w *shell) shotHost(v *view) shotHost {
 			}
 			return win
 		},
-		screens:      w.app.Screen.GetAll,
-		matches:      shotWindowMatches,
+		screens: w.app.Screen.GetAll,
+		matches: func(win application.Window, shown bool) bool {
+			return !v.lock.Locked() && shotWindowMatches(win, shown)
+		},
 		worker:       &w.shotWorker,
 		preflight:    capture.Preflight,
 		closed:       v.closed,

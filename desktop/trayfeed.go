@@ -167,6 +167,9 @@ func (f *trayFeed) notifyChat(ctx context.Context, t http.RoundTripper, scope, d
 		if f.sender.Load() != sender || f.window.current.Load() != nil || f.window.opened.Load() != opened {
 			return nil
 		}
+		if f.window.lock.Enabled() {
+			msg.Preview = "private"
+		}
 		body := notificationBody(msg, f.system)
 		if runtime.GOOS == "linux" {
 			body = escapeBody.Replace(body)

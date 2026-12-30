@@ -16,6 +16,7 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/kitehop-app/kitehop/desktop/internal/applock"
 	"github.com/kitehop-app/kitehop/internal/browser"
 	"github.com/kitehop-app/kitehop/internal/clipboard"
 	"github.com/kitehop-app/kitehop/internal/home"
@@ -123,7 +124,7 @@ func run(assets string, smoke bool) error {
 		}
 	}
 
-	w := &shell{dir: dir, assets: root.FS(), requests: make(chan struct{}, 1)}
+	w := &shell{dir: dir, assets: root.FS(), requests: make(chan struct{}, 1), lock: applock.Open(dir)}
 	if smoke {
 		w.smoke = make(chan opened, 1)
 	}

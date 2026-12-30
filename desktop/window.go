@@ -9,7 +9,9 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unsafe"
 
+	"github.com/kitehop-app/kitehop/desktop/internal/applock"
 	"github.com/kitehop-app/kitehop/internal/browser"
 	"github.com/kitehop-app/kitehop/internal/clipboard"
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -21,6 +23,7 @@ const mainWindow = "kitehop"
 // The browser session and its API streams belong to a single native window.
 // A callback on a closing window must never shut down its replacement.
 type view struct {
+	lock   *applock.Window
 	server *browser.Server
 	closed chan struct{}
 	once   sync.Once
@@ -34,6 +37,7 @@ func (v *view) close() {
 }
 
 type shell struct {
+	lock       *applock.Preference
 	clipboard  *clipboard.Controller
 	app        *application.App
 	dir        string
@@ -185,14 +189,25 @@ func (w *shell) reveal(ctx context.Context) error {
 		case <-time.After(15 * time.Millisecond):
 		}
 	}
-	v := &view{closed: make(chan struct{})}
+	v := &view{closed: make(chan struct{}), lock: w.lock.Window()}
+	owner := func() unsafe.Pointer {
+		win, ok := w.app.Window.GetByName(mainWindow)
+		if !ok || w.current.Load() != v {
+			return nil
+		}
+		return win.NativeWindow()
+	}
+	lock := v.lock.Bridge(application.InvokeAsync, owner, zh.Load)
 	s, err := browser.StartDesktop(ctx, w.dir, w.assets, func(name string) (string, error) {
+		if v.lock != nil {
+			return v.lock.Choose(v.closed, application.InvokeAsync, owner, name), nil
+		}
 		win, ok := w.app.Window.GetByName(mainWindow)
 		if !ok || w.current.Load() != v {
 			return "", nil
 		}
 		return w.app.Dialog.SaveFile().AttachToWindow(win).SetFilename(name).CanCreateDirectories(true).PromptForSingleSelection()
-	}, w.screenBridge(v), w.clipboard)
+	}, w.screenBridge(v), w.clipboard, lock)
 	if err != nil {
 		return err
 	}
@@ -201,7 +216,7 @@ func (w *shell) reveal(ctx context.Context) error {
 	var win application.Window
 	if err := onMain(ctx, func() {
 		w.current.Store(v)
-		w.opened.Add(1)
+		reopened := w.opened.Add(1) > 1
 		url := s.URL()
 		if runtime.GOOS == "darwin" {
 			url += "&mac=1"
@@ -212,9 +227,27 @@ func (w *shell) reveal(ctx context.Context) error {
 			// The web header starts drags. A native strip also intercepts tabs and screenshot selection.
 			Mac:       application.MacWindow{TitleBar: application.MacTitleBarHidden},
 			Frameless: runtime.GOOS == "windows",
+			Hidden:    v.lock.Locked(),
 			Name:      mainWindow, Title: "KiteHop", URL: url, Width: 1120, Height: 760, MinWidth: 480, MinHeight: 460,
 			DefaultContextMenuDisabled: true,
 		})
+		if v.lock != nil {
+			if !v.lock.Install(win.NativeWindow(), zh.Load()) {
+				win.Close()
+				win = nil
+				return
+			}
+			// Wails normally shows the window on navigation. A locked window
+			// starts hidden so the native cover always wins the first frame.
+			if v.lock.Locked() {
+				win.Show()
+				// A tray or shortcut request can re-create an inactive window.
+				// Do not take focus at startup (including launch at login).
+				if reopened {
+					win.Focus()
+				}
+			}
+		}
 	}); err != nil || win == nil {
 		w.close(v)
 		return errors.New("window unavailable")

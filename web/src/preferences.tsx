@@ -1,7 +1,7 @@
-import {useState} from 'react'
-import {setPreference, type Preferences, type Status} from './api'
+import {useEffect,useId,useState} from 'react'
+import {appLock,setPreference, type Preferences, type Status} from './api'
 import {Icon} from './art'
-import {Relay} from './relay'
+import {Relay,SettingSwitch} from './relay'
 import {describe, useT} from './language'
 import {useLifetime} from './live'
 import pdfLicense from 'pdfjs-dist/LICENSE?raw'
@@ -60,6 +60,7 @@ export function Settings({open,status,systemZh,back}: {open:boolean,status?:Stat
     <header className="top"><button className="icon" onClick={back} title={t('Back','返回')}><Icon name="previous"/></button>
       <h1>{t('Settings','设置')}</h1></header>
     <div className="settings-scroll"><div className="settings-inner">
+      {document.documentElement.classList.contains('mac')&&<MacAppLock/>}
       {!prefs ? <p>{t('Update and restart KiteHop to change these settings.','请更新并重启 KiteHop 以修改设置。')}</p> :
         (['language','preview'] as const).map(field=><section key={field}>
           <h2><Icon name={field==='language'?'globe':'bell'} size={18}/>{choices[field].title}</h2>
@@ -86,5 +87,67 @@ export function Settings({open,status,systemZh,back}: {open:boolean,status?:Stat
       <details className="licenses"><summary>Marked · MIT</summary><pre>{markedLicense}</pre></details>
       <details className="licenses"><summary>KaTeX · MIT</summary><pre>{mathLicense}</pre></details>
     </div></div>
+  </section>
+}
+
+function MacAppLock() {
+  const t=useT()
+  const hint=useId()
+  const life=useLifetime()
+  const [enabled,setEnabled]=useState<boolean|'failed'>()
+  const [busy,saving]=useState(false)
+  const [error,report]=useState<string>()
+  const [revision,reload]=useState(0)
+  useEffect(()=>{
+    const reader=new AbortController()
+    const timer=setTimeout(()=>{reader.abort();setEnabled('failed');report('timeout')},8000)
+    void appLock(reader.signal).then(value=>{
+      if(!reader.signal.aborted)setEnabled(value)
+    }).catch(err=>{
+      if(!reader.signal.aborted){setEnabled('failed');report(err instanceof Error?err.message:'service')}
+    }).finally(()=>clearTimeout(timer))
+    return ()=>{clearTimeout(timer);reader.abort()}
+  },[revision])
+
+  async function change(next:boolean) {
+    const signal=life.current
+    if(!signal || signal.aborted || busy)return
+    saving(true)
+    report(undefined)
+    try {
+      const confirmed=await appLock(signal,next)
+      if(!signal.aborted)setEnabled(confirmed)
+    } catch(err) {
+      if(signal.aborted)return
+      const code=err instanceof Error?err.message:'service'
+      report(code)
+      if(code!=='lock_cancelled'){
+        // A lost reply may have followed a successful native write.
+        setEnabled(undefined)
+        reload(n=>n+1)
+      }
+    } finally {
+      if(!signal.aborted)saving(false)
+    }
+  }
+  if(error==='not_found')return null
+  const notice=error==='lock_cancelled'?t('Authentication cancelled. No change made.','已取消验证，设置未更改。'):
+    error==='lock_busy'?t('Finish the current verification first.','请先完成当前验证。'):
+    error==='lock_unavailable'?t('Check Touch ID or your Mac login password in System Settings.','请在系统设置中检查触控 ID 或 Mac 登录密码。'):
+    error==='lock_storage'?t('Couldn’t save the app lock setting.','无法保存应用锁设置。'):
+    t('Couldn’t confirm the app lock setting.','无法确认应用锁状态。')
+  return <section>
+    <h2><Icon name="lock" size={18}/>{t('App lock','应用锁')}</h2>
+    {typeof enabled==='boolean' ? <SettingSwitch label={t('Unlock with Touch ID','使用触控 ID 解锁')}
+      hint={hint} enabled={enabled} busy={busy} change={change}/> :
+      enabled==='failed'?<button className="button" onClick={()=>{setEnabled(undefined);report(undefined);reload(n=>n+1)}}>{t('Retry','重试')}</button>
+      :<p role="status">{t('Loading…','加载中…')}</p>}
+    {error&&<p role="status">{notice}</p>}
+    <div id={hint}>
+      <p>{t('After you close the window, hide KiteHop or lock your Mac, use Touch ID or your Mac login password to reopen it.',
+        '关闭窗口、隐藏 KiteHop 或锁定 Mac 后，再次打开需使用触控 ID 或 Mac 登录密码。')}</p>
+      <p>{t('This protects the app window on this Mac. Background sync and clipboard relay can keep running.',
+        '仅保护这台 Mac 上的应用窗口。后台同步和已开启的剪贴板接力会继续运行。')}</p>
+    </div>
   </section>
 }

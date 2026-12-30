@@ -5,6 +5,7 @@ import (
 	"runtime"
 	"sync/atomic"
 
+	"github.com/kitehop-app/kitehop/desktop/internal/applock"
 	"github.com/kitehop-app/kitehop/packaging/icons"
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
@@ -68,6 +69,11 @@ func (w *shell) menu(ctx context.Context, packaged bool) (func(), func()) {
 		if next != zh.Load() {
 			_ = onMain(ctx, func() {
 				zh.Store(next)
+				if w.lock != nil {
+					if win, ok := w.app.Window.GetByName(mainWindow); ok {
+						applock.Language(win.NativeWindow(), next)
+					}
+				}
 				for item, c := range labels {
 					item.SetLabel(c.text())
 				}

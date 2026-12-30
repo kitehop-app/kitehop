@@ -1,11 +1,11 @@
-.relay button[role=switch] { width:100%; gap:12px; padding:14px 18px; text-align:left; font-weight:530; border:1px solid var(--hair); border-radius:15px; background:var(--surface); box-shadow:var(--shadow) }
-.relay button[role=switch]:hover { background:var(--hover) }
-.relay button[aria-disabled=true] { cursor:progress }
-.relay button small { margin-left:auto; white-space:nowrap; font-weight:500 }
-.relay button[aria-checked=true] small { color:var(--accent) }
-.relay-track { display:block; flex:none; background:var(--muted); width:40px; height:24px; border-radius:12px; padding:3px }
-.relay-track::after { content:''; display:block; background:var(--surface); width:18px; height:18px; border-radius:50% }
-.relay [aria-checked=true] .relay-track { background:var(--primary) }
-.relay [aria-checked=true] .relay-track::after { transform:translateX(16px) }
+.settings-switch { width:100%; gap:12px; padding:14px 18px; text-align:left; font-weight:530; border:1px solid var(--hair); border-radius:15px; background:var(--surface); box-shadow:var(--shadow) }
+.settings-switch:hover { background:var(--hover) }
+.settings-switch[aria-disabled=true] { cursor:progress }
+.settings-switch small { margin-left:auto; white-space:nowrap; font-weight:500 }
+.settings-switch[aria-checked=true] small { color:var(--accent) }
+.switch-track { display:block; flex:none; background:var(--muted); width:40px; height:24px; border-radius:12px; padding:3px }
+.switch-track::after { content:''; display:block; background:var(--surface); width:18px; height:18px; border-radius:50% }
+.settings-switch[aria-checked=true] .switch-track { background:var(--primary) }
+.settings-switch[aria-checked=true] .switch-track::after { transform:translateX(16px) }
 .relay kbd { color:var(--ink); font:inherit; font-weight:600; white-space:nowrap }
 .relay p.relay-privacy { color:var(--ink) }

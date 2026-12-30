@@ -65,11 +65,11 @@ func (w *shell) captureBridge(v *view, host func() shotHost, prompt func() bool,
 	return &browser.CaptureBridge{
 		Permission: func(ctx context.Context) (bool, error) {
 			id := generation.Add(1)
-			if ctx.Err() != nil || w.current.Load() != v {
+			if ctx.Err() != nil || w.current.Load() != v || v.lock.Locked() {
 				return false, context.Canceled
 			}
 			return host().requestAccess(ctx, prompt, func(win application.Window) bool {
-				return generation.Load() == id && open(win)
+				return generation.Load() == id && !v.lock.Locked() && open(win)
 			})
 		},
 		DismissGuide: func() {

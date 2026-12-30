@@ -409,6 +409,15 @@ export async function supportsChats(signal:AbortSignal) {
   return response.headers.get('KiteHop-Chats')==='1'
 }
 
+// Only the native window owns this preference. Changing it can require a
+// system prompt, so the caller supplies the window lifetime, not a short timer.
+export async function appLock(signal:AbortSignal, enabled?:boolean):Promise<boolean> {
+  const reply:unknown=enabled===undefined ? await get('app-lock',signal) : await action('app-lock',signal,{enabled})
+  if(!reply || typeof reply!=='object' || 'error' in reply || !('enabled' in reply) ||
+      typeof reply.enabled!=='boolean' || (enabled!==undefined && reply.enabled!==enabled))throw Error('service')
+  return reply.enabled
+}
+
 export function canCapture(){return sessionStorage.getItem('kitehop.capture')==='1'}
 
 // Native operations are window-bound and never reach a peer or chat route.

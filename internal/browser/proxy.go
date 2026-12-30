@@ -99,6 +99,18 @@ func splitScope(method, path string) (prefix, local string, catalog bool) {
 
 func (s *Server) proxy(w http.ResponseWriter, r *http.Request) {
 	scope, path, catalog := splitScope(r.Method, strings.TrimPrefix(r.URL.Path, "/api"))
+	if s.appLock != nil {
+		if scope == "" && path == "/app-lock" && r.URL.RawQuery == "" && (r.Method == "GET" || r.Method == "POST") {
+			s.appLock.setting(w, r)
+			return
+		}
+		// An inactive native view can still refresh history and thumbnails.
+		// Do not run actions from queued events behind the lock screen.
+		if s.appLock.Locked() && !backgroundRequest(r.Method, path) {
+			fail(w, http.StatusLocked, "lock_unavailable")
+			return
+		}
+	}
 	if scope == "" && path == "/clipboard" && r.URL.RawQuery == "" && (r.Method == "GET" || r.Method == "POST") {
 		s.clipboardSetting(w, r)
 		return
@@ -228,18 +240,27 @@ func (d immediate) Write(b []byte) (int, error) {
 	return n, err
 }
 
+// Accept one boolean, rejecting duplicate fields and null values.
+func switchChoice(w http.ResponseWriter, r *http.Request) (bool, bool) {
+	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64))
+	start, _ := d.Token()
+	key, _ := d.Token()
+	value, _ := d.Token()
+	end, _ := d.Token()
+	on, ok := value.(bool)
+	if start != json.Delim('{') || key != "enabled" || !ok || end != json.Delim('}') || d.Decode(new(any)) != io.EOF {
+		fail(w, 400, "input")
+		return false, false
+	}
+	return on, true
+}
+
 // This window can change its own device's switch, never open a clipboard
-// stream or supply a payload. Reject duplicate fields and null values.
+// stream or supply a payload.
 func (s *Server) clipboardSetting(w http.ResponseWriter, r *http.Request) {
 	if r.Method == "POST" {
-		d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64))
-		start, _ := d.Token()
-		key, _ := d.Token()
-		value, _ := d.Token()
-		end, _ := d.Token()
-		on, ok := value.(bool)
-		if start != json.Delim('{') || key != "enabled" || !ok || end != json.Delim('}') || d.Decode(new(any)) != io.EOF {
-			fail(w, 400, "input")
+		on, ok := switchChoice(w, r)
+		if !ok {
 			return
 		}
 		if r.Context().Err() != nil || s.lifetime.Err() != nil || s.clipboard.Set(on) != nil {

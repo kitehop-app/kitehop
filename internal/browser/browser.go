@@ -42,6 +42,7 @@ type Server struct {
 	choose       SaveDialog
 	saving       atomic.Bool
 	clipboard    *clipboard.Controller
+	appLock      *AppLock
 	capture      *CaptureBridge
 	shot         *captureSession
 }
@@ -66,10 +67,10 @@ func StartWithSave(ctx context.Context, dir string, assets fs.FS, choose SaveDia
 }
 
 func StartWithCapture(ctx context.Context, dir string, assets fs.FS, choose SaveDialog, capture *CaptureBridge) (*Server, error) {
-	return StartDesktop(ctx, dir, assets, choose, capture, nil)
+	return StartDesktop(ctx, dir, assets, choose, capture, nil, nil)
 }
 
-func StartDesktop(ctx context.Context, dir string, assets fs.FS, choose SaveDialog, capture *CaptureBridge, controller *clipboard.Controller) (*Server, error) {
+func StartDesktop(ctx context.Context, dir string, assets fs.FS, choose SaveDialog, capture *CaptureBridge, controller *clipboard.Controller, appLock *AppLock) (*Server, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -89,7 +90,7 @@ func StartDesktop(ctx context.Context, dir string, assets fs.FS, choose SaveDial
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	s := &Server{
-		capture: capture, clipboard: controller,
+		capture: capture, clipboard: controller, appLock: appLock,
 		choose: choose, tickets: make(map[string]download),
 		media: make(map[string]*mediaTicket), lifetime: ctx, documents: make(chan struct{}, 2), host: ln.Addr().String(), token: rand.Text(), cookie: "kitehop-" + rand.Text(),
 		expires: time.Now().Add(time.Minute), assets: assets, transport: LocalTransport(dir),
