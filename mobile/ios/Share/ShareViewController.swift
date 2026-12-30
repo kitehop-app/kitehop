@@ -2,10 +2,42 @@ import Intents
 import SwiftUI
 
 final class ShareViewController: UIViewController {
+    private let appLock = AppLock()
+    private var content: UIView?
+    private var gate: UIView?
+    private var active = false
+    private var visible = false
+
     override func viewDidLoad() {
         super.viewDidLoad()
+        view.backgroundColor = UIColor(Color.canvas)
+        let center = NotificationCenter.default
+        center.addObserver(self, selector: #selector(inactive), name: .NSExtensionHostWillResignActive, object: nil)
+        center.addObserver(self, selector: #selector(backgrounded), name: .NSExtensionHostDidEnterBackground, object: nil)
+        center.addObserver(self, selector: #selector(activated), name: .NSExtensionHostDidBecomeActive, object: nil)
+
+        appLock.onLockChange = { [weak self] in self?.displayAccess() }
+        displayAccess()
+    }
+
+    // Don't construct the chat picker or read its index before approval.
+    private func displayAccess() {
         guard let context = extensionContext else { return }
-        let host = UIHostingController(rootView: ShareView(context: context))
+        if appLock.locked && gate == nil {
+            gate = attach(AppLockScreen(lock: appLock, onCancel: { [weak self] in
+                self?.endPresentation()
+                context.cancelRequest(withError: CocoaError(.userCancelled))
+            }))
+        }
+        if !appLock.locked && content == nil {
+            content = attach(ShareView(context: context, appLock: appLock))
+        }
+        gate?.isHidden = !appLock.locked
+        content?.isHidden = appLock.locked || (appLock.enabled && !active)
+    }
+
+    private func attach<Content: View>(_ screen: Content) -> UIView {
+        let host = UIHostingController(rootView: screen)
         addChild(host)
         host.view.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(host.view)
@@ -16,11 +48,56 @@ final class ShareViewController: UIViewController {
             host.view.bottomAnchor.constraint(equalTo: view.bottomAnchor)
         ])
         host.didMove(toParent: self)
+        return host.view
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        visible = true
+        activated()
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        // A cancelled pull-down must leave the unlocked picker intact.
+        // Only abort an outstanding prompt early on a committed dismissal.
+        if appLock.locked, transitionCoordinator?.isInteractive != true,
+           isBeingDismissed || isMovingFromParent { endPresentation() }
+    }
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        if presentedViewController == nil { endPresentation() }
+    }
+
+    private func endPresentation() {
+        visible = false
+        backgrounded()
+    }
+
+    @objc private func activated() {
+        guard visible else { return }
+        active = true
+        appLock.observe(.active)
+        displayAccess()
+    }
+
+    @objc private func inactive() {
+        active = false
+        appLock.observe(.inactive)
+        if appLock.enabled { content?.isHidden = true }
+    }
+
+    @objc private func backgrounded() {
+        active = false
+        appLock.observe(.background)
     }
 }
 
 private struct ShareView: View {
     let context: NSExtensionContext
+    @ObservedObject var appLock: AppLock
+    @AppStorage(AppLock.preference, store: UserDefaults(suiteName: ShareQueue.group)) private var required = false
     @State private var targets: [ShareTarget] = []
     @State private var selection: ShareTarget?
     @State private var error: LocalizedStringKey?
@@ -106,25 +183,34 @@ private struct ShareView: View {
             }.interactiveDismissDisabled(saving)
         }
         .tint(.controlInk)
-        .onAppear {
-            guard let input, ShareImport.item(input) != nil else {
-                error = "Choose a single file, picture, link or text selection."
-                return
-            }
-            targets = (try? ShareQueue.current().targets()) ?? []
-            guard !targets.isEmpty else {
-                error = "Open KiteHop and connect a device, then share again."
-                return
-            }
-            if let intent = context.intent as? INSendMessageIntent {
-                selection = targets.first { $0.id == intent.conversationIdentifier }
-                if selection == nil { error = "This chat has changed. Choose a chat to continue." }
-            }
+        .onChange(of: required) { appLock.refreshPreference() }
+        .onChange(of: appLock.locked, initial: true) { _, locked in
+            selection = nil
+            targets = []
+            error = nil
+            if !locked && !saved && !saving { loadTargets() }
+        }
+    }
+
+    private func loadTargets() {
+        guard let input, ShareImport.item(input) != nil else {
+            error = "Choose a single file, picture, link or text selection."
+            return
+        }
+        targets = (try? ShareQueue.current().targets()) ?? []
+        guard !targets.isEmpty else {
+            error = "Open KiteHop and connect a device, then share again."
+            return
+        }
+        if let intent = context.intent as? INSendMessageIntent {
+            selection = targets.first { $0.id == intent.conversationIdentifier }
+            if selection == nil { error = "This chat has changed. Choose a chat to continue." }
         }
     }
 
     private func send() {
-        guard !saving, !saved, let input, let item = ShareImport.item(input), let selection else { return }
+        appLock.refreshPreference()
+        guard !appLock.locked, !saving, !saved, let input, let item = ShareImport.item(input), let selection else { return }
         saving = true
         Task {
             defer { saving = false }
@@ -132,12 +218,16 @@ private struct ShareView: View {
                 try await ShareImport.stage(item, from: input, in: ShareQueue.current(), for: selection)
                 saved = true
             } catch ShareQueue.Failure.targetChanged {
+                guard !appLock.locked else { return }
                 self.selection = nil
                 targets = (try? ShareQueue.current().targets()) ?? []
                 self.error = targets.isEmpty
                     ? "Open KiteHop and connect a device, then share again."
                     : "This chat has changed. Choose a chat to continue."
             } catch {
+                guard !appLock.locked else { return }
+                // A lock during staging cleared the picker while saving.
+                if targets.isEmpty { loadTargets() }
                 self.error = "Couldn’t save this item. Check storage and try again."
             }
         }

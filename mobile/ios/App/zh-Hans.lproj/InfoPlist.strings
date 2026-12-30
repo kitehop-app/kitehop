@@ -1,2 +1,3 @@
 "CFBundleDisplayName" = "KiteHop";
 "NSLocalNetworkUsageDescription" = "在局域网内查找并配对你的设备，传递消息、照片和文件。";
+"NSFaceIDUsageDescription" = "使用面容 ID 解锁 KiteHop，并在更改应用锁设置时验证身份。";

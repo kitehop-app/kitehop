@@ -11,3 +11,10 @@
 "Open KiteHop and connect a device, then share again." = "Open KiteHop and connect a device, then share again.";
 "This chat has changed. Choose a chat to continue." = "This chat has changed. Choose a chat to continue.";
 "Couldn’t save this item. Check storage and try again." = "Couldn’t save this item. Check storage and try again.";
+"Unlock KiteHop to access your chats." = "Unlock KiteHop to access your chats.";
+"Verify your identity to change the KiteHop lock." = "Verify your identity to change the KiteHop lock.";
+"Set a device passcode in Settings, then try again." = "Set a device passcode in Settings, then try again.";
+"Couldn’t verify your identity. Try again." = "Couldn’t verify your identity. Try again.";
+"KiteHop is locked" = "KiteHop is locked";
+"Verifying…" = "Verifying…";
+"Unlock" = "Unlock";

@@ -46,11 +46,18 @@ private struct KiteHopView: View {
     @StateObject private var model = SampleModel()
     @StateObject private var nav = Navigation()
     @StateObject private var inbox = ShareInbox()
+    @StateObject private var appLock = AppLock()
     @AppStorage("appearance") private var appearance = "system"
     @AppStorage(ScenePrivacyCover.preference) private var privacyCover = false
     @State private var firstLaunch = true
     @State private var previous: ChatDirectory?
     @State private var incoming: Chat?
+
+    // Keep views and drafts mounted, but don't open storage or restart relay
+    // and queued shares until this foreground session is authenticated.
+    private var workspacePhase: ScenePhase {
+        phase == .active && appLock.locked ? .inactive : phase
+    }
 
     var body: some View {
         NavigationStack(path: $nav.stack) {
@@ -88,7 +95,7 @@ private struct KiteHopView: View {
             if model.showsActivity { ProgressView().padding(10).background(.regularMaterial, in: Capsule()) }
         }
         .overlay(alignment: .top) {
-            if phase == .active, let incoming, !nav.stack.contains(.conversation(incoming.id)), let directory = model.directory,
+            if workspacePhase == .active, let incoming, !nav.stack.contains(.conversation(incoming.id)), let directory = model.directory,
                let chat = directory.chat(incoming.id), !chat.isDissolved, directory.membership(chat) != nil,
                chat.lastMessage?.id == incoming.lastMessage?.id {
                 Button {
@@ -112,7 +119,7 @@ private struct KiteHopView: View {
         .onChange(of: model.directory) { directory in
             if let directory { nav.reconcile(with: directory) }
             defer { previous = directory }
-            guard phase == .active, let previous, let directory, previous.status.id == directory.status.id else { incoming = nil; return }
+            guard workspacePhase == .active, let previous, let directory, previous.status.id == directory.status.id else { incoming = nil; return }
             if let incoming, directory.chat(incoming.id).flatMap(directory.membership) == nil { self.incoming = nil }
             if let chat = directory.chats.first(where: { chat in
                 guard !chat.isDissolved, directory.membership(chat) != nil, let last = chat.lastMessage, last.author != chat.device,
@@ -124,18 +131,23 @@ private struct KiteHopView: View {
         .onChange(of: nav.stack) { stack in
             if let incoming, stack.contains(.conversation(incoming.id)) { self.incoming = nil }
         }
-        .background(ScenePrivacyCover(mode: privacyCover ? .scene : .off, appearance: appearance))
         .operationAlert(model)
         .sheet(isPresented: $nav.pairing) { PairingView() }
-        .environmentObject(model).environmentObject(nav)
+        .environmentObject(model).environmentObject(nav).environmentObject(appLock)
+        .allowsHitTesting(!appLock.locked)
+        .accessibilityHidden(appLock.locked)
+        .background(ScenePrivacyCover(mode: privacyCover ? .scene : .off, appearance: appearance, appLock: appLock))
         .tint(.controlInk)
         .preferredColorScheme(appearance == "system" ? nil : appearance == "dark" ? .dark : .light)
-        .task(id: phase == .active ? model.directory?.shareSnapshot : nil) {
-            guard phase == .active, model.directory != nil else { return }
+        .task(id: workspacePhase == .active ? model.directory?.shareSnapshot : nil) {
+            guard workspacePhase == .active, model.directory != nil else { return }
             await inbox.watch(model: model)
         }
-        .onAppear { observe(phase) }
-        .onChange(of: phase) { observe($0) }
+        .onChange(of: appLock.enabled, initial: true) { _, enabled in
+            ShareSuggestions.protectChats(enabled)
+        }
+        .onChange(of: phase, initial: true) { _, phase in appLock.observe(phase) }
+        .onChange(of: workspacePhase, initial: true) { _, phase in observe(phase) }
     }
 
     private func navigationBar(for route: Route) -> Visibility {

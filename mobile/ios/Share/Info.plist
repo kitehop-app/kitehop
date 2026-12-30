@@ -4,6 +4,8 @@
 <dict>
     <key>CFBundleDevelopmentRegion</key>
     <string>en</string>
+    <key>NSFaceIDUsageDescription</key>
+    <string>Use Face ID to unlock KiteHop and verify changes to App Lock.</string>
     <key>CFBundleDisplayName</key>
     <string>KiteHop</string>
     <key>CFBundleExecutable</key>

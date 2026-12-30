@@ -2,6 +2,7 @@ import SwiftUI
 
 struct SettingsPage: View {
     @EnvironmentObject private var model: SampleModel
+    @EnvironmentObject private var appLock: AppLock
     @AppStorage("appearance") private var appearance = "system"
     @AppStorage(ScenePrivacyCover.preference) private var privacyCover = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -62,12 +63,23 @@ struct SettingsPage: View {
             Text("Previews appear only while KiteHop is active, for new messages from other chats.")
                 .font(.footnote).foregroundStyle(Color.muted)
             Panel(title: "Privacy") {
+                let method = appLock.method
+                Toggle(isOn: Binding(get: { appLock.enabled }, set: appLock.setEnabled)) {
+                    Label(method.title, systemImage: method.symbol)
+                }.tint(.switchOn).panelRow().disabled(appLock.checking)
+                    .accessibilityIdentifier("settings.appLock")
+                Divider().padding(.leading, labels.textInset)
                 Toggle(isOn: $privacyCover) {
                     Label("Privacy shield", systemImage: "eye.slash")
                 }.tint(.switchOn).panelRow().accessibilityIdentifier("settings.privacyCover")
             }
-            Text("Off by default. Your app switcher preview may show messages. Turn on to hide KiteHop on this device during app switching and system prompts. Pairing digits stay hidden either way.")
-                .font(.footnote).foregroundStyle(Color.muted)
+            VStack(alignment: .leading, spacing: 5) {
+                if !appLock.locked, let failure = appLock.failure {
+                    Text(failure).foregroundStyle(Color.primary).accessibilityIdentifier("settings.appLock.failure")
+                }
+                Text("Lock KiteHop on this device whenever it enters the background. You can also unlock with your device passcode. Sharing requires a separate check and chat suggestions are hidden.")
+                Text("The privacy shield hides content during app switching and system prompts. Pairing codes are always hidden.")
+            }.font(.footnote).foregroundStyle(Color.muted)
             Panel(title: "Across devices") {
                 Toggle(isOn: Binding(get: { model.relayEnabled }, set: { enabled in
                     if enabled { askRelay = true } else { model.setRelay(false) }
@@ -140,10 +152,11 @@ struct SettingsPage: View {
 
     private var pasteInstructions: LocalizedStringKey {
         switch pasteResult {
-        case .readText: "This paste worked. If access is already allowed, iOS may not ask again."
+        case .readText: "This text was readable. iOS may not ask if you copied it in KiteHop or already allow pasting. Try text from another app to check."
         case .alreadyTried: "This copy was already checked. Copy new text in another app, then return and try again."
         case .unavailable: "Couldn’t read the text. If you denied the request, choose “Allow” in Settings."
-        case .noText, nil: "Copy a few non-sensitive words in another app, then return and tap “Request Paste Access”."
+        case .noText: "There’s no text on the clipboard. Copy a few non-sensitive words in another app, then return and try again."
+        case nil: "Copy a few non-sensitive words in another app, then return and tap “Request Paste Access”."
         }
     }
 

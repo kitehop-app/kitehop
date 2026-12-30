@@ -85,8 +85,15 @@ enum ShareSuggestions {
     }
     private static var removing: [String: UUID] = [:]
     private static var donating: [String: Int] = [:]
+    private static var protected = false
+
+    static func protectChats(_ enabled: Bool) {
+        protected = enabled
+        if enabled { reconcile(with: []) }
+    }
 
     static func sent(_ target: ShareTarget) {
+        guard !protected else { return }
         removing[target.id] = nil
         registered.insert(target.id)
         donating[target.id, default: 0] += 1
@@ -94,12 +101,13 @@ enum ShareSuggestions {
             Task { @MainActor in
                 donating[target.id, default: 0] -= 1
                 if donating[target.id] == 0 { donating[target.id] = nil }
+                if protected { reconcile(with: []) }
             }
         }
     }
 
     static func reconcile(with targets: [ShareTarget]) {
-        let valid = Set(targets.map(\.id))
+        let valid = protected ? [] : Set(targets.map(\.id))
         for id in registered.subtracting(valid).subtracting(removing.keys).subtracting(donating.keys) {
             let attempt = UUID()
             removing[id] = attempt

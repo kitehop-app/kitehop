@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 
 extension View {
@@ -17,23 +18,41 @@ private struct PairingPrivacy: ViewModifier {
 }
 
 // UIKit presents previews, alerts and sheets outside the SwiftUI root. A
-// single non-key window covers the scene. Pairing digits always get a local mask.
+// non-key window masks snapshots. The interactive lock takes the key window
+// only for the time it needs to protect the entire scene.
 struct ScenePrivacyCover: UIViewRepresentable {
     static let preference = "privacyCover"
     enum Mode { case off, scene, digits }
     let mode: Mode
     var appearance = "system"
+    var appLock: AppLock?
 
     func makeUIView(context: Context) -> Observer { Observer() }
     func updateUIView(_ view: Observer, context: Context) {
         view.appearance = appearance == "dark" ? .dark : appearance == "light" ? .light : .unspecified
         view.mode = mode
+        view.appLock = appLock
     }
     static func dismantleUIView(_ view: Observer, coordinator: ()) { view.detach() }
 
     final class Observer: UIView {
         private(set) var cover: UIWindow?
         private var inactive = false
+        private var locked = false
+        private var subscription: AnyCancellable?
+        private weak var protectedWindow: UIWindow?
+        private var previousAccessibility = false
+        private var previousInteraction = true
+        var appLock: AppLock? {
+            didSet {
+                guard oldValue !== appLock else { return }
+                subscription = appLock?.$locked.sink { [weak self] value in
+                    self?.locked = value
+                    self?.refresh()
+                }
+                if appLock == nil { locked = false; refresh() }
+            }
+        }
         var appearance: UIUserInterfaceStyle = .unspecified {
             didSet { if appearance != oldValue { cover?.overrideUserInterfaceStyle = appearance } }
         }
@@ -46,14 +65,22 @@ struct ScenePrivacyCover: UIViewRepresentable {
             guard let scene = window?.windowScene else { return }
             let center = NotificationCenter.default
             center.addObserver(self, selector: #selector(hideContent), name: UIScene.willDeactivateNotification, object: scene)
-            center.addObserver(self, selector: #selector(hideContent), name: UIScene.didEnterBackgroundNotification, object: scene)
+            center.addObserver(self, selector: #selector(backgrounded), name: UIScene.didEnterBackgroundNotification, object: scene)
             center.addObserver(self, selector: #selector(showContent), name: UIScene.didActivateNotification, object: scene)
-            if scene.activationState != .foregroundActive { hideContent() }
+            inactive = scene.activationState != .foregroundActive
+            refresh()
         }
 
         func detach() {
             NotificationCenter.default.removeObserver(self)
-            showContent()
+            inactive = false
+            dismissCover()
+        }
+
+        @objc private func backgrounded() {
+            inactive = true
+            appLock?.observe(.background)
+            refresh()
         }
 
         @objc func hideContent() {
@@ -66,13 +93,47 @@ struct ScenePrivacyCover: UIViewRepresentable {
             refresh()
         }
 
+        private func dismissCover() {
+            let restoreKey = cover?.isKeyWindow == true
+            cover?.isHidden = true
+            cover = nil
+            if let host = protectedWindow {
+                protectedWindow = nil
+                host.accessibilityElementsHidden = previousAccessibility
+                host.isUserInteractionEnabled = previousInteraction
+                if restoreKey && !host.isHidden { host.makeKey() }
+            }
+        }
+
         private func refresh() {
             backgroundColor = inactive && mode == .digits ? UIColor(Color.canvas) : .clear
-            guard inactive, mode == .scene, let scene = window?.windowScene else {
-                cover?.isHidden = true
-                cover = nil
+            guard let host = window, let scene = host.windowScene else { return }
+            if locked, let appLock {
+                guard protectedWindow == nil else { return }
+                let mask = cover
+                protectedWindow = host
+                previousAccessibility = host.accessibilityElementsHidden
+                previousInteraction = host.isUserInteractionEnabled
+                host.endEditing(true)
+                host.accessibilityElementsHidden = true
+                host.isUserInteractionEnabled = false
+                let gate = UIWindow(windowScene: scene)
+                gate.windowLevel = .alert + 2
+                gate.overrideUserInterfaceStyle = appearance
+                gate.backgroundColor = PrivacyBrand.background
+                gate.accessibilityViewIsModal = true
+                gate.rootViewController = UIHostingController(rootView: AppLockScreen(lock: appLock))
+                cover = gate
+                gate.makeKeyAndVisible()
+                gate.layoutIfNeeded()
+                mask?.isHidden = true
                 return
             }
+            guard inactive, mode == .scene || appLock?.enabled == true else {
+                dismissCover()
+                return
+            }
+            if protectedWindow != nil { dismissCover() }
             guard cover == nil else { return }
             let curtain = PrivacyWindow(windowScene: scene)
             curtain.overrideUserInterfaceStyle = appearance
