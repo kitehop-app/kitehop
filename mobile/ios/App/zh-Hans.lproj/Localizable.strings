@@ -138,7 +138,6 @@
 "OK" = "好";
 "Offline" = "离线";
 "Offline devices will be invited when they reconnect." = "离线设备会在重新连接后收到邀请。";
-"Open attachment" = "打开附件";
 "Original name: %@" = "原名　%@";
 "Pair a new device" = "配对新设备";
 "Pair another device" = "配对另一台设备";
@@ -263,8 +262,6 @@
 "Display" = "显示方式";
 "Preview" = "预览";
 "Source" = "原文";
-"Open in Quick Look" = "用快速查看打开";
-"No preview available. Save or share the file to open it elsewhere." = "暂时无法预览，可保存或分享后用其他应用打开。";
 "Message Details" = "消息详情";
 "Device identity" = "设备身份";
 "New identity" = "新身份";
@@ -307,3 +304,12 @@
 "Require Device Passcode" = "使用设备密码解锁";
 "Lock KiteHop on this device whenever it enters the background. You can also unlock with your device passcode. Sharing requires a separate check and chat suggestions are hidden." = "开启后，KiteHop 在这台设备上退到后台即锁定，也可用设备密码解锁。通过系统分享时需单独验证，聊天建议将隐藏。";
 "The privacy shield hides content during app switching and system prompts. Pairing codes are always hidden." = "隐私遮罩会在切换 App 和系统弹窗时隐藏内容。配对码始终隐藏。";
+"This message is no longer available." = "此消息已不可用。";
+"Zoom in" = "放大";
+"Fit image" = "适应屏幕";
+"Preview unavailable" = "暂时无法预览";
+"Save or share this file to open it in another app." = "可保存或分享原文件，再用其他 App 打开。";
+"Page %lld of %lld" = "第 %lld 页，共 %lld 页";
+"Go to page" = "跳转到指定页";
+"Page number" = "页码";
+"Go" = "跳转";

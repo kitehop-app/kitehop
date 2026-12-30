@@ -26,6 +26,14 @@ enum PreviewKind: Equatable {
         else { self = .system }
     }
 
+    // Only local document and media formats go to the embedded viewer.
+    // Unknown extensions, playlists and shortcuts remain export-only.
+    static func allowsQuickLook(_ name: String) -> Bool {
+        let ext = (name as NSString).pathExtension.lowercased()
+        return ["doc", "docx", "xls", "xlsx", "ppt", "pptx", "pages", "numbers", "key",
+                "odt", "ods", "odp", "mov", "mp4", "m4v", "mp3", "m4a", "wav", "aiff", "aac"].contains(ext)
+    }
+
     static func readText(_ url: URL) throws -> String {
         let stream = try FileHandle(forReadingFrom: url)
         defer { try? stream.close() }
@@ -42,12 +50,13 @@ enum PreviewKind: Equatable {
 
 struct DocumentPreview: View {
     let file: Attachment
+    var toggleTools: () -> Void = {}
+    var close: () -> Void = {}
+    var share: (() -> Void)?
     private enum Content {
         case loading, image(UIImage), pdf(PDFDocument), text(String, Bool), quickLook, unavailable
     }
     @State private var content = Content.loading
-    @State private var systemPreview: URL?
-    @State private var page = 1
     @State private var sourceMode = false
 
     var body: some View {
@@ -56,43 +65,49 @@ struct DocumentPreview: View {
             case .loading:
                 ProgressView()
             case .image(let image):
-                ZoomPreview(image: image)
-            case .pdf(let pdf):
-                PDFPreview(document: pdf, page: $page)
-                    .overlay(alignment: .topTrailing) {
-                        Text(verbatim: "\(page) / \(pdf.pageCount)").font(.footnote.monospacedDigit())
-                            .padding(.horizontal, 12).padding(.vertical, 7)
-                            .background(.regularMaterial, in: Capsule()).padding(12)
-                            .allowsHitTesting(false)
-                    }
+                ZoomPreview(image: image, name: file.url.lastPathComponent, toggleTools: toggleTools, close: close)
+            case .pdf(let document):
+                PDFReader(document: document)
             case .text(let text, let markdown):
+                let canSwitch = markdown || file.url.pathExtension.lowercased() == "txt"
+                let source = sourceMode || !canSwitch
                 VStack(spacing: 0) {
-                    if markdown {
+                    if canSwitch {
                         Picker("Display", selection: $sourceMode) {
                             Text("Preview").tag(false)
                             Text("Source").tag(true)
-                        }.pickerStyle(.segmented).padding(.horizontal, 18).padding(.top, 8).tint(.hop)
+                        }
+                        .pickerStyle(.segmented).frame(maxWidth: 320).padding(.horizontal, 20).padding(.top, 8)
+                        .accessibilityIdentifier("reader.source")
                     }
-                    MessageText(text: text, document: true, markdown: markdown && !sourceMode)
+                    MessageText(text: text, document: true, markdown: markdown && !source, monospaced: source)
+                        .frame(maxWidth: .infinity)
+                        .accessibilityIdentifier("reader.text")
                 }
             case .quickLook:
-                Button { systemPreview = file.url } label: {
-                    Label("Open in Quick Look", systemImage: "eye")
-                }.buttonStyle(SecondaryButtonStyle())
+                LocalDocument(file: file).accessibilityIdentifier("reader.quickLook")
             case .unavailable:
-                Label("No preview available. Save or share the file to open it elsewhere.", systemImage: "doc")
-                    .foregroundStyle(Color.muted).multilineTextAlignment(.center).padding(28)
+                ContentUnavailableView {
+                    Label("Preview unavailable", systemImage: "doc")
+                } description: {
+                    Text("Save or share this file to open it in another app.")
+                } actions: {
+                    if let share {
+                        Button(action: share) { Label("Save or Share", systemImage: "square.and.arrow.up") }
+                            .buttonStyle(SecondaryButtonStyle())
+                    }
+                }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color.canvas)
-        .quickLookPreview($systemPreview)
+        .background(PreviewKind(file.url.lastPathComponent) == .image ? Color.black : Color.canvas)
         .task(id: file.id) {
-            let kind = PreviewKind(file.url.lastPathComponent)
+            let name = file.url.lastPathComponent
+            let kind = PreviewKind(name)
             switch kind {
             case .image:
                 let image = await Task.detached(priority: .userInitiated) {
-                    file.thumbnail(maxPixel: 4096)
+                    file.thumbnail(maxPixel: nil)
                 }.value
                 guard !Task.isCancelled else { return }
                 content = image.map(Content.image) ?? .unavailable
@@ -112,76 +127,118 @@ struct DocumentPreview: View {
                 guard !Task.isCancelled else { return }
                 content = text.map { .text($0, kind == .markdown && $0.utf8.count <= MessageRenderer.richLimit) } ?? .unavailable
             case .system:
-                content = QLPreviewController.canPreview(file.url as NSURL) ? .quickLook : .unavailable
+                content = PreviewKind.allowsQuickLook(name) && QLPreviewController.canPreview(file.url as NSURL)
+                    ? .quickLook : .unavailable
             }
         }
     }
 }
 
-private struct ZoomPreview: UIViewRepresentable {
-    let image: UIImage
-    func makeUIView(context: Context) -> ImageViewport { ImageViewport(image: image) }
-    func updateUIView(_ view: ImageViewport, context: Context) {}
+private struct LocalDocument: UIViewControllerRepresentable {
+    let file: Attachment
+
+    func makeCoordinator() -> Coordinator { Coordinator(file: file) }
+    func makeUIViewController(context: Context) -> QLPreviewController {
+        let controller = QLPreviewController()
+        controller.delegate = context.coordinator
+        controller.dataSource = context.coordinator
+        return controller
+    }
+
+    func updateUIViewController(_ controller: QLPreviewController, context: Context) {}
+
+    static func dismantleUIViewController(_ controller: QLPreviewController, coordinator: Coordinator) {
+        controller.dataSource = nil
+        controller.delegate = nil
+    }
+
+    final class Coordinator: NSObject, QLPreviewControllerDataSource, QLPreviewControllerDelegate {
+        let file: Attachment
+        init(file: Attachment) { self.file = file }
+
+        func numberOfPreviewItems(in controller: QLPreviewController) -> Int { 1 }
+        func previewController(_ controller: QLPreviewController, previewItemAt index: Int) -> QLPreviewItem {
+            file.url as NSURL
+        }
+        func previewController(_ controller: QLPreviewController, shouldOpen url: URL, for item: QLPreviewItem) -> Bool {
+            false
+        }
+        func previewController(_ controller: QLPreviewController, editingModeFor item: QLPreviewItem) -> QLPreviewItemEditingMode {
+            .disabled
+        }
+    }
 }
 
-final class ImageViewport: UIScrollView, UIScrollViewDelegate {
-    private let photo: UIImageView
-    private var viewport = CGSize.zero
+struct PageJump: Equatable {
+    let page: Int
+    let id = UUID()
 
-    init(image: UIImage) {
-        photo = UIImageView(image: image)
-        super.init(frame: .zero)
-        photo.frame = CGRect(origin: .zero, size: image.size)
-        addSubview(photo)
-        contentSize = image.size
-        delegate = self
-        contentInsetAdjustmentBehavior = .never
-        showsVerticalScrollIndicator = false
-        showsHorizontalScrollIndicator = false
-        let tap = UITapGestureRecognizer(target: self, action: #selector(toggleZoom))
-        tap.numberOfTapsRequired = 2
-        addGestureRecognizer(tap)
+    init?(_ value: String, count: Int) {
+        guard let page = Int(value.trimmingCharacters(in: .whitespacesAndNewlines)),
+              page > 0, page <= count else { return nil }
+        self.page = page
+    }
+}
+
+private struct PDFReader: View {
+    let document: PDFDocument
+    @State private var page = 1
+    @State private var enteringPage = false
+    @State private var number = ""
+    @State private var jump: PageJump?
+    @FocusState private var editing: Bool
+
+    var body: some View {
+        PDFPreview(document: document, page: $page, jump: jump)
+            .accessibilityIdentifier("reader.pdf")
+            .overlay(alignment: .bottomTrailing) {
+                Button {
+                    number = ""
+                    enteringPage = true
+                } label: {
+                    HStack(spacing: 7) {
+                        Image(systemName: "book.pages")
+                        Text(verbatim: "\(page) / \(document.pageCount)").monospacedDigit()
+                    }.font(.subheadline.weight(.medium))
+                        .padding(.horizontal, 16).frame(minHeight: 44)
+                        .background(.regularMaterial, in: Capsule())
+                }
+                .buttonStyle(.plain).disabled(document.pageCount < 2).padding(14)
+                .accessibilityLabel("Page \(page) of \(document.pageCount)")
+                .accessibilityHint("Go to page").accessibilityIdentifier("reader.page")
+                .popover(isPresented: $enteringPage) {
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text("Go to page").font(.headline)
+                        TextField("Page number", text: $number)
+                            .keyboardType(.numberPad).textFieldStyle(.roundedBorder)
+                            .focused($editing).onSubmit(go).accessibilityIdentifier("reader.pageNumber")
+                            .toolbar {
+                                ToolbarItem(placement: .keyboard) {
+                                    Button("Go", action: go)
+                                        .disabled(PageJump(number, count: document.pageCount) == nil)
+                                }
+                            }
+                        Button("Go", action: go).buttonStyle(PrimaryButtonStyle())
+                            .disabled(PageJump(number, count: document.pageCount) == nil)
+                            .accessibilityIdentifier("reader.jump")
+                    }
+                    .frame(idealWidth: 220).padding(20).presentationCompactAdaptation(.popover)
+                    .onAppear { editing = true }
+                }
+            }
     }
 
-    required init?(coder: NSCoder) { nil }
-    func viewForZooming(in scrollView: UIScrollView) -> UIView? { photo }
-    func scrollViewDidZoom(_ scrollView: UIScrollView) { centerPhoto() }
-
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        guard bounds.width > 0, bounds.height > 0, photo.bounds.width > 0, photo.bounds.height > 0,
-              bounds.size != viewport else { return }
-        viewport = bounds.size
-        let fit = min(viewport.width / photo.bounds.width, viewport.height / photo.bounds.height, 1)
-        minimumZoomScale = fit
-        maximumZoomScale = max(fit * 8, 2)
-        zoomScale = fit
-        centerPhoto()
-        contentOffset = CGPoint(x: -contentInset.left, y: -contentInset.top)
-    }
-
-    private func centerPhoto() {
-        let x = max(0, (bounds.width - photo.frame.width) / 2)
-        let y = max(0, (bounds.height - photo.frame.height) / 2)
-        contentInset = UIEdgeInsets(top: y, left: x, bottom: y, right: x)
-    }
-
-    @objc private func toggleZoom(_ tap: UITapGestureRecognizer) {
-        let animated = !UIAccessibility.isReduceMotionEnabled
-        if zoomScale > minimumZoomScale * 1.01 {
-            setZoomScale(minimumZoomScale, animated: animated)
-        } else {
-            let point = tap.location(in: photo)
-            let scale = min(maximumZoomScale, minimumZoomScale * 3)
-            let w = bounds.width / scale, h = bounds.height / scale
-            zoom(to: CGRect(x: point.x - w / 2, y: point.y - h / 2, width: w, height: h), animated: animated)
-        }
+    private func go() {
+        guard let destination = PageJump(number, count: document.pageCount) else { return }
+        jump = destination
+        enteringPage = false
     }
 }
 
 struct PDFPreview: UIViewRepresentable {
     let document: PDFDocument
     @Binding var page: Int
+    var jump: PageJump?
 
     func makeCoordinator() -> Coordinator { Coordinator(page: $page) }
     func makeUIView(context: Context) -> PDFView {
@@ -193,6 +250,7 @@ struct PDFPreview: UIViewRepresentable {
         view.displaysPageBreaks = true
         view.isInMarkupMode = false
         view.isFindInteractionEnabled = true
+        view.backgroundColor = UIColor(Color.field)
         view.document = document
         NotificationCenter.default.addObserver(context.coordinator, selector: #selector(Coordinator.changed),
                                                name: .PDFViewPageChanged, object: view)
@@ -201,6 +259,10 @@ struct PDFPreview: UIViewRepresentable {
 
     func updateUIView(_ view: PDFView, context: Context) {
         if view.document !== document { view.document = document }
+        if let jump, context.coordinator.lastJump != jump, let destination = document.page(at: jump.page - 1) {
+            context.coordinator.lastJump = jump
+            view.go(to: destination)
+        }
     }
 
     static func dismantleUIView(_ view: PDFView, coordinator: Coordinator) {
@@ -211,6 +273,7 @@ struct PDFPreview: UIViewRepresentable {
 
     final class Coordinator: NSObject, PDFViewDelegate {
         let page: Binding<Int>
+        var lastJump: PageJump?
         init(page: Binding<Int>) { self.page = page }
         @objc func changed(_ notification: Notification) {
             guard let view = notification.object as? PDFView,

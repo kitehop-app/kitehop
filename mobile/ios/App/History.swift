@@ -200,7 +200,7 @@ struct HistoryPage: View {
             guard model.directory != nil else { return }
             await loader.watch(request, using: model)
         }
-        .sheet(item: $loader.selected) { MessageReader(item: $0) }
+        .messageReader(selection: $loader.selected)
     }
 
     private func result(_ item: HistoryItem) -> some View {

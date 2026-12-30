@@ -138,7 +138,6 @@
 "OK" = "OK";
 "Offline" = "Offline";
 "Offline devices will be invited when they reconnect." = "Offline devices will be invited when they reconnect.";
-"Open attachment" = "Open attachment";
 "Original name: %@" = "Original name: %@";
 "Pair a new device" = "Pair a new device";
 "Pair another device" = "Pair another device";
@@ -263,8 +262,6 @@
 "Display" = "Display";
 "Preview" = "Preview";
 "Source" = "Source";
-"Open in Quick Look" = "Open in Quick Look";
-"No preview available. Save or share the file to open it elsewhere." = "No preview available. Save or share the file to open it elsewhere.";
 "Message Details" = "Message Details";
 "Device identity" = "Device identity";
 "New identity" = "New identity";
@@ -307,3 +304,12 @@
 "Require Device Passcode" = "Require Device Passcode";
 "Lock KiteHop on this device whenever it enters the background. You can also unlock with your device passcode. Sharing requires a separate check and chat suggestions are hidden." = "Lock KiteHop on this device whenever it enters the background. You can also unlock with your device passcode. Sharing requires a separate check and chat suggestions are hidden.";
 "The privacy shield hides content during app switching and system prompts. Pairing codes are always hidden." = "The privacy shield hides content during app switching and system prompts. Pairing codes are always hidden.";
+"This message is no longer available." = "This message is no longer available.";
+"Zoom in" = "Zoom in";
+"Fit image" = "Fit image";
+"Preview unavailable" = "Preview unavailable";
+"Save or share this file to open it in another app." = "Save or share this file to open it in another app.";
+"Page %lld of %lld" = "Page %lld of %lld";
+"Go to page" = "Go to page";
+"Page number" = "Page number";
+"Go" = "Go";

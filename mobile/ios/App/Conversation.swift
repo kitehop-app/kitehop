@@ -170,7 +170,7 @@ struct Conversation: View {
             guard model.directory != nil else { return }
             await loader.watch(request, using: model)
         }
-        .sheet(item: $loader.selected) { MessageReader(item: $0) }
+        .messageReader(selection: $loader.selected)
     }
     private func heading(_ active: Bool) -> some View {
         Button { nav.stack.append(.members(chat.id)) } label: {

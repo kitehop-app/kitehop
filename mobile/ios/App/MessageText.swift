@@ -162,10 +162,11 @@ final class EquationImage: NSTextAttachment {
 @MainActor
 enum MessageRenderer {
     static let richLimit = 128 * 1024
-    static func render(_ source: String, font: UIFont, color: UIColor, markdown: Bool) -> NSAttributedString {
+    static func render(_ source: String, font: UIFont, color: UIColor, markdown: Bool,
+                       reading: Bool = false) -> NSAttributedString {
         let paragraph = NSMutableParagraphStyle()
-        paragraph.lineSpacing = 2
-        paragraph.paragraphSpacing = 4
+        paragraph.lineSpacing = reading ? 5 : 2
+        paragraph.paragraphSpacing = reading ? 9 : 4
         let base: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color, .paragraphStyle: paragraph]
         let plain = NSAttributedString(string: source, attributes: base)
         guard markdown, source.utf8.count <= richLimit else { return plain }
@@ -305,6 +306,8 @@ class SelectableTextView: UITextView, UITextViewDelegate {
         let scheme: ColorScheme
         let dynamicSize: DynamicTypeSize
         let bold: Bool
+        var document = false
+        var monospaced = false
     }
     var displayed: Content?
 
@@ -541,6 +544,15 @@ final class BubbleTextView: SelectableTextView, UIContextMenuInteractionDelegate
     }
 }
 
+final class ReaderTextView: SelectableTextView {
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let side = displayed?.monospaced == true ? 21 : max(21, (bounds.width - 738) / 2)
+        let inset = UIEdgeInsets(top: 24, left: side, bottom: 40, right: side)
+        if textContainerInset != inset { textContainerInset = inset }
+    }
+}
+
 struct MessageText: UIViewRepresentable {
     let text: String
     var outgoing = false
@@ -548,19 +560,21 @@ struct MessageText: UIViewRepresentable {
     var shareMessage: (() -> Void)?
     var document = false
     var markdown = true
+    var monospaced = false
     @Environment(\.colorScheme) private var scheme
     @Environment(\.dynamicTypeSize) private var dynamicSize
     @Environment(\.legibilityWeight) private var weight
 
     func makeUIView(context: Context) -> UITextView {
-        let view = bubbleDate != nil ? BubbleTextView() : SelectableTextView()
+        let view: SelectableTextView = document ? ReaderTextView() :
+            (bubbleDate != nil ? BubbleTextView() : SelectableTextView())
         view.delegate = view
         view.isEditable = false
         view.isSelectable = true
         view.isScrollEnabled = document
         view.dataDetectorTypes = []
         view.backgroundColor = .clear
-        view.textContainerInset = document ? UIEdgeInsets(top: 18, left: 18, bottom: 18, right: 18) : .zero
+        view.textContainerInset = document ? UIEdgeInsets(top: 24, left: 21, bottom: 40, right: 21) : .zero
         view.textContainer.lineFragmentPadding = 0
         view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         (view as? BubbleTextView)?.prepareBubble()
@@ -575,7 +589,8 @@ struct MessageText: UIViewRepresentable {
             bubble.backgroundColor = UIColor(outgoing ? Color.outgoingBubble : Color.field)
         }
         let key = SelectableTextView.Content(text: text, outgoing: outgoing, markdown: markdown,
-                                             scheme: scheme, dynamicSize: dynamicSize, bold: weight == .bold)
+                                             scheme: scheme, dynamicSize: dynamicSize, bold: weight == .bold,
+                                             document: document, monospaced: monospaced)
         guard view.displayed != key else { return }
         (view as? BubbleTextView)?.clearSelection()
         let color: UIColor = outgoing || scheme == .dark ? .white : .black
@@ -584,9 +599,14 @@ struct MessageText: UIViewRepresentable {
             UITraitCollection(preferredContentSizeCategory: category),
             UITraitCollection(legibilityWeight: weight == .bold ? .bold : .regular)
         ])
-        let font = UIFont.preferredFont(forTextStyle: .body, compatibleWith: traits)
-        view.attributedText = MessageRenderer.render(text, font: font, color: color, markdown: markdown)
+        let bodyFont = UIFont.preferredFont(forTextStyle: .body, compatibleWith: traits)
+        let font = document && monospaced
+            ? UIFont.monospacedSystemFont(ofSize: bodyFont.pointSize * 0.88, weight: weight == .bold ? .medium : .regular)
+            : bodyFont
+        view.attributedText = MessageRenderer.render(text, font: font, color: color, markdown: markdown,
+                                                     reading: document && !monospaced)
         view.displayed = key
+        if document { view.setNeedsLayout() }
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: UITextView, context: Context) -> CGSize? {

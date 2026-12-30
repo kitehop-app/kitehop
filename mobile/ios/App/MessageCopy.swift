@@ -71,7 +71,7 @@ struct MessageCopyButton: View {
                     if copying { ProgressView().controlSize(.mini) }
                     else {
                         Image(systemName: label.copied ? "checkmark" : "doc.on.doc")
-                            .font(.caption.weight(.medium))
+                            .font((file == nil ? Font.caption : .body).weight(.medium))
                             .foregroundStyle(enabled ? Color.controlInk : .muted)
                     }
                 }

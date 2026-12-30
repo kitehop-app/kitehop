@@ -52,15 +52,32 @@ final class Attachment: Identifiable, Sendable, Transferable {
         return file
     }
 
-    func thumbnail(maxPixel: Int = 560) -> UIImage? {
+    static func previewLimit(width: Int, height: Int) -> Int {
+        guard width > 0, height > 0 else { return 4000 }
+        let long = max(width, height), short = min(width, height)
+        let ratio = Double(short) / Double(long)
+        var edge = min(long, 16_384, Int((16_000_000 / ratio).squareRoot()))
+        while edge * Int((Double(edge) * ratio).rounded(.up)) > 16_000_000 { edge -= 1 }
+        return edge
+    }
+
+    func thumbnail(maxPixel: Int? = 560) -> UIImage? {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
               let identifier = CGImageSourceGetType(source) as String?, let type = UTType(identifier),
               type.conforms(to: .image), !type.conforms(to: .svg) else { return nil }
+        let limit = maxPixel ?? {
+            let metadata = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
+            return Self.previewLimit(width: metadata?[kCGImagePropertyPixelWidth] as? Int ?? 0,
+                                     height: metadata?[kCGImagePropertyPixelHeight] as? Int ?? 0)
+        }()
         let options: [CFString: Any] = [
-            kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: maxPixel,
+            kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: limit,
             kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceShouldCacheImmediately: true
         ]
         guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+        if maxPixel == nil {
+            guard max(image.width, image.height) <= 16_384, image.width * image.height <= 16_000_000 else { return nil }
+        }
         return UIImage(cgImage: image)
     }
 }
@@ -143,7 +160,7 @@ struct AttachmentImage: View {
 @MainActor
 final class AttachmentSession: ObservableObject {
     @Published private(set) var exported: Attachment?
-    @Published var preview: URL?
+    var preview: URL? { exported?.url }
     @Published private(set) var exporting = false
     private var task: Task<Void, Never>?
 
@@ -159,7 +176,6 @@ final class AttachmentSession: ObservableObject {
                 let copy = try await export()
                 try Task.checkCancellation()
                 self?.exported = copy
-                self?.preview = copy.url
             } catch is CancellationError {
                 return
             } catch {
@@ -178,79 +194,282 @@ final class AttachmentSession: ObservableObject {
 
     func clear() {
         cancel()
-        preview = nil
         exported = nil
+    }
+}
+
+extension View {
+    func messageReader(selection: Binding<HistoryItem?>) -> some View {
+        func selected(file: Bool) -> Binding<HistoryItem?> {
+            Binding {
+                guard let item = selection.wrappedValue, (item.message.file != nil) == file else { return nil }
+                return item
+            } set: { value in
+                if let current = selection.wrappedValue, (current.message.file != nil) == file {
+                    selection.wrappedValue = value
+                }
+            }
+        }
+        return sheet(item: selected(file: false)) { MessageReader(item: $0) }
+            .fullScreenCover(item: selected(file: true)) { MessageReader(item: $0) }
+    }
+}
+
+// A cached directory keeps the underlying navigation alive during an app lock.
+// Only the live directory in the current read session authorizes a preview.
+struct ReaderAccess: Equatable {
+    var session: Int
+    let owner: String
+    let itemID: String
+    let members: Set<String>
+
+    init?(item: HistoryItem, directory: ChatDirectory?, foreground: Bool, phase: ScenePhase, session: Int) {
+        guard foreground, phase == .active else { return nil }
+        self.init(item: item, directory: directory, session: session)
+    }
+
+    init?(item: HistoryItem, directory: ChatDirectory?, session: Int) {
+        guard let directory, let current = directory.chat(item.chat.id),
+              current.device == item.chat.device, current.isDissolved == item.chat.isDissolved,
+              let membership = directory.membership(current) else { return nil }
+        self.session = session
+        owner = directory.status.id
+        itemID = item.id
+        members = Set(membership.devices.filter(\.active).map(\.id))
+    }
+}
+
+struct ReaderShareScope: Equatable {
+    let access: ReaderAccess?
+    let phase: ScenePhase
+    let foreground: Bool
+    let historySession: Int
+
+    func permitsContinuation(from previous: Self) -> Bool {
+        guard phase != .background, phase == .inactive || foreground, let access,
+              historySession == previous.historySession, var prior = previous.access else { return false }
+        // A system prompt pauses reads. Keep the activity only in the same
+        // open store and with the same identity and audience.
+        if phase == .inactive && !foreground && previous.foreground { prior.session = access.session }
+        return prior == access
     }
 }
 
 struct MessageReader: View {
     private struct Refresh: Equatable {
-        let active: Bool
+        let access: ReaderAccess?
         let revision: UInt64?
+        let retry: Int
     }
     @EnvironmentObject private var model: SampleModel
     @Environment(\.dismiss) private var dismiss
-    @StateObject private var session = AttachmentSession()
     @Environment(\.scenePhase) private var phase
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @StateObject private var session = AttachmentSession()
+    @State private var checked: ReaderAccess?
     @State private var currentFile: FileState?
+    @State private var failed = false
+    @State private var retry = 0
     @State private var showingDetails = false
-    private var fileState: FileState? { currentFile ?? item.file }
+    @State private var sharing: Attachment?
+    @State private var tools = true
     let item: HistoryItem
 
+    private var access: ReaderAccess? {
+        ReaderAccess(item: item, directory: model.directory, foreground: model.foreground,
+                     phase: phase, session: model.readSession)
+    }
+
+    private var original: Attachment? {
+        guard let access, checked == access, currentFile?.complete == true else { return nil }
+        return session.exported
+    }
+
+    private var shareScope: ReaderShareScope {
+        let identity = ReaderAccess(item: item, directory: model.directory, session: model.readSession)
+        return ReaderShareScope(access: identity, phase: phase, foreground: model.foreground,
+                                historySession: model.historySession)
+    }
+
     var body: some View {
-        NavigationStack {
-            Group {
-                if !showingDetails, let file = session.exported, session.preview != nil {
-                    DocumentPreview(file: file).id(file.id)
-                        .safeAreaInset(edge: .bottom) {
-                            HStack {
-                                MessageCopyButton(item: item, file: file)
-                                Spacer()
-                                ShareLink(item: file.url) {
-                                    Label("Save or Share", systemImage: "square.and.arrow.up")
-                                }.buttonStyle(SecondaryButtonStyle())
-                            }.padding(.horizontal, 18).padding(.vertical, 5).background(.bar)
+        let request = Refresh(access: access, revision: model.directory?.chat(item.chat.id)?.revision, retry: retry)
+        ZStack {
+            if item.isPhoto, access != nil, !failed, currentFile?.complete != false {
+                photo(original)
+            } else {
+                NavigationStack {
+                    contents
+                        .navigationTitle(item.message.file == nil ? String(localized: "Message") :
+                            (access == nil ? "" : item.message.summary))
+                        .navigationBarTitleDisplayMode(.inline)
+                        .toolbar {
+                            if item.message.file == nil {
+                                ToolbarItem(placement: .navigationBarTrailing) {
+                                    SheetButton("Done", icon: "checkmark") { dismiss() }
+                                }
+                            } else {
+                                ToolbarItem(placement: .navigationBarLeading) { closeButton }
+                                if let file = original {
+                                    ToolbarItemGroup(placement: .navigationBarTrailing) { actions(file) }
+                                }
+                            }
                         }
-                } else { details }
+                }
             }
-            .navigationTitle(item.message.file.map(safeName) ?? String(localized: "Message"))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                if session.exported != nil {
-                    ToolbarItem(placement: .navigationBarLeading) {
-                        SheetButton(showingDetails ? "Preview" : "Message Details", icon: showingDetails ? "eye" : "info.circle") {
-                            showingDetails.toggle()
+        }
+        .operationAlert(model)
+        .accessibilityAction(.escape) { dismiss() }
+        .sheet(isPresented: $showingDetails) {
+            NavigationStack {
+                Group { if original != nil { details } }
+                    .navigationTitle("Message Details")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .navigationBarTrailing) {
+                            SheetButton("Done", icon: "checkmark") { showingDetails = false }
                         }
                     }
-                }
-                ToolbarItem(placement: .navigationBarTrailing) { SheetButton("Done", icon: "checkmark") { dismiss() } }
             }
-        }.operationAlert(model)
-        .task(id: Refresh(active: phase == .active, revision: model.directory?.chat(item.chat.id)?.revision)) {
-            guard item.message.file != nil, phase == .active else { return }
-            do {
+            .presentationDetents([.medium, .large])
+        }
+        .task(id: request) { await refresh(request) }
+        .sheet(item: $sharing) { OriginalShare(file: $0) }
+        .onChange(of: shareScope) { previous, current in
+            guard let id = sharing?.id else { return }
+            if previous.phase == .inactive && current.phase == .active && !current.foreground,
+               previous.access == current.access, previous.historySession == current.historySession {
+                // The parent observes the active phase in the same SwiftUI pass.
+                Task { @MainActor in
+                    if sharing?.id == id && !shareScope.permitsContinuation(from: previous) { sharing = nil }
+                }
+            } else if !current.permitsContinuation(from: previous) {
+                sharing = nil
+            }
+        }
+        .onDisappear { session.clear() }
+    }
+
+    @ViewBuilder private var contents: some View {
+        if access == nil {
+            if phase == .active && model.foreground && model.directory != nil {
+                ContentUnavailableView("This message is no longer available.", systemImage: "lock")
+            } else {
+                Color.canvas.ignoresSafeArea()
+            }
+        } else if item.message.file == nil {
+            details
+        } else if let file = original {
+            DocumentPreview(file: file, share: { sharing = file }).id(file.id)
+        } else if failed {
+            ContentUnavailableView {
+                Label("Could not open this attachment.", systemImage: "doc")
+            } actions: {
+                Button("Try again") { retry += 1 }.buttonStyle(SecondaryButtonStyle())
+            }
+        } else if checked == access && currentFile?.complete == false {
+            details
+        } else {
+            ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity).background(Color.canvas)
+        }
+    }
+
+    private var closeButton: some View {
+        Button { dismiss() } label: {
+            Label("Close", systemImage: "xmark").labelStyle(.iconOnly).frame(minWidth: 44, minHeight: 44)
+                .contentShape(Circle())
+        }.accessibilityIdentifier("reader.close").keyboardShortcut(.cancelAction)
+    }
+
+    @ViewBuilder private func actions(_ file: Attachment) -> some View {
+        Button { showingDetails = true } label: {
+            Label("Message Details", systemImage: "info.circle").labelStyle(.iconOnly)
+                .frame(minWidth: 44, minHeight: 44).contentShape(Circle())
+        }.accessibilityIdentifier("reader.details")
+        MessageCopyButton(item: item, file: file).accessibilityIdentifier("reader.copy")
+        Button { sharing = file } label: {
+            Label("Save or Share", systemImage: "square.and.arrow.up").labelStyle(.iconOnly)
+                .frame(minWidth: 44, minHeight: 44).contentShape(Circle())
+        }.accessibilityIdentifier("reader.share")
+    }
+
+    private func photo(_ file: Attachment?) -> some View {
+        ZStack(alignment: .top) {
+            Color.black.ignoresSafeArea()
+            if let file {
+                DocumentPreview(file: file, toggleTools: {
+                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.17)) { tools.toggle() }
+                }, close: { dismiss() }, share: { sharing = file })
+                .id(file.id).ignoresSafeArea()
+            } else {
+                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            if tools || voiceOver {
+                HStack {
+                    closeButton.modifier(PhotoGlass())
+                    Spacer(minLength: 8)
+                    if let file {
+                        HStack(spacing: 3) { actions(file) }
+                            .padding(.horizontal, 4).modifier(PhotoGlass())
+                    }
+                }
+                .font(.system(size: 19, weight: .medium)).buttonStyle(.plain)
+                .padding(.horizontal, 16).padding(.top, 8).transition(.opacity)
+            }
+        }
+        .preferredColorScheme(.dark)
+        .statusBarHidden(!tools && !voiceOver)
+        .persistentSystemOverlays(tools || voiceOver ? .automatic : .hidden)
+    }
+
+    private func refresh(_ request: Refresh) async {
+        guard !Task.isCancelled else { return }
+        if request.access == nil || checked != request.access {
+            clearPreview()
+        }
+        guard item.message.file != nil, let expected = request.access else { return }
+        failed = false
+        do {
+            while !Task.isCancelled {
                 let list = try await attachmentRead {
                     try await model.read(FileState.List.self, at: item.chat.path + "/files")
                 }
-                try Task.checkCancellation()
-                currentFile = list.files.first { $0.id == item.message.id }
-                if currentFile?.complete == true, session.exported == nil, !session.exporting { open() }
-            } catch {
-                if !Task.isCancelled { currentFile = nil }
+                guard !Task.isCancelled, access == expected else { return }
+                guard let state = list.files.first(where: { $0.id == item.message.id }) else {
+                    throw DeviceStore.Failure.staleMessage
+                }
+                checked = expected
+                currentFile = state
+                if state.complete { break }
+                sharing = nil
+                showingDetails = false
+                session.clear()
+                guard !item.chat.isDissolved, state.state == "downloading" || state.state == "waiting" else { return }
+                // Progress needn't change the revision of the message list.
+                try await Task.sleep(for: .seconds(1))
             }
+            guard !Task.isCancelled, session.exported == nil, !session.exporting else { return }
+            session.open({ [item, model] in try await Attachment.export(item, using: model) }) {
+                failed = true
+            }
+        } catch {
+            guard !Task.isCancelled, access == expected else { return }
+            if case DeviceStore.Failure.staleMessage = error {
+                sharing = nil
+            } else if original != nil {
+                return
+            }
+            clearPreview()
+            failed = true
         }
-        .onDisappear { session.cancel() }
-        .onChange(of: phase) { if $0 != .active { session.clear() } }
     }
 
-    private func open() {
-        guard let directory = model.directory, let current = directory.chat(item.chat.id),
-              current.device == item.chat.device, directory.membership(current) != nil,
-              fileState?.complete == true, phase == .active else { return }
-        if session.exported != nil { showingDetails = false; return }
-        session.open({ [item, model] in try await Attachment.export(item, using: model) }) { [model] in
-            model.actionError = "Could not open this attachment."
-        }
+    private func clearPreview() {
+        showingDetails = false
+        tools = true
+        checked = nil
+        currentFile = nil
+        session.clear()
     }
 
     private var details: some View {
@@ -267,32 +486,56 @@ struct MessageReader: View {
                     AttachmentIcon(name: file)
                     Text(verbatim: safeName(file)).font(.headline)
                     Spacer()
-                    Text(verbatim: fileState?.formatted ?? "").font(.footnote).foregroundStyle(Color.muted)
+                    Text(verbatim: currentFile?.formatted ?? "").font(.footnote).foregroundStyle(Color.muted)
                 }.padding(.vertical)
-                if fileState?.complete == true {
-                    if session.exporting { ProgressView().frame(maxWidth: .infinity) }
-                    else {
-                        Button("Open attachment", action: open)
-                            .buttonStyle(PrimaryButtonStyle()).disabled(phase != .active)
+                if currentFile?.complete == false {
+                    if item.chat.isDissolved {
+                        Label("This file wasn’t saved on this device before the chat was dissolved.", systemImage: "lock")
+                            .font(.subheadline).foregroundStyle(Color.muted)
+                    } else if currentFile?.state == "downloading" {
+                        ProgressView("Downloading…")
+                    } else {
+                        Button("Download") {
+                            guard let directory = model.directory, let chat = directory.chat(item.chat.id),
+                                  chat.device == item.chat.device, directory.canManage(chat) else { return }
+                            let path = item.chat.path + "/files/" + item.message.id + "/fetch"
+                            model.submit(.api(path, ChatInput(device: item.chat.device)), returning: Receipt.self) { _ in
+                                retry += 1
+                            }
+                        }.buttonStyle(PrimaryButtonStyle()).disabled(model.busy)
                     }
-                } else if model.displayedDirectory?.chat(item.chat.id)?.isDissolved == true {
-                    Label("This file wasn’t saved on this device before the chat was dissolved.", systemImage: "lock")
-                        .font(.subheadline).foregroundStyle(Color.muted)
-                } else if fileState?.state == "downloading" {
-                    ProgressView("Downloading…")
-                } else {
-                    Button("Download") {
-                        guard let directory = model.directory, let chat = directory.chat(item.chat.id),
-                              chat.device == item.chat.device, directory.canManage(chat) else { return }
-                        let path = item.chat.path + "/files/" + item.message.id + "/fetch"
-                        model.submit(.api(path, ChatInput(device: item.chat.device)), returning: Receipt.self) { _ in }
-                    }.buttonStyle(PrimaryButtonStyle()).disabled(model.busy)
                 }
             }
             if let text = item.message.text, !text.isEmpty {
                 MessageText(text: text)
             }
-            MessageCopyButton(item: item, complete: fileState?.complete)
+            MessageCopyButton(item: item, complete: currentFile?.complete)
+        }
+    }
+}
+
+// Keep the original alive until the system activity finishes, even if a
+// permission prompt suspends the viewer and releases its own reference.
+private struct OriginalShare: UIViewControllerRepresentable {
+    let file: Attachment
+    func makeCoordinator() -> Attachment { file }
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: [context.coordinator.url], applicationActivities: nil)
+    }
+    func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
+}
+
+private struct PhotoGlass: ViewModifier {
+    @Environment(\.accessibilityReduceTransparency) private var opaque
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if opaque {
+            content.background(Color.panel, in: Capsule())
+        } else if #available(iOS 26, *) {
+            content.glassEffect(.regular.interactive(!reduceMotion), in: Capsule())
+        } else {
+            content.background(.regularMaterial, in: Capsule())
         }
     }
 }
