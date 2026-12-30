@@ -52,7 +52,8 @@ final class SampleModel: ObservableObject {
     @Published var draft = ""
 
     private let store: any SampleStore
-    private let relay = ClipboardRelay(board: SystemBoard())
+    private let relay: ClipboardRelay
+    private let relayPreferences: UserDefaults
     @Published private(set) var relayEnabled = false
     private let work = DeviceWork()
     private var polling: Task<Void, Never>?
@@ -64,8 +65,11 @@ final class SampleModel: ObservableObject {
     @Published private(set) var foreground = false
     private var started = false
 
-    init(store: any SampleStore = DeviceStore()) {
+    init(store: any SampleStore = DeviceStore(), board: (any RelayBoard)? = nil,
+         relayPreferences: UserDefaults = .standard) {
         self.store = store
+        relay = ClipboardRelay(board: board ?? SystemBoard())
+        self.relayPreferences = relayPreferences
         bonjour.changed = { [weak self] addresses, failed in
             guard let self else { return }
             if self.nearby != addresses { self.nearby = addresses }
@@ -140,8 +144,13 @@ final class SampleModel: ObservableObject {
 
     func setRelay(_ enabled: Bool) {
         relayEnabled = enabled
-        UserDefaults.standard.set(enabled, forKey: "clipboardRelay")
+        relayPreferences.set(enabled, forKey: "clipboardRelay")
         updateRelay()
+    }
+
+    func requestPasteAccess() -> PasteRequestResult {
+        guard foreground, relayEnabled else { return .unavailable }
+        return relay.requestPasteAccess()
     }
 
     private func updateRelay() {

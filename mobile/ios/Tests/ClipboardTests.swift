@@ -7,8 +7,23 @@ private final class TestBoard: RelayBoard {
     var version = 7
     var contents = ClipboardValue(kind: "text", bytes: Data("prior".utf8))
     var beforeRead: (() -> Void)?
+    var beforePaste: (() -> Void)?
+    var textAvailable = true
+    var hasText: Bool {
+        beforeTextCheck?()
+        return textAvailable
+    }
+    var beforeTextCheck: (() -> Void)?
+    var allowPaste = true
+    var pasteAttempts = 0
     var reads = 0
     var writes = 0
+
+    func tryPastingText() -> Bool {
+        pasteAttempts += 1
+        beforePaste?()
+        return allowPaste
+    }
 
     func read() async -> ClipboardValue {
         reads += 1
@@ -62,6 +77,142 @@ private actor TestTransport: SampleStore {
 }
 
 final class ClipboardTests: XCTestCase {
+    @MainActor
+    func testOnlyExplicitForegroundRequestsReadTextAndTogglingDoesNotRetry() async throws {
+        let suite = "ClipboardTests." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let board = TestBoard()
+        let store = TestTransport()
+        let model = SampleModel(store: store, board: board, relayPreferences: defaults)
+        model.observe(.active)
+        defer { model.observe(.inactive) }
+        XCTAssertEqual(model.requestPasteAccess(), .unavailable)
+        model.setRelay(true)
+        XCTAssertEqual(board.pasteAttempts, 0)
+        model.observe(.inactive)
+        XCTAssertEqual(model.requestPasteAccess(), .unavailable)
+        XCTAssertEqual(board.pasteAttempts, 0)
+        model.observe(.active)
+        board.allowPaste = false
+        board.beforePaste = { model.observe(.inactive) }
+        XCTAssertEqual(model.requestPasteAccess(), .unavailable)
+        board.beforePaste = nil
+        model.observe(.active)
+        model.setRelay(false)
+        model.setRelay(true)
+        XCTAssertEqual(model.requestPasteAccess(), .alreadyTried)
+        XCTAssertEqual(board.pasteAttempts, 1)
+        board.allowPaste = true
+        board.version += 1
+        XCTAssertEqual(model.requestPasteAccess(), .readText)
+        XCTAssertEqual(board.pasteAttempts, 2)
+        XCTAssertEqual(board.reads, 0)
+        XCTAssertEqual(board.writes, 0)
+        let sent = await store.sent
+        XCTAssertTrue(sent.isEmpty)
+    }
+
+    @MainActor
+    func testManualPasteClaimsBeforePromptAndNeverRelaysTheTestCopy() async throws {
+        for allowed in [false, true] {
+            let board = TestBoard()
+            let sampler = ClipboardSampler(board: board)
+            let store = TestTransport()
+            let old = board.version
+            board.version += 1
+            board.allowPaste = allowed
+            board.beforePaste = {
+                XCTAssertEqual(sampler.requestPasteAccess(), .alreadyTried)
+                board.active = false
+            }
+            XCTAssertEqual(sampler.requestPasteAccess(), allowed ? .readText : .unavailable)
+            board.beforePaste = nil
+            board.active = true
+            var cursor = old
+            for _ in 0..<4 {
+                cursor = try await sampler.sample(version: cursor, using: store)
+                XCTAssertEqual(sampler.requestPasteAccess(), .alreadyTried)
+            }
+            XCTAssertEqual(cursor, board.version)
+            XCTAssertEqual(board.pasteAttempts, 1)
+            XCTAssertEqual(board.reads, 0)
+            let sent = await store.sent
+            XCTAssertTrue(sent.isEmpty)
+            board.version += 1
+            board.contents = ClipboardValue(kind: "text", bytes: Data("next".utf8))
+            _ = try await sampler.sample(version: cursor, using: store)
+            let updated = await store.sent
+            XCTAssertEqual(updated, [board.contents])
+            XCTAssertEqual(board.reads, 1)
+        }
+    }
+
+    @MainActor
+    func testAutomaticReadAndManualRequestShareTheSameClaim() async throws {
+        let board = TestBoard()
+        let sampler = ClipboardSampler(board: board)
+        let store = TestTransport()
+        let old = board.version
+        board.version += 1
+        board.beforeRead = { XCTAssertEqual(sampler.requestPasteAccess(), .alreadyTried) }
+        _ = try await sampler.sample(version: old, using: store)
+        board.beforeRead = nil
+        XCTAssertEqual(sampler.requestPasteAccess(), .alreadyTried)
+        XCTAssertEqual(board.reads, 1)
+        XCTAssertEqual(board.pasteAttempts, 0)
+    }
+
+    @MainActor
+    func testPasteRequestSkipsImagesAndAbandonsChangedOrInactiveClipboard() async throws {
+        let board = TestBoard()
+        let sampler = ClipboardSampler(board: board)
+        let store = TestTransport()
+        let old = board.version
+        board.version += 1
+        board.textAvailable = false
+        board.contents = ClipboardValue(kind: "png", bytes: Data([1]))
+        XCTAssertEqual(sampler.requestPasteAccess(), .noText)
+        XCTAssertEqual(board.reads, 0)
+        _ = try await sampler.sample(version: old, using: store)
+        let sent = await store.sent
+        XCTAssertEqual(sent, [board.contents])
+        board.textAvailable = true
+        board.version += 1
+        board.beforeTextCheck = { board.version += 1 }
+        XCTAssertEqual(sampler.requestPasteAccess(), .unavailable)
+        board.beforeTextCheck = { board.active = false }
+        XCTAssertEqual(sampler.requestPasteAccess(), .unavailable)
+        board.beforeTextCheck = nil
+        XCTAssertEqual(sampler.requestPasteAccess(), .unavailable)
+        XCTAssertEqual(board.pasteAttempts, 0)
+        board.active = true
+        XCTAssertEqual(sampler.requestPasteAccess(), .readText)
+        XCTAssertEqual(board.pasteAttempts, 1)
+    }
+
+    @MainActor
+    func testPasteRequestDuringReceiveCannotReplayEitherCopy() async throws {
+        let board = TestBoard()
+        let sampler = ClipboardSampler(board: board)
+        let store = TestTransport()
+        let waiting = expectation(description: "Receive pending")
+        await store.queue(Data([1, 42]), pause: waiting)
+        let receive = Task { try await sampler.sample(version: board.version, using: store) }
+        await fulfillment(of: [waiting], timeout: 3)
+        board.version += 1
+        XCTAssertEqual(sampler.requestPasteAccess(), .readText)
+        await store.resume()
+        let old = try await receive.value
+        let current = try await sampler.sample(version: old, using: store)
+        XCTAssertEqual(current, board.version)
+        XCTAssertEqual(board.pasteAttempts, 1)
+        XCTAssertEqual(board.reads, 0)
+        XCTAssertEqual(board.writes, 0)
+        let sent = await store.sent
+        XCTAssertTrue(sent.isEmpty)
+    }
+
     @MainActor
     func testOnlyNewCopiesAndNoEcho() async throws {
         let board = TestBoard()
@@ -160,6 +311,38 @@ final class ClipboardTests: XCTestCase {
 }
 
 extension ClipboardTests {
+    @MainActor
+    func testReturningWithTextAfterAnEmptyClipboardRequiresAnotherTap() async {
+        let board = TestBoard()
+        board.textAvailable = false
+        let relay = ClipboardRelay(board: board)
+        let store = TestTransport()
+        let started = expectation(description: "Initial baseline")
+        await store.queue(Data(), pause: started)
+        relay.update(id: "local", using: store) { XCTFail("Initial relay failed") }
+        await fulfillment(of: [started], timeout: 3)
+        XCTAssertEqual(relay.requestPasteAccess(), .noText)
+
+        board.active = false
+        relay.update(id: nil, using: store) {}
+        board.textAvailable = true
+        board.version += 1
+        let returned = expectation(description: "New foreground baseline")
+        await store.queue(Data(), pause: returned)
+        board.active = true
+        relay.update(id: "local", using: store) { XCTFail("Resumed relay failed") }
+        await store.resume()
+        await fulfillment(of: [returned], timeout: 3)
+        XCTAssertEqual(board.reads, 0)
+        XCTAssertEqual(board.pasteAttempts, 0)
+        XCTAssertEqual(relay.requestPasteAccess(), .readText)
+        XCTAssertEqual(board.pasteAttempts, 1)
+        relay.update(id: nil, using: store) {}
+        await store.resume()
+        let sent = await store.sent
+        XCTAssertTrue(sent.isEmpty)
+    }
+
     @MainActor
     func testSwitchingSessionsDropsDelayedRepliesAndSkipsExistingContents() async {
         let board = TestBoard()

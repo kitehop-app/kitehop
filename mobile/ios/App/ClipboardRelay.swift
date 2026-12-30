@@ -26,14 +26,27 @@ struct ClipboardValue: Equatable, Sendable {
 protocol RelayBoard {
     var active: Bool { get }
     var version: Int { get }
+    var hasText: Bool { get }
+    func tryPastingText() -> Bool
     func read() async -> ClipboardValue
     func write(_ value: ClipboardValue)
+}
+
+// The result describes one read, never the user's persistent iOS setting.
+enum PasteRequestResult {
+    case readText, noText, alreadyTried, unavailable
 }
 
 @MainActor
 struct SystemBoard: RelayBoard {
     var active: Bool { UIApplication.shared.applicationState == .active }
     var version: Int { UIPasteboard.general.changeCount }
+    var hasText: Bool { UIPasteboard.general.hasStrings }
+
+    func tryPastingText() -> Bool {
+        // Ask UIKit for text only. No image conversion or relay payload.
+        UIPasteboard.general.string?.isEmpty == false
+    }
 
     func read() async -> ClipboardValue {
         let board = UIPasteboard.general
@@ -67,6 +80,10 @@ final class ClipboardRelay {
 
     init(board: any RelayBoard) { sampler = ClipboardSampler(board: board) }
     deinit { loop?.cancel() }
+
+    func requestPasteAccess() -> PasteRequestResult {
+        sampler.requestPasteAccess()
+    }
 
     // Serialize transitions as well as samples. In particular, a slow read
     // from a retired session must not submit to its replacement.
@@ -113,12 +130,27 @@ final class ClipboardSampler {
 
     init(board: any RelayBoard) { self.board = board }
 
+    private func claim(_ version: Int) -> Bool {
+        if let attempted, version <= attempted { return false }
+        attempted = version
+        return true
+    }
+
+    func requestPasteAccess() -> PasteRequestResult {
+        guard board.active else { return .unavailable }
+        let current = board.version
+        // A text-only check must not consume a fresh image intended for relay.
+        guard board.hasText else { return .noText }
+        guard board.active, board.version == current else { return .unavailable }
+        guard claim(current) else { return .alreadyTried }
+        return board.tryPastingText() ? .readText : .unavailable
+    }
+
     func sample(version: Int, using store: any SampleStore) async throws -> Int {
         guard board.active else { return version }
         let current = board.version
         if current != version {
-            if let attempted, current <= attempted { return current }
-            attempted = current
+            guard claim(current) else { return current }
             let value = await board.read()
             try Task.checkCancellation()
             guard board.active, current == board.version else { return version }
