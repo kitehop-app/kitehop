@@ -160,7 +160,7 @@ func (c *client) editChat(ctx context.Context, cmd command, chat chats.Chat) err
 		if err := c.action(ctx, "DELETE", "", nil); err != nil {
 			return chatError(err)
 		}
-		notice(tr("Empty chat discarded.", "已移除空对话。"))
+		notice(tr("Empty device group discarded.", "已移除空设备组。"))
 		return nil
 	}
 	var updated chats.Chat
@@ -184,9 +184,9 @@ func (c *client) depart(ctx context.Context, chat chats.Chat, dissolve bool) err
 		return problem("chat_inactive")
 	}
 	path := "/leave"
-	prompt := tr("Leave “%s” (%s)? This permanently deletes the chat history and files on this computer. Other devices keep the chat. [y/n] ",
-		"退出「%s」（%s）？本机的对话记录和文件将永久删除，其他设备仍可继续使用此对话。[y/n] ")
-	done := tr("Left the chat and deleted the local copy.", "已退出对话并删除本机副本。")
+	prompt := tr("Leave “%s” (%s)? This permanently deletes the message history and files on this computer. Other devices keep the device group. [y/n] ",
+		"退出「%s」（%s）？本机的消息记录和文件将永久删除，其他设备仍可继续使用此设备组。[y/n] ")
+	done := tr("Left the device group and deleted the local copy.", "已退出设备组并删除本机副本。")
 	switch {
 	case dissolve && chat.Dissolved:
 		return problem("read_only")
@@ -196,7 +196,7 @@ func (c *client) depart(ctx context.Context, chat chats.Chat, dissolve bool) err
 		path = "/dissolve"
 		prompt = tr("Dissolve “%s” (%s) for all devices? Sync will stop. Each device will keep its existing history locally, read-only. This cannot be undone. [y/n] ",
 			"为所有设备解散「%s」（%s）？同步将停止，已有历史仅在各自设备上保留，只能查看。此操作无法撤销。[y/n] ")
-		done = tr("Chat dissolved. Local history is now read-only.", "对话已解散，本机历史仅供查看。")
+		done = tr("Device group dissolved. Local history is now read-only.", "设备组已解散，本机历史仅供查看。")
 	case chat.Dissolved:
 		prompt = tr("Permanently delete the read-only history and files for “%s” (%s) from this computer? Copies on other devices won't change. [y/n] ",
 			"永久删除「%s」（%s）在本机的只读历史和文件？其他设备上的副本不受影响。[y/n] ")
@@ -221,7 +221,7 @@ func (c *client) depart(ctx context.Context, chat chats.Chat, dissolve bool) err
 		return problem("chat_changed")
 	case nil:
 		if result.Cleanup {
-			fmt.Fprintln(os.Stderr, tr("Chat removed. Local data cleanup is still pending.", "对话已移除，本机数据尚未清理完毕。"))
+			fmt.Fprintln(os.Stderr, tr("Device group removed. Local data cleanup is still pending.", "设备组已移除，本机数据尚未清理完毕。"))
 		} else {
 			notice(done)
 		}
@@ -268,8 +268,8 @@ func (c *client) newChat(ctx context.Context, cmd command) error {
 				return fmt.Errorf(tr("Pairing result unknown. Keep the other device online and run %s to check.",
 					"配对结果待确认。请保持另一台设备在线，运行 %s 查询。"), c.invocation("join"))
 			}
-			fmt.Fprintf(os.Stderr, tr("Check this chat with kitehop --chat %s. To resume pairing, run kitehop --chat %s join.\n",
-				"用 kitehop --chat %s 查看此对话。继续配对请运行 kitehop --chat %s join。\n"), chat.ID, chat.ID)
+			fmt.Fprintf(os.Stderr, tr("Check this device group with kitehop --chat %s. To resume pairing, run kitehop --chat %s join.\n",
+				"用 kitehop --chat %s 查看此设备组。继续配对请运行 kitehop --chat %s join。\n"), chat.ID, chat.ID)
 		} else if errors.Is(err, problem("join")) {
 			return problem("chat_join")
 		}

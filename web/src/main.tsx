@@ -276,7 +276,7 @@ function App({systemZh,setLanguage}:{systemZh:boolean,setLanguage:(value:Prefere
   const addLabel = t('Add a device','添加设备')
   const joinLabel = t('Join from this computer','从这台电脑加入')
   const archiveLabel = t('Local archive','本机存档')
-  const detailsLabel = dissolved?t('Chat details','聊天详情'):t('Chat members','聊天成员')
+  const detailsLabel = dissolved?t('Device group details','设备组详情'):t('Device group members','设备组成员')
   const activity = archive ? t('Read-only · Only on this computer','只读 · 仅本机可见')
     : dissolved ? t('Dissolved · Read-only on this computer','已解散 · 本机只读')
     : !s ? t('Connecting…','连接中…')
@@ -335,7 +335,7 @@ function App({systemZh,setLanguage}:{systemZh:boolean,setLanguage:(value:Prefere
       <div className="work-area" inert={covered}>
       <div className="conversation">
       <header className="top">
-        {chats.current&&<button className="mobile icon" title={t('Chats','聊天')} onClick={()=>setDrawer(true)}><Icon name="panel"/></button>}
+        {chats.current&&<button className="mobile icon" title={t('Device groups','设备组')} onClick={()=>setDrawer(true)}><Icon name="panel"/></button>}
         <div className="title">
           <h1 className="current-chat">
             <button className="switch-chat" disabled={!s||archive||chats.current?.incoming} title={detailsLabel} onClick={()=>show({kind:custom?'members':'devices'})}>
@@ -353,16 +353,16 @@ function App({systemZh,setLanguage}:{systemZh:boolean,setLanguage:(value:Prefere
       {query&&<SearchBox value={query} change={setQuery} close={()=>setQuery(undefined)}/>}
       {error ? <div className="center" role="alert"><Logo/><h2>{t('Connection interrupted','连接中断')}</h2><p>{describe(error,t)}</p><button className="button" onClick={()=>refresh(v=>v+1)}>{t('Retry','重试')}</button></div> :
       !s || !items ? <div className="center">
-        <div role="status">{stalled?t('Chat history is taking longer than usual.','聊天记录加载较慢。'):t('Loading…','加载中…')}</div>
+        <div role="status">{stalled?t('Message history is taking longer than usual.','消息记录加载较慢。'):t('Loading…','加载中…')}</div>
         {stalled&&<button className="button" onClick={()=>refresh(v=>v+1)}>{t('Retry','重试')}</button>}
       </div> :
-      !s.grouped && !archive && chats.current?.incoming ? <div className="center" role="status">{t('Joining the chat…','正在加入聊天…')}</div> :
+      !s.grouped && !archive && chats.current?.incoming ? <div className="center" role="status">{t('Joining the device group…','正在加入设备组…')}</div> :
       !s.grouped && !archive ? <>
         <section className="center intro">
           <Illustration/>
           <h2>{pending?t('Finish pairing','完成配对'):t('Connect your devices','连接你的设备')}</h2>
           <p>{pending?t('Keep the other device online to check the result of your last attempt.', '请让另一台设备保持在线，以查询上次的配对结果。') :
-            t('Open KiteHop on both devices and connect them to the same network.', '两台设备连上同一网络后，分别打开 KiteHop。')}</p>
+            t('Send text, photos and files between your own devices. Only pair devices you own. Open KiteHop on both devices on the same network.', '在你自己的设备之间传文字、图片和文件。请只配对自己的设备。将两台设备连到同一网络，分别打开 KiteHop。')}</p>
           {pending||joining?<button className="button primary" onClick={()=>open('join')}><Icon name="link"/>{pending?actionLabel:joinLabel}</button>:
             <div className="pair-choices">
               <button type="button" onClick={()=>open('add')}>
@@ -393,7 +393,7 @@ function App({systemZh,setLanguage}:{systemZh:boolean,setLanguage:(value:Prefere
       {!setting&&!devices&&!!tabs.pages.length&&<div className={'preview-pane'+(tabs.active?' reading':'')}>
         <div className="tab-row">
           <TabBar tabs={tabs} webStates={webPanel.states} home={library?t('Files','文件'):t('Messages','消息')} select={select} split={split}/>
-          {wide&&tabs.active&&<button className="icon" title={expanded?t('Show conversation','显示聊天'):t('Expand preview','展开预览')} onClick={()=>setExpanded(!expanded)}><Icon name={expanded?'panel':'fit'}/></button>}
+          {wide&&tabs.active&&<button className="icon" title={expanded?t('Show messages','显示消息'):t('Expand preview','展开预览')} onClick={()=>setExpanded(!expanded)}><Icon name={expanded?'panel':'fit'}/></button>}
         </div>
         {web&&<WebViewer key={web.id} page={web} panel={webPanel} notify={setToast}/>}
         {tabs.active&&!('url' in tabs.active)&&currentMessage&&<Viewer key={tabs.active.id} file={tabs.active} source={source} notify={setToast}

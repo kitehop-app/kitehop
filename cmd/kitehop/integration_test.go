@@ -316,7 +316,15 @@ func TestCLI(t *testing.T) {
 		localized := a
 		localized.env = append(localized.env, "LC_ALL="+locale)
 		help := localized.call(t, "", "--help")
-		if strings.Contains(help, "init") || strings.Contains(help, "组") || strings.Contains(help, "group") || !strings.Contains(help, "kitehop add") {
+		// The product name is allowed in descriptions. Pairing still starts
+		// with add and must not expose a separate initialization step.
+		term := "device group"
+		if locale == "zh_CN.UTF-8" {
+			term = "设备组"
+		}
+		rest := strings.ReplaceAll(help, term, "")
+		if !strings.Contains(help, term) || strings.Contains(rest, "组") || strings.Contains(rest, "group") ||
+			strings.Contains(help, "init") || !strings.Contains(help, "kitehop add") || !strings.Contains(help, "kitehop chat create") {
 			t.Fatal(help)
 		}
 		if !strings.Contains(help, "kitehop rejoin") || !strings.Contains(help, "kitehop log --archived") || !strings.Contains(help, "--full-id") {

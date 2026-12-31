@@ -20,8 +20,8 @@ function reason(code:string|undefined,t:Translate){
   switch(code){
     case 'replacement_offline':return t('Keep KiteHop open on the new device and reconnect it to this computer.','请在新设备上保持 KiteHop 打开，并重新连接到这台电脑。')
     case 'previous_online':return t('The previous device is online. Disconnect it to continue.','原设备仍在线，请断开原设备后继续。')
-    case 'membership':return t('Access has changed. Check the chat members.','访问权限已变化，请检查聊天成员。')
-    case 'chat_unavailable':return t('This chat is unavailable. Check it on this computer.','此聊天不可用，请在这台电脑上查看。')
+    case 'membership':return t('Access has changed. Check the group members.','访问权限已变化，请检查设备组成员。')
+    case 'chat_unavailable':return t('This device group is unavailable. Check it on this computer.','此设备组不可用，请在这台电脑上查看。')
     case 'storage':return describe(Error('storage'),t)
     default:return code?t('Check both devices and refresh the recovery status.','请检查两台设备并刷新恢复状态。'):undefined
   }
@@ -29,7 +29,7 @@ function reason(code:string|undefined,t:Translate){
 
 function loadError(err:unknown,t:Translate){
   if(err instanceof Error){
-    if(['expired','not_found','device','input'].includes(err.message))return t('Devices or chats changed. Review the current list.','设备或聊天已变更，请重新核对列表。')
+    if(['expired','not_found','device','input'].includes(err.message))return t('Devices or groups changed. Review the current list.','设备或分组信息有变，请重新核对列表。')
     if(err.message==='busy')return t('KiteHop is busy. Try again shortly.','KiteHop 正忙，请稍后重试。')
   }
   return describe(err,t)
@@ -48,7 +48,7 @@ function deviceLabel(status:Status,id:string,t:Translate){
 function chatLabel(c:{id:string,name?:string},chats:{id:string,name?:string}[],t:Translate){
   const name=c.name?.trim()
   const showID=!name||chats.some(other=>other.id!==c.id&&other.name?.trim()===name)
-  return <bdi>{name||t('Chat','群聊')} {showID&&<code title={c.id}>{shortID(c.id,chats)}</code>}</bdi>
+  return <bdi>{name||t('Device group','设备组')} {showID&&<code title={c.id}>{shortID(c.id,chats)}</code>}</bdi>
 }
 
 export function RestoreLinks({base,status,open}:{base:Chat,status:Status,open:(id:string)=>void}){
@@ -155,8 +155,8 @@ export function RestoreDialog({base,replacement,close}:{base:Chat,replacement:st
             <>
               {!stopping&&<h3 role="status">{stateLabel(request.state,t)}</h3>}
               {request.previous&&<div className="restore-old">{t('Previous device','原设备')}{deviceLabel(snapshot.status,request.previous,t)}</div>}
-              {stopping?<p className="warning">{t('Only the remaining steps will stop. Restored chats and access already granted will stay in place. Removed members won’t be added back.',
-                '只停止后续步骤。已恢复的群聊和已授予的权限会保留，已移除的成员不会加回。')}</p>:<>
+              {stopping?<p className="warning">{t('Only the remaining steps will stop. Restored device groups and access already granted will stay in place. Removed members won’t be added back.',
+                '只停止后续步骤。已恢复的设备组和已授予的权限会保留，已移除的成员不会加回。')}</p>:<>
               {request.reason&&<p>{reason(request.reason,t)}</p>}
               {request.chats?.map((c,_,rooms)=><div className="restore-state" key={c.id}>
                 {chatLabel(c,rooms,t)}<span>{stateLabel(c.state,t)}</span>
@@ -214,24 +214,24 @@ function Chooser({request,status,busy,commit,actionError}:Action&{request:Restor
     </fieldset>
     {choice&&<>
       <fieldset disabled={busy||!canSelect(previous)}>
-        <legend>{t('Shared chats to restore','要恢复的共同群聊')}</legend>
-        <p>{t('Only selected chats will share their available history. All other chats keep their members and sharing settings.',
-          '勾选的群聊会同步已有的可用历史。未勾选的群聊保留原成员，本次不会向新设备共享。')}</p>
+        <legend>{t('Shared device groups to restore','选择要恢复的共同设备组')}</legend>
+        <p>{t('Only selected groups will share their available history. All other groups keep their members and sharing settings.',
+          '勾选的设备组会同步已有的可用历史。未勾选的设备组保留原成员，本次不会向新设备共享。')}</p>
         {choice.chats?.length?choice.chats.map((c,_,rooms)=><label key={c.id}>
           <input type="checkbox" checked={selected.includes(c.id)} onChange={e=>{
             const checked=e.target.checked
             check(ids=>checked?[...new Set([...ids,c.id])]:ids.filter(id=>id!==c.id))
           }}/>
           {chatLabel(c,rooms,t)}
-        </label>):<p>{t('No eligible shared chats.','没有可恢复的共同群聊。')}</p>}
+        </label>):<p>{t('No eligible shared device groups.','没有可恢复的共同设备组。')}</p>}
       </fieldset>
-      <p className="warning">{t('The old identity will lose access to All devices and the selected chats. Earlier messages keep their original authors.',
-        '旧身份在“所有设备”和勾选的群聊中失效。历史消息保留原作者。')}</p>
+      <p className="warning">{t('The old identity will lose access to All devices and the selected groups. Earlier messages keep their original authors.',
+        '旧身份在“所有设备”和勾选的设备组中失效。历史消息保留原作者。')}</p>
     </>}
     <p>{t('All devices uses the history setting you chose when pairing.','“所有设备”沿用本次配对时的历史选择。')}</p>
     {!!actionError&&<p role="alert">{loadError(actionError,t)}</p>}
     {changed&&<>
-      <p role="alert">{t('A selected device or chat is no longer available. Check your choices again.','已选设备或群聊已不可用，已取消失效的选择，请重新核对。')}</p>
+      <p role="alert">{t('A selected device or group is no longer available. Check your choices again.','部分设备或设备组已不可用，请重新核对选择。')}</p>
       <button className="button" disabled={busy||changed==='reviewed'} onClick={()=>review('reviewed')}>{t('Reviewed','已核对')}</button>
     </>}
     <footer>

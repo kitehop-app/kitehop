@@ -78,7 +78,7 @@ export function DeviceDetails({book,status,error,showList,back,open,rename,forge
             <Icon name="edit" size={15}/>{t('Rename device','重命名设备')}
           </button>}
           {rooms.length>0&&<div className="device-rooms">
-            <h2>{t('Chats','聊天')} <span>{rooms.length}</span></h2>
+            <h2>{t('Device groups','设备组')} <span>{rooms.length}</span></h2>
             {rooms.map(c=><button key={c.id} onClick={()=>open(c.id)}>
               <ChatIcon icon={c.icon} primary={c.primary}/><bdi>{chatName(c,t,entries)}</bdi><Icon name="next" size={16}/>
             </button>)}

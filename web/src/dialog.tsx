@@ -174,7 +174,7 @@ export function Pair({mode, active, status, scope, close, complete}: PairProps) 
           t('On the other device, choose “Add a device” then “Start pairing”. Keep it open while KiteHop searches the same network.', '在另一台设备上点「添加设备」→「开始配对」。保持页面打开，KiteHop 会在同一网络中查找它。')}</p>
         {adding&&<fieldset className="history-options">
           <legend>{t('Share history from “All devices”?','同步“所有设备”的历史吗？')}</legend>
-          <p>{t('The new device joins All devices. Other chats need a separate invitation.','新设备会加入“所有设备”。其他聊天需要单独邀请。')}</p>
+          <p>{t('The new device joins All devices. Other device groups need a separate invitation.','新设备会加入“所有设备”。其他设备组需要单独邀请。')}</p>
           {(['new','all'] as const).map(option=><label key={option}>
             <input type="radio" name="history" checked={history===option} required onChange={()=>setHistory(option)}/>
             <span>{option==='new'?t('New messages only','仅接收新消息'):t('All available history','同步可用历史')}

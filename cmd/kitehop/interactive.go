@@ -260,8 +260,8 @@ func (c *client) pair(ctx context.Context, cmd command, st api.Status) error {
 				case cmd.name == "add":
 					showJoinCommands(os.Stderr, discovery.JoinAddresses(st.Address))
 					if c.hasChats {
-						fmt.Fprintln(os.Stderr, tr("If the other device already has a chat, use kitehop chat join NAME [address] there.",
-							"如果另一台设备已有对话，请在那台设备运行 kitehop chat join 名称 [地址]。"))
+						fmt.Fprintln(os.Stderr, tr("If the other device already has a device group, use kitehop chat join NAME [address] there.",
+							"如果另一台设备已有设备组，请在那台设备运行 kitehop chat join 名称 [地址]。"))
 					}
 				case pending:
 					fmt.Fprintln(os.Stderr, tr("Checking the previous pairing result…", "正在查询上次配对结果…"))

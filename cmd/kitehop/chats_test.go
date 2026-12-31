@@ -94,7 +94,7 @@ func testChats(t *testing.T, bin string) {
 	}
 	cn := a
 	cn.env = append(cn.env, "LC_ALL=zh_CN.UTF-8")
-	if out, err := cn.exec("", "log"); err == nil || out != "" || !strings.Contains(err.Error(), "对话编号") {
+	if out, err := cn.exec("", "log"); err == nil || out != "" || !strings.Contains(err.Error(), "设备组编号") {
 		t.Fatalf("missing localized guidance: %q %v", out, err)
 	}
 	renamed := cn.call(t, "", "--chat", strings.ToUpper(short(other)), "chat", "rename", "工作")
@@ -196,8 +196,8 @@ func testChatDepartures(t *testing.T, bin string) {
 	cn.env = append(cn.env, "LC_ALL=zh_CN.UTF-8")
 	primary := strings.Fields(c.call(t, "", "chats"))[0]
 	for _, op := range []string{"leave", "dissolve"} {
-		if _, err := c.exec("y\n", "--chat", primary, "chat", op); err == nil || !strings.Contains(err.Error(), "default chat") {
-			t.Fatalf("allowed %s on the default chat: %v", op, err)
+		if _, err := c.exec("y\n", "--chat", primary, "chat", op); err == nil || !strings.Contains(err.Error(), "default device group") {
+			t.Fatalf("allowed %s on the default device group: %v", op, err)
 		}
 	}
 	// Identical names must never substitute for the explicit resolved ID.
@@ -209,7 +209,7 @@ func testChatDepartures(t *testing.T, bin string) {
 	}
 	one, two := create("keep this"), create("remove this")
 	for _, tc := range []struct{ op, in, effect string }{
-		{"leave", "n\n", "Other devices keep the chat"},
+		{"leave", "n\n", "Other devices keep the device group"},
 		{"dissolve", "", "for all devices"},
 		{"dissolve", "invalid\n", "read-only"},
 	} {
@@ -264,7 +264,7 @@ func testImplicitChat(t *testing.T, bin string) {
 	}
 	only := a.call(t, "", "chats")
 	mainID := strings.Fields(only)[0]
-	if _, err := a.exec("", "--chat", mainID, "chat", "discard"); err == nil || !strings.Contains(err.Error(), "default chat") {
+	if _, err := a.exec("", "--chat", mainID, "chat", "discard"); err == nil || !strings.Contains(err.Error(), "default device group") {
 		t.Fatal("unpaired default could be discarded", err)
 	}
 	if _, err := a.exec("", "chat", "create", strings.Repeat("x", 129)); err == nil || !strings.Contains(err.Error(), "128 UTF-8 bytes") {

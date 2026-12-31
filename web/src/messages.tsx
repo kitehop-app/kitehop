@@ -145,9 +145,9 @@ export function History({addDevice,active,items,status,archive,query,focus,files
   const justFiles=library&&!query?.text.trim()&&!query?.date
   if(!populated&&archive&&!searching&&entries.some(chat=>chat.hidden))return <div className="center" role="status">
     <Illustration/>
-    <h2>{t('Select an archived chat','选择已存档的群聊')}</h2>
-    <p>{t('Choose a chat under Local archive to read its messages and view files saved on this computer.',
-      '从左侧「本机存档」选择群聊，查看这台电脑上保留的消息和附件。')}</p>
+    <h2>{t('Select an archived device group','选择已存档的设备组')}</h2>
+    <p>{t('Choose a device group under Local archive to read its messages and view files saved on this computer.',
+      '从左侧「本机存档」选择设备组，查看这台电脑上保留的消息和附件。')}</p>
   </div>
   if (!populated && addDevice && !archive && !searching && !library) return <div className="center">
     <Illustration/>
@@ -159,7 +159,7 @@ export function History({addDevice,active,items,status,archive,query,focus,files
   if (!populated) return <div className="center" role="status">
     <Illustration/>
     <h2>{!remove&&!archive&&!searching?t('No local history','暂无本机记录'):justFiles?t('No files yet','暂无文件'):searching ? t('No matching messages','没有匹配的消息') : archive ? t('No archived messages','暂无存档消息') : t('Send your first note','发送第一条消息')}</h2>
-    <p>{!remove&&!archive&&!searching?t('This chat has been dissolved.','此群聊已解散。'):justFiles?t('Files you send and receive appear here.','收发的文件会在这里显示。'):searching ? t('Try a different keyword or remove a filter.', '换个关键词，或移除筛选条件。') : archive ? t('After re-pairing, old history is kept here for viewing on this computer only.', '重新配对后，旧历史仅保留在这台电脑上，可在这里查看。') :
+    <p>{!remove&&!archive&&!searching?t('This device group has been dissolved.','此设备组已解散。'):justFiles?t('Files you send and receive appear here.','收发的文件会在这里显示。'):searching ? t('Try a different keyword or remove a filter.', '换个关键词，或移除筛选条件。') : archive ? t('After re-pairing, old history is kept here for viewing on this computer only.', '重新配对后，旧历史仅保留在这台电脑上，可在这里查看。') :
       status.devices.filter(d=>d.current).length > 1 ? t('Your devices will pick it up when they come online.', '设备上线后会自动收到这条消息。') : t('Type a note below or add another device to sync your messages.', '在下方写一条消息，或添加另一台设备来同步消息。')}</p>
   </div>
   return <div className={library?'timeline library':'timeline'} {...pictures.events}>

@@ -120,9 +120,9 @@ export function ChatWindow({children}:{children:ReactNode}){
     {/* Never install a different recipient under a deleted chat's composer. */}
     {selected&&!current?<section className="center deleted-chat">
       <Icon name="message" size={30}/>
-      <h2>{t('Chat removed from this computer','聊天已从本机删除')}</h2>
+      <h2>{t('Device group removed from this computer','设备组已从本机删除')}</h2>
       {cleanup&&<p role="status">{t('Disk cleanup pending.','磁盘空间待释放。')}</p>}
-      <p>{t('Choose another chat to continue.','请选择其他聊天。')}</p>
+      <p>{t('Choose another device group to continue.','请选择其他设备组。')}</p>
       {!!error&&<p role="alert">{describe(error,t)}</p>}
       <div className="chat-actions">{entries.filter(c=>!c.hidden).map(c=><button key={c.id} onClick={()=>refresh(c)}>
         <ChatIcon icon={c.icon} primary={c.primary}/><bdi>{chatName(c,t,entries)}</bdi><Icon name="next"/>
@@ -136,7 +136,7 @@ export function ChatWindow({children}:{children:ReactNode}){
 
 export function endLabel({chat,action}:Choice,t:Translate) {
   return chat.dissolved?t('Delete from this computer','从本机删除'):
-    action==='leave'?t('Leave and delete','退出并删除'):t('Dissolve chat','解散群聊')
+    action==='leave'?t('Leave and delete','退出并删除'):t('Dissolve device group','解散设备组')
 }
 
 function sameChat(row:Chat,chat:Chat){
@@ -167,17 +167,17 @@ function EndChat({choice,close,done}:{choice:Choice,close:()=>void,done:(choice:
     }
   }
   const label=endLabel(choice,t)
-  const stale=t('This chat has changed. Check its details and try again.','聊天状态已变化，请核对后重试。')
+  const stale=t('This device group has changed. Check its details and try again.','设备组状态已变化，请核对后重试。')
   const problem=error instanceof Error&&error.message==='busy'?t('Another action is in progress. Try again shortly.','正在处理其他操作，请稍后重试。'):
-    t('Couldn’t complete the action. Check the chat and try again.','操作未完成，请检查聊天状态后重试。')
+    t('Couldn’t complete the action. Check the device group and try again.','操作未完成，请检查设备组状态后重试。')
   return <Modal busy={busy} title={label+t('?','？')} close={()=>{if(!busy)close()}}>
     <blockquote><bdi>{chatName(chat,t,entries)}</bdi></blockquote>
     {action==='dissolve'?<p>{t(
       'Each device stops syncing when it receives the notice. Messages and files already on that device stay there as read-only history. This can’t be undone.',
       '各设备收到解散通知后将停止收发和同步。已收到的消息和文件仅保留在各自本机，只能查看。解散后无法恢复。')}</p>:<p>
-      {!chat.dissolved&&t('This computer will leave the chat. Other devices can keep chatting. ','这台电脑将退出聊天，其他设备可继续使用。')}
+      {!chat.dissolved&&t('This computer will leave the device group. Other devices can keep using it. ','这台电脑将退出设备组，其他设备可继续使用。')}
       {t('KiteHop will permanently delete its copy of the history and files on this computer. Files saved separately are kept.',
-        'KiteHop 将永久删除这台电脑上的聊天记录和附件。已另存的文件会保留。')}</p>}
+        'KiteHop 将永久删除此设备组在这台电脑上的消息记录和附件。已另存的文件会保留。')}</p>}
     {!busy&&(!valid||!!error)&&<p role="alert">{!valid?stale:problem}</p>}
     <footer><button className="button" disabled={busy} onClick={close}>{t('Cancel','取消')}</button>
       <button className="button destructive" disabled={busy||!valid} onClick={submit}>{label}</button></footer>
@@ -195,7 +195,7 @@ export function chatName(chat:Chat,t:Translate,entries?:Chat[]){
 export function iconLabels(t:Translate){
   return {
     home:t('Home','家'),briefcase:t('Work','工作'),school:t('School','学校'),
-    chat:t('Chat','聊天'),star:t('Star','星标'),heart:t('Heart','爱心'),folder:t('Folder','文件夹'),
+    chat:t('Speech bubble','对话气泡'),star:t('Star','星标'),heart:t('Heart','爱心'),folder:t('Folder','文件夹'),
     travel:t('Travel','旅行'),camera:t('Camera','相机'),game:t('Games','游戏'),music:t('Music','音乐'),
     coffee:t('Coffee','咖啡'),book:t('Book','图书'),rocket:t('Rocket','火箭'),
   }
@@ -251,13 +251,13 @@ export function Sidebar({choose,menu,search,last,status,live,archive}:{archive:b
   const messages=sorted.filter(c=>!c.hidden)
   const shortcut=document.documentElement.classList.contains('mac')||
     !document.documentElement.classList.contains('windows')&&navigator.platform.startsWith('Mac')?'⌘K':'Ctrl K'
-  return <section className="sidebar" aria-label={t('Chats','聊天')}>
+  return <section className="sidebar" aria-label={t('Device groups','设备组')}>
     <div className="sidebar-head">
       <h2>{t('Messages','消息')}</h2>
-      <button className="icon" aria-haspopup="dialog" title={t('New chat or invite','新建聊天或邀请设备')} onClick={menu}><Icon name="plus" size={21}/></button>
+      <button className="icon" aria-haspopup="dialog" title={t('New device group or invite','创建设备组或邀请设备')} onClick={menu}><Icon name="plus" size={21}/></button>
     </div>
-    <button className="find-all" title={t('Search all chats','搜索聊天记录')} onClick={search}>
-      <Icon name="search" size={16}/><span>{t('Search all chats','搜索聊天记录')}</span>
+    <button className="find-all" title={t('Search message history','搜索消息记录')} onClick={search}>
+      <Icon name="search" size={16}/><span>{t('Search messages','搜索消息记录')}</span>
       <kbd>{shortcut}</kbd>
     </button>
     <div className="chat-list">
@@ -299,7 +299,7 @@ export function Sidebar({choose,menu,search,last,status,live,archive}:{archive:b
           {!!saved.length&&chat===messages[0]&&<h3 className="chat-group">{t('Messages','消息')}</h3>}
           {actions?<div className="closed-chat">
             {row}
-            <button className="chat-more" title={t('Chat actions','聊天操作')} aria-label={t('Chat actions','聊天操作')+' · '+label}
+            <button className="chat-more" title={t('Device group actions','设备组操作')} aria-label={t('Device group actions','设备组操作')+' · '+label}
               aria-haspopup="menu" aria-expanded={popup?.chat.id===chat.id} disabled={moving}
               onClick={e=>popup?.chat.id===chat.id?act():open(chat,e.currentTarget)}
               onContextMenu={e=>{e.preventDefault();open(chat,e.currentTarget,e)}}>
@@ -309,7 +309,7 @@ export function Sidebar({choose,menu,search,last,status,live,archive}:{archive:b
         </Fragment>
       })}
     </div>
-    {popup&&selectedRow&&<ActionMenu selection={popup} label={t('Chat actions','聊天操作')} close={setPopup} cancel={()=>act()}>
+    {popup&&selectedRow&&<ActionMenu selection={popup} label={t('Device group actions','设备组操作')} close={setPopup} cancel={()=>act()}>
       <button role="menuitem" tabIndex={-1} onClick={()=>act('move')}>
         <Icon name={selectedRow.hidden?'message':'archive'} size={16}/>
         {selectedRow.hidden?t('Move back to Messages','放回消息列表'):t('Move to local archive','移至本机存档')}

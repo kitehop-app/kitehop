@@ -60,8 +60,8 @@ export function Manage({panel,status,primary,show,pair,forget,saved}:Props){
   const memberNames=holderNames(members)
   const editingDevice=everyone.find(d=>d.id===alias)
   const display=target?chatName(target,t,entries):t('All devices','所有设备')
-  const titles={menu:t('Chats','聊天'),choose:t('Choose a chat','选择聊天'),new:t('New chat','新建聊天'),
-    join:t('Join a chat','加入聊天'),rename:t('Rename chat','重命名聊天'),discard:t('Discard empty chat','移除空聊天'),
+  const titles={menu:t('Device groups','设备组'),choose:t('Choose a device group','选择设备组'),new:t('New device group','创建设备组'),
+    join:t('Join a device group','加入设备组'),rename:t('Rename device group','重命名设备组'),discard:t('Discard empty device group','移除空设备组'),
     devices:t('Devices','设备'),members:display,invite:t('Invite to “'+display+'”','邀请到“'+display+'”')}
   const invite=t('Invite devices','邀请设备')
   const add=t('Add a device','添加设备')
@@ -150,12 +150,12 @@ export function Manage({panel,status,primary,show,pair,forget,saved}:Props){
       </div>:kind==='choose'?<div className="chat-actions">
         {custom.map(c=><button key={c.id} onClick={()=>show({kind:'invite',chat:c.id})}>
           <ChatIcon icon={c.icon}/><bdi>{chatName(c,t,entries)}</bdi><Icon name="next"/></button>)}
-        {!custom.length&&<p>{t('Create a chat to invite specific devices.','新建聊天后，就可以单独邀请设备。')}</p>}
+        {!custom.length&&<p>{t('Create a device group to invite specific devices.','创建设备组后，就可以单独邀请设备。')}</p>}
         <button onClick={()=>show({kind:'new'})}><Icon name="plus"/>{titles.new}</button>
       </div>:kind==='members'||kind==='devices'?<>
         {all&&<p>{t('All paired devices receive new messages and files in All devices.','所有已配对的设备都会收到“所有设备”里的新消息和文件。')}</p>}
-        {local?<p>{t('This chat has been dissolved. You can still search local history and save files that are on this computer.',
-          '群聊已解散。你仍可搜索本机历史，另存已下载的文件。')}</p>:<>
+        {local?<p>{t('This device group has been dissolved. You can still search local history and save files that are on this computer.',
+          '设备组已解散。你仍可搜索本机历史，另存已下载的文件。')}</p>:<>
         <div className="device-list">{members.map((d,i)=>{
           const local=all?d.id:i===0?primary.id:d.primary_id
           const peer=everyone.find(other=>other.id===local)
@@ -187,15 +187,15 @@ export function Manage({panel,status,primary,show,pair,forget,saved}:Props){
           (confirm?<><p>{t('These devices will have access to the existing messages, photos and files in “'+display+'”.','以下设备将可以查看“'+display+'”已有的消息、照片和文件。')}</p>
             <blockquote>{selected.map(d=><div key={d.id}><bdi>{names.get(d.id)}</bdi></div>)}</blockquote>
             {stale&&<p role="alert">{describe(Error('membership'),t)}</p>}</>:selectors):<>
-          <label>{t('Chat name','聊天名称')}<input autoFocus required autoComplete="off" value={name}
+          <label>{t('Device group name','设备组名称')}<input autoFocus required autoComplete="off" value={name}
             placeholder={t('Home, Work…','家里、工作…')} onChange={e=>setName(e.target.value)}/></label>
           {name&&invalid&&<p role="alert">{describe(Error('name'),t)}</p>}
-          {kind==='join'?<p>{t('Pair with a device that has this chat. Other chats stay separate.','与已有这个聊天的设备配对。其他聊天不会受影响。')}</p>:<>
-            <h3>{t('Chat icon','聊天图标')}</h3>
+          {kind==='join'?<p>{t('Pair with one of your devices in this group. Other device groups stay separate.','请与该组中你自己的另一台设备配对，其他设备组不受影响。')}</p>:<>
+            <h3>{t('Device group icon','设备组图标')}</h3>
             <div className="icon-options">
               {Object.entries(icons).map(([key,title])=><button type="button" key={key} title={title} aria-pressed={icon===key} onClick={()=>setIcon(key)}><ChatIcon icon={key}/></button>)}
             </div>
-            {kind==='new'&&<>{selectors}<p>{t('Only the devices you invite can read this chat and its files.','只有你邀请的设备能查看这里的消息和文件。')}</p></>}
+            {kind==='new'&&<>{selectors}<p>{t('Only devices you invite can access the messages and files in this group.','只有你邀请的设备能查看这里的消息和文件。')}</p></>}
           </>}
         </>}
         <footer><button type="button" className="button" disabled={busy} onClick={()=>confirm?check(false):close()}>{confirm?t('Back','返回'):cancel}</button>

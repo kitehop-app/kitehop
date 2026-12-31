@@ -121,7 +121,7 @@ export function SearchAll({close,show}:{close:()=>void,show:(chat:Chat,id:string
   const t=useT()
   const {entries}=useChats()
   const [query,change]=useState<Search>({text:''})
-  return <Modal title={t('Search all chats','搜索聊天记录')} close={close}>
+  return <Modal title={t('Search message history','搜索消息记录')} close={close}>
     <SearchBox value={query} change={change}/>
     <div className="search-results" aria-live="polite">
       {hasFilters(query)?<Results entries={entries} query={query} show={show}/>:

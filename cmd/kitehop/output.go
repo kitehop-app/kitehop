@@ -48,16 +48,16 @@ func usage(w io.Writer) {
        kitehop delete ID              Delete by the ID shown in log
        kitehop devices | remove NAME_OR_ID
        kitehop connect HOST[:PORT]    Save a device address
-       kitehop chats                  List this computer's chats and IDs
-       kitehop chat create NAME       Start another chat
+       kitehop chats                  List this computer's device groups and IDs
+       kitehop chat create NAME       Create a device group
        kitehop chat join NAME [HOST[:PORT]]
-                                      Pair with an existing chat
-       kitehop --chat ID [COMMAND]    Select a chat when you have more than one
+                                      Pair with an existing device group
+       kitehop --chat ID [COMMAND]    Select a device group when you have more than one
        kitehop --chat ID chat rename NAME
-       kitehop --chat ID chat discard Remove an empty, unpaired chat
+       kitehop --chat ID chat discard Remove an empty, unpaired device group
        kitehop --chat ID chat leave   Leave and delete the local copy
        kitehop --chat ID chat dissolve
-                                      End the chat for all devices and keep local history
+                                      Dissolve the device group for all devices and keep local history
        kitehop run | stop | version`, `用法：kitehop                       查看状态，也可通过管道发送文字
       kitehop add [--history all|new] 连接其他设备
       kitehop join [地址[:端口]]     在新设备上连接
@@ -74,16 +74,16 @@ func usage(w io.Writer) {
       kitehop delete 编号            用 log 显示的编号删除消息
       kitehop devices | remove 名称或编号
       kitehop connect 地址[:端口]    保存设备地址
-      kitehop chats                  查看本机对话和编号
-      kitehop chat create 名称        新建对话
+      kitehop chats                  查看本机设备组和编号
+      kitehop chat create 名称        创建设备组
       kitehop chat join 名称 [地址[:端口]]
-                                     配对加入已有对话
-      kitehop --chat 编号 [命令]      有多个对话时指定一个
+                                     配对加入已有设备组
+      kitehop --chat 编号 [命令]      有多个设备组时指定一个
       kitehop --chat 编号 chat rename 名称
-      kitehop --chat 编号 chat discard 移除空的未配对对话
+      kitehop --chat 编号 chat discard 移除未配对的空设备组
       kitehop --chat 编号 chat leave   退出并删除本机副本
       kitehop --chat 编号 chat dissolve
-                                     解散对话，各设备保留本机只读历史
+                                     解散设备组，各设备保留本机只读历史
       kitehop run | stop | version`))
 }
 
@@ -120,8 +120,8 @@ func (c *client) status(st api.Status, onlyDevices bool, name string, dissolved 
 		if st.Pending {
 			fmt.Fprintf(os.Stderr, tr("Pairing result unknown. Keep the other device online and run %s to check.\n", "配对结果待确认。请保持另一台设备在线，运行 %s 查询。\n"), c.invocation("join"))
 		} else if c.explicit {
-			fmt.Fprintf(os.Stderr, tr("To connect another device, run %s here. To join an existing chat, run %s here.\n",
-				"要连接其他设备，请在本机运行 %s。要加入已有对话，请运行 %s。\n"), c.invocation("add"), c.invocation("join"))
+			fmt.Fprintf(os.Stderr, tr("To connect another device, run %s here. To join an existing device group, run %s here.\n",
+				"要连接其他设备，请在本机运行 %s。要加入现有设备组，请运行 %s。\n"), c.invocation("add"), c.invocation("join"))
 		} else {
 			notice(tr("Run kitehop add on one device and kitehop join on the other.", "在一台电脑运行 kitehop add，在另一台运行 kitehop join。"))
 		}
@@ -171,27 +171,27 @@ func (code problem) Error() string {
 	var text string
 	switch code {
 	case "chat_required":
-		text = tr("Choose a chat with kitehop --chat ID COMMAND. Run kitehop chats to see the IDs.", "请用 kitehop chats 查看对话编号，再用 kitehop --chat 编号 命令 指定对话。")
+		text = tr("Choose a device group with kitehop --chat ID COMMAND. Run kitehop chats to see the IDs.", "请用 kitehop chats 查看设备组编号，再用 kitehop --chat 编号 命令 指定设备组。")
 	case "chat_missing":
-		text = tr("Chat not found. Check the ID in kitehop chats.", "找不到此对话，请用 kitehop chats 核对编号。")
+		text = tr("Device group not found. Check the ID in kitehop chats.", "找不到此设备组，请用 kitehop chats 核对编号。")
 	case "chat_name":
-		text = tr("Use a nonempty chat name up to 128 UTF-8 bytes without control characters.", "对话名称不能为空，最多 128 个 UTF-8 字节，不能包含控制字符。")
+		text = tr("Use a nonempty device group name up to 128 UTF-8 bytes without control characters.", "设备组名称不能为空，最多 128 个 UTF-8 字节，不能包含控制字符。")
 	case "chat_default":
-		text = tr("You can't leave or dissolve the default chat.", "不能退出或解散默认对话。")
+		text = tr("You can't leave or dissolve the default device group.", "不能退出或解散默认设备组。")
 	case "chat_inactive":
-		text = tr("This chat is not paired yet. Finish pairing first, or use chat discard for an empty chat.", "此对话尚未配对完成。请先完成配对，空对话可用 chat discard 移除。")
+		text = tr("This device group is not paired yet. Finish pairing first, or use chat discard for an empty device group.", "此设备组尚未配对完成。请先完成配对，空设备组可用 chat discard 移除。")
 	case "chat_forbidden":
-		text = tr("Dissolving a chat requires active membership and a paired route to the other devices.", "需为当前成员，并能通过已配对设备通知其他成员，才可解散对话。")
+		text = tr("Dissolving a device group requires active membership and a paired route to the other devices.", "需为当前成员，并能通过已配对设备通知其他成员，才可解散设备组。")
 	case "chat_changed":
-		text = tr("This chat is busy or has changed. Check kitehop chats before trying again.", "此对话正忙或已发生变化。请用 kitehop chats 核对后再试。")
+		text = tr("This device group is busy or has changed. Check kitehop chats before trying again.", "此设备组正忙或已发生变化。请用 kitehop chats 核对后再试。")
 	case "read_only":
-		text = tr("This chat was dissolved. Its history is read-only on this computer.", "此对话已解散，历史记录仅可在本机查看。")
+		text = tr("This device group was dissolved. Its history is read-only on this computer.", "此设备组已解散，历史记录仅可在本机查看。")
 	case "chat_discard":
-		text = tr("Only an empty, unpaired chat without a pending result can be discarded. The default chat stays on this computer.", "只能移除尚未配对且没有待确认结果的空对话。本机默认对话会保留。")
+		text = tr("Only an empty, unpaired device group without a pending result can be discarded. The default device group stays on this computer.", "只能移除尚未配对且没有待确认结果的空设备组。本机默认设备组会保留。")
 	case "chat_join":
 		text = tr("Could not pair. Discard the digits. Run kitehop add on the other device, then kitehop chat join NAME [address] here.", "配对未完成，请丢弃本次数字。在另一台设备运行 kitehop add，再在这里运行 kitehop chat join 名称 [地址]。")
 	case "duplicate_chat":
-		text = tr("This chat is already on this computer. Run kitehop chats to find it.", "本机已有这个对话，请用 kitehop chats 查看。")
+		text = tr("This device group is already on this computer. Run kitehop chats to find it.", "本机已有此设备组，请用 kitehop chats 查看。")
 	case "ungrouped":
 		text = tr("Run kitehop add on one device and kitehop join on the other.", "请在一台电脑运行 kitehop add，在另一台运行 kitehop join。")
 	case "grouped":
@@ -239,7 +239,7 @@ func (code problem) Error() string {
 	case "file_space":
 		text = tr("Free up disk space and try again.", "磁盘空间不足，请腾出空间后重试。")
 	case "local_file_missing":
-		text = tr("There is no complete copy on this computer. Downloads stopped when the chat was dissolved.", "本机没有此文件的完整副本。对话已解散，无法再下载。")
+		text = tr("There is no complete copy on this computer. Downloads stopped when the device group was dissolved.", "本机没有此文件的完整副本。设备组已解散，无法再下载。")
 	case "unavailable":
 		text = tr("File not ready. Run kitehop fetch ID and keep a device with the file online, then try saving again.", "文件尚未就绪。请运行 kitehop fetch 编号，保持有该文件的设备在线，稍后再保存。")
 	case "empty":

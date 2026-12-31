@@ -43,8 +43,8 @@ export function Relay() {
       <p>{t('Copy text or an image on another device, then press ','在另一台设备上复制文字或图片，在这里按 ')}<kbd>{shortcut}</kbd>
         {t(' here. Each copy replaces your clipboard. KiteHop keeps no clipboard history.',
           ' 就能粘贴。新复制的内容会覆盖上一条，KiteHop 不保存剪贴板历史。')}</p>
-      <p className="relay-privacy">{t('All connected devices with relay on immediately share new copies, including passwords and codes, regardless of the current chat.',
-        '所有已连接且开启接力的设备都会立即同步新复制的内容，包括密码和验证码，不受当前聊天限制。')}</p>
+      <p className="relay-privacy">{t('All connected devices with relay on immediately share new copies, including passwords and codes, regardless of the current device group.',
+        '所有已连接且开启接力的设备都会立即同步新复制的内容，包括密码和验证码，不受当前设备组限制。')}</p>
     </div>
   </div>
 }
