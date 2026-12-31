@@ -1,8 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="launcher_blue">#2F66EE</color>
-    <style name="Theme.KiteHop" parent="@android:style/Theme.Material.Light.NoActionBar">
-        <item name="android:colorAccent">@color/launcher_blue</item>
-        <item name="android:windowBackground">#F7F7F8</item>
+    <color name="kite_canvas">#F8F8F8</color>
+    <style name="Base.KiteHop" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:colorAccent">#265CE0</item>
+        <item name="android:colorBackground">@color/kite_canvas</item>
+        <item name="android:windowBackground">@color/kite_canvas</item>
+        <item name="android:statusBarColor">@color/kite_canvas</item>
+        <item name="android:windowLightStatusBar">true</item>
+    </style>
+    <!-- API 26 supports dark navigation icons only after Activity startup. -->
+    <style name="Theme.KiteHop" parent="Base.KiteHop">
+        <item name="android:navigationBarColor">#191919</item>
     </style>
 </resources>

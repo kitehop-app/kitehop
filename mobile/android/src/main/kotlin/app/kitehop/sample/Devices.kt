@@ -9,6 +9,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -209,7 +210,12 @@ internal fun Settings(library: Library, model: SampleModel) {
         Panel {
             val change = { if (model.sharing) model.clipboard(false) else dialog = R.string.relay }
             Entry(stringResource(R.string.relay), onClick = change,
-                leading = { Mark(Glyph.Relay, tint = muted) }, end = { Switch(model.sharing, null) })
+                leading = { Mark(Glyph.Relay, tint = muted) }, end = {
+                    Switch(model.sharing, null, colors = SwitchDefaults.colors(
+                        checkedTrackColor = checkedTrack(night),
+                        checkedThumbColor = Color.White,
+                    ))
+                })
         }
         Hint(stringResource(R.string.relay_hint), Modifier.padding(top = 10.dp))
         if (model.relayPaused) Text(stringResource(R.string.relay_paused), color = palette.error)

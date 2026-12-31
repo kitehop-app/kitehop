@@ -1,8 +1,11 @@
 package app.kitehop.sample
 
+import android.graphics.Color.TRANSPARENT
+import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager.LayoutParams.FLAG_SECURE
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -23,7 +26,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        val clear = SystemBarStyle.auto(TRANSPARENT, TRANSPARENT)
+        enableEdgeToEdge(statusBarStyle = clear, navigationBarStyle = clear)
+        // The app draws its own solid canvas behind both bars, including 3-button navigation.
+        if (Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
         setContent {
             val secure = model.screen.snapshot?.step in setOf("code", "confirm", "digits", "matched")
             DisposableEffect(secure) {
@@ -40,7 +46,7 @@ class MainActivity : ComponentActivity() {
                 controller.isAppearanceLightStatusBars = !dark
                 controller.isAppearanceLightNavigationBars = !dark
             }
-            MaterialTheme(colorScheme = colors(dark)) {
+            MaterialTheme(colorScheme = remember(dark) { colors(dark) }) {
                 Surface(Modifier.fillMaxSize()) { KiteHop(model) }
             }
         }

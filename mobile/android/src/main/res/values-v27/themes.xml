@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.KiteHop" parent="Base.KiteHop">
+        <item name="android:navigationBarColor">@color/kite_canvas</item>
+        <item name="android:windowLightNavigationBar">?android:attr/windowLightStatusBar</item>
+    </style>
+</resources>

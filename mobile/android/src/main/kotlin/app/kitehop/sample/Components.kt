@@ -30,21 +30,38 @@ internal val palette @Composable get() = MaterialTheme.colorScheme
 internal val muted @Composable get() = palette.onSurfaceVariant
 internal val night @Composable get() = palette.surface.luminance() < .4f
 
-internal fun colors(dark: Boolean) = if (dark) darkColorScheme(
-    primary = Color(0xff6fa0ff), onPrimary = Color(0xff101d38),
-    primaryContainer = Color(0xff253959), onPrimaryContainer = Color(0xffb3ccff),
-    surface = Color(0xff1b1c20), onSurface = Color(0xfff5f5f7), onSurfaceVariant = Color(0xffb9bbc2),
-    surfaceContainer = Color(0xff242529), surfaceContainerHigh = Color(0xff2b2c30),
-    surfaceContainerHighest = Color(0xff37383c), outlineVariant = Color(0xff3d3e42),
-    surfaceVariant = Color(0xff37383c), surfaceTint = Color.Transparent,
-) else lightColorScheme(
-    primary = Color(0xff2f66ee), onPrimary = Color.White,
-    primaryContainer = Color(0xffdee8ff), onPrimaryContainer = Color(0xff1c4ec2),
-    surface = Color(0xfff7f7f8), onSurface = Color(0xff1b1c20), onSurfaceVariant = Color(0xff60616a),
-    surfaceContainer = Color.White, surfaceContainerHigh = Color(0xfff0f0f2),
-    surfaceContainerHighest = Color(0xffe3e4e7), outlineVariant = Color(0xffdedfe2),
-    surfaceVariant = Color(0xffe3e4e7), surfaceTint = Color.Transparent,
-)
+internal fun colors(dark: Boolean): ColorScheme {
+    val defaults = if (dark) darkColorScheme() else lightColorScheme()
+    val canvas = if (dark) Color(0xff191919) else Color(0xfff8f8f8)
+    val panel = if (dark) Color(0xff242424) else Color.White
+    val field = if (dark) Color(0xff2d2d2d) else Color(0xffededed)
+    val raised = if (dark) Color(0xff393939) else Color(0xffe3e3e3)
+    val ink = if (dark) Color(0xfff4f4f4) else Color(0xff202020)
+    val hint = if (dark) Color(0xffadadad) else Color(0xff626262)
+    val accent = if (dark) Color(0xff6fa0ff) else Color(0xff265ce0)
+    val onAccent = if (dark) canvas else Color.White
+    return defaults.copy(
+        primary = accent, onPrimary = onAccent,
+        primaryContainer = field, onPrimaryContainer = if (dark) accent else Color(0xff2455c5),
+        secondary = accent, onSecondary = onAccent, secondaryContainer = field, onSecondaryContainer = ink,
+        tertiary = accent, onTertiary = onAccent, tertiaryContainer = field, onTertiaryContainer = ink,
+        background = canvas, onBackground = ink, surface = canvas, onSurface = ink,
+        surfaceVariant = raised, onSurfaceVariant = hint,
+        surfaceDim = if (dark) canvas else raised, surfaceBright = if (dark) raised else panel,
+        surfaceContainerLowest = if (dark) Color(0xff121212) else panel,
+        surfaceContainerLow = panel, surfaceContainer = panel, surfaceContainerHigh = field,
+        surfaceContainerHighest = raised,
+        // Material changes tint alpha with elevation. Match the underlying canvas.
+        surfaceTint = canvas, outline = hint,
+        outlineVariant = if (dark) Color(0xff404040) else Color(0xffdedede),
+        inverseSurface = ink, inverseOnSurface = canvas,
+        inversePrimary = if (dark) Color(0xff2455c5) else Color(0xff91b5ff),
+    )
+}
+
+internal fun ColorScheme.activeTab(dark: Boolean) = if (dark) surface else surfaceContainer
+internal fun checkedTrack(dark: Boolean) = if (dark) Color(0xff4277ec) else Color(0xff2f66ee)
+internal fun outgoingBubble(dark: Boolean) = if (dark) Color(0xff464646) else Color(0xff292929)
 
 internal enum class Glyph(val path: String) {
     Messages("M6 20L3 22L4 17C-1 10 4 3 12 3C25 3 25 20 12 20H6M8 12h.1M12 12h.1M16 12h.1"),
@@ -196,9 +213,9 @@ internal fun Tabs(current: Tab, switch: (Tab) -> Unit) {
         Row(Modifier.fillMaxWidth().padding(5.dp)) {
             for (tab in Tab.entries) {
                 val active = current == tab
-                val color = if (active) palette.onPrimaryContainer else palette.onSurface
+                val color = if (active) palette.primary else palette.onSurface
                 Column(Modifier.weight(1f).clip(CircleShape)
-                    .background(if (active) palette.primaryContainer else Color.Transparent)
+                    .background(if (active) palette.activeTab(night) else Color.Transparent)
                     .semantics { selected = active }.clickable(role = Role.Tab) { switch(tab) }
                     .padding(vertical = 7.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     Mark(tab.glyph, tint = color)

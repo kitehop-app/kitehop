@@ -1,7 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.KiteHop" parent="@android:style/Theme.Material.NoActionBar">
+    <color name="kite_canvas">#191919</color>
+    <style name="Base.KiteHop" parent="@android:style/Theme.Material.NoActionBar">
         <item name="android:colorAccent">#6FA0FF</item>
-        <item name="android:windowBackground">#1B1C20</item>
+        <item name="android:colorBackground">@color/kite_canvas</item>
+        <item name="android:windowBackground">@color/kite_canvas</item>
+        <item name="android:statusBarColor">@color/kite_canvas</item>
+        <item name="android:windowLightStatusBar">false</item>
     </style>
 </resources>

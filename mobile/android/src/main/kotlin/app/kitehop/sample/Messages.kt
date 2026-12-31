@@ -272,7 +272,7 @@ private fun FileMeta(info: FileInfo?, room: Room) {
 private fun Bubble(model: SampleModel, room: Room, item: Record, author: String, info: FileInfo?, open: () -> Unit) {
     val mine = item.author == room.device
     val file = item.file.isNotBlank()
-    val tinted = mine && !file
+    val outgoingText = mine && !file
     Column(Modifier.fillMaxWidth().padding(vertical = 10.dp),
         horizontalAlignment = if (mine) Alignment.End else Alignment.Start) {
         Row(Modifier.padding(vertical = 7.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -284,14 +284,14 @@ private fun Bubble(model: SampleModel, room: Room, item: Record, author: String,
         }
         val shape = RoundedCornerShape(19.dp, 19.dp, if (mine) 4.dp else 19.dp, if (mine) 19.dp else 4.dp)
         Column(Modifier.widthIn(max = 306.dp).clip(shape)
-            .background(if (tinted) palette.primary else palette.surfaceContainerHigh)
+            .background(if (outgoingText) outgoingBubble(night) else palette.surfaceContainerHigh)
             .clickable(onClick = open).padding(horizontal = 14.dp, vertical = 11.dp)) {
             if (file) {
                 Picture(model, item, info, 540, Modifier.width(220.dp).heightIn(max = 220.dp).clip(RoundedCornerShape(9.dp)))
                 Text(item.file, fontWeight = FontWeight.Medium, maxLines = 3, overflow = TextOverflow.Ellipsis)
                 FileMeta(info, room)
             }
-            MessageText(item.text, if (tinted) palette.onPrimary else palette.onSurface, open)
+            MessageText(item.text, if (outgoingText) Color.White else palette.onSurface, open)
         }
         CopyMessage(model, room, item, info)
     }

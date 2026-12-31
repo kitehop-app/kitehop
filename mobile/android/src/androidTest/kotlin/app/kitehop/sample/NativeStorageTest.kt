@@ -52,6 +52,8 @@ class NativeStorageTest : Instrumentation() {
             }
             stage = "sample state"
             SampleStateTest.runAll(targetContext.cacheDir)
+            stage = "theme"
+            ThemeTest.verify(targetContext)
             messageRendering()
             clipboardPipeCancellation()
             stage = "native storage"
