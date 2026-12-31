@@ -12,6 +12,8 @@ import (
 
 func background(*exec.Cmd) {}
 
+func resizeFrame(uintptr, uint32, uintptr, uintptr) (uintptr, bool) { return 0, false }
+
 func trusted(info os.FileInfo) bool {
 	st, ok := info.Sys().(*syscall.Stat_t)
 	return ok && (st.Uid == 0 || st.Uid == uint32(os.Geteuid())) && info.Mode()&0022 == 0

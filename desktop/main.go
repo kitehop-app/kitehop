@@ -75,6 +75,7 @@ func (w *shell) options(macBundle bool) application.Options {
 	}
 	if runtime.GOOS == "windows" {
 		options.RawMessageHandler = w.caption
+		options.Windows.WndProcInterceptor = resizeFrame
 	}
 	return options
 }
