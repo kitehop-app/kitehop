@@ -83,6 +83,10 @@ func checkOptIn(t *testing.T) {
 }
 
 func TestClipboardBroadcastNewestNoForward(t *testing.T) {
+	synctest.Test(t, checkBroadcast)
+}
+
+func checkBroadcast(t *testing.T) {
 	var a, b, c Exchange
 	l, r, d := openLease(t, &a), openLease(t, &b), openLease(t, &c)
 	pair := func(x, y *Exchange) (*Endpoint, *Endpoint) {
@@ -118,6 +122,9 @@ func TestClipboardBroadcastNewestNoForward(t *testing.T) {
 	}
 	l.copyText(t, "next")
 	delayed = ab.Next()
+	// Independent clocks can tie within one system tick. Make this copy
+	// strictly newer than the delayed packet on the virtual clock.
+	time.Sleep(time.Millisecond)
 	r.copyText(t, "local")
 	ba.Receive(delayed)
 	if r.Take() != nil {
@@ -132,6 +139,32 @@ func TestClipboardBroadcastNewestNoForward(t *testing.T) {
 	ba.Close()
 	if r.Take() != nil {
 		t.Fatal("retired route delivered")
+	}
+}
+
+func TestClipboardEqualSequenceUsesEventOrder(t *testing.T) {
+	values := [...]string{"", "lower", "higher"}
+	for _, order := range [][2]uint64{{1, 2}, {2, 1}} {
+		var x Exchange
+		l := openLease(t, &x)
+		e := x.Attach(t.Context())
+		e.Receive(&pb.Clipboard{Kind: pb.Clipboard_ENABLE, Sequence: 1})
+		target := e.Next().Sequence
+		receive := func(id uint64) {
+			e.Receive(&pb.Clipboard{Kind: pb.Clipboard_COPY_TEXT, Target: target, Sequence: 42, Event: id, Data: []byte(values[id])})
+		}
+		for _, id := range order {
+			receive(id)
+		}
+		if got := l.Take(); got == nil || string(got.Data) != "higher" || l.Take() != nil {
+			t.Fatalf("equal sequence did not favor the larger event in order %v", order)
+		}
+		for _, id := range order {
+			receive(id)
+			if l.Take() != nil || e.Next() != nil {
+				t.Fatalf("replayed or echoed event %d after delivery", id)
+			}
+		}
 	}
 }
 

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"image"
 	"image/png"
+	"io"
 	"io/fs"
 	"net"
 	"net/http"
@@ -212,7 +213,18 @@ func TestClipboardAcrossChats(t *testing.T) {
 			if err != nil || !d.Type().IsRegular() {
 				return err
 			}
-			data, err := os.ReadFile(path)
+			// Windows locks the first byte of an empty home.lock. Check
+			// the open handle, since directory entries can have stale sizes.
+			f, err := os.Open(path)
+			if err != nil {
+				return err
+			}
+			defer f.Close()
+			info, err := f.Stat()
+			if err != nil || info.Size() == 0 {
+				return err
+			}
+			data, err := io.ReadAll(f)
 			if bytes.Contains(data, text) || bytes.Contains(data, img.Bytes()) {
 				t.Fatal("clipboard content on disk")
 			}
