@@ -10,6 +10,7 @@ type Props = {
   image:HTMLImageElement
   windows:Rect[]
   zh:boolean
+  canAttach:boolean
   onCancel:()=>void
   onFinish:(action:Output,render:()=>Promise<Blob>)=>Promise<void>
 }
@@ -42,7 +43,7 @@ export function Editor(props:Props) {
   return <Session key={frame.key} {...props}/>
 }
 
-function Session({image,windows,zh,onCancel,onFinish}:Props) {
+function Session({image,windows,zh,canAttach,onCancel,onFinish}:Props) {
   const root = useRef<HTMLDivElement>(null)
   const base = useRef<HTMLCanvasElement>(null)
   const ink = useRef<HTMLCanvasElement>(null)
@@ -417,7 +418,7 @@ function Session({image,windows,zh,onCancel,onFinish}:Props) {
         {zh?'无法显示截图。':'Couldn’t display the screenshot.'}
         <CommandButton name="cancel" label zh={zh} run={cancel}/>
       </div> : !crop ? <div className="shot-bar shot-hint">
-        <span>{zh?'点选窗口，或拖动截取区域':'Click a window or drag to select an area'}</span>
+        <span>{zh?'点选窗口，或拖动框选':'Click a window or drag to select'}</span>
         <CommandButton name="screen" label zh={zh} run={()=>choose(screen)}/>
         <CommandButton name="cancel" zh={zh} run={cancel}/>
       </div> : <div className="shot-bar" role="toolbar" aria-label={zh?'标注和导出':'Annotate and export'}
@@ -442,11 +443,17 @@ function Session({image,windows,zh,onCancel,onFinish}:Props) {
           <CommandButton zh={zh} name="dock" run={()=>setPinned((toolbar.current?.offsetTop ?? 0) < view.height/2 ? 'bottom':'top')}/>
         </div>
         <div className="shot-group shot-actions">
-          {(['copy','save','attach'] as const).map(k=>
+          {(['copy','save','attach'] as const).filter(k=>k!=='attach'||canAttach).map(k=>
             <CommandButton key={k} name={k} label zh={zh} disabled={pending} run={()=>void finish(k)}/>)}
           <CommandButton zh={zh} name="cancel" run={cancel}/>
         </div>
       </div>}
+      {crop&&!unavailable&&!pending&&!text&&geometric(tool)&&
+        <span className="shot-tip">{choice
+          ? choice.kind==='line'||choice.kind==='arrow'
+            ? zh?'拖动线身移动 · 拖动端点调整方向和长度':'Drag to move · Drag an endpoint to adjust length and direction'
+            : zh?'拖动边缘移动 · 拖动圆点缩放 · 拖动旋转柄旋转':'Drag an edge to move · Drag a handle to resize or rotate'
+          : zh?'拖动画图，点选轮廓可再次调整':'Drag to draw · Click an outline to edit'}</span>}
     </div>}
   </div>
 }

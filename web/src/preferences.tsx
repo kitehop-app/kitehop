@@ -1,5 +1,7 @@
-import {useEffect,useId,useState} from 'react'
-import {appLock,setPreference, type Preferences, type Status} from './api'
+import {useEffect,useId,useState,useSyncExternalStore} from 'react'
+import {localSwitch} from './clipboard'
+import {shortcutLabel} from './capture/shortcut'
+import {appLock,get,action,canCapture,hasCaptureKey,setPreference, type Preferences, type Status} from './api'
 import {Icon} from './art'
 import {Relay,SettingSwitch} from './relay'
 import {describe, useT} from './language'
@@ -60,6 +62,7 @@ export function Settings({open,status,systemZh,back}: {open:boolean,status?:Stat
     <header className="top"><button className="icon" onClick={back} title={t('Back','返回')}><Icon name="previous"/></button>
       <h1>{t('Settings','设置')}</h1></header>
     <div className="settings-scroll"><div className="settings-inner">
+      {canCapture()&&<ScreenshotSettings/>}
       {document.documentElement.classList.contains('mac')&&<MacAppLock/>}
       {!prefs ? <p>{t('Update and restart KiteHop to change these settings.','请更新并重启 KiteHop 以修改设置。')}</p> :
         (['language','preview'] as const).map(field=><section key={field}>
@@ -88,6 +91,38 @@ export function Settings({open,status,systemZh,back}: {open:boolean,status?:Stat
       <details className="licenses"><summary>KaTeX · MIT</summary><pre>{mathLicense}</pre></details>
     </div></div>
   </section>
+}
+
+const captureKey=localSwitch({get,action},'capture-key')
+function ScreenshotSettings() {
+  const t=useT()
+  const hint=useId()
+  const shortcut=shortcutLabel(document.documentElement.classList.contains('mac'))
+  return <section className="screen-settings">
+    <h2><Icon name="scissors" size={18}/>{t('Screenshot','截图')} <kbd>{shortcut}</kbd></h2>
+    {hasCaptureKey()&&<ShortcutSwitch hint={hint}/>}
+    <p id={hint}>{t('Click a window or drag to select an area. Add it to a message to review before sending.',
+      '点选窗口或拖动框选。选「添加到消息」后，确认再发送。')}</p>
+  </section>
+}
+
+function ShortcutSwitch({hint}:{hint:string}){
+  const t=useT()
+  const {setting,saving,error}=useSyncExternalStore(captureKey.subscribe,captureKey.read)
+  return <>
+    {setting?.available===false?<p>{t('Only the in-app shortcut is available.','仅支持窗口内快捷键。')}</p>:
+      setting?<SettingSwitch label={t('Global screenshot shortcut','全局截图快捷键')}
+      enabled={setting.enabled} change={captureKey.change} busy={!!saving} hint={hint}/>:
+      !error&&<p role="status">{t('Loading…','加载中…')}</p>}
+    {error==='load'&&<p role="alert">{t('Couldn’t load shortcut settings. Retrying…','未能读取快捷键设置，正在重试…')}</p>}
+    {error==='save'&&<p role="alert">{t('Couldn’t confirm the change. Check the switch and try again.','未能确认更改，请检查开关状态后重试。')}</p>}
+    {setting?.available&&(
+      setting?.problem&&!setting.enabled?<p role="alert">{t('Shortcut disabled. Restart KiteHop to release the key for other apps.', '快捷键已关闭。请重启 KiteHop，让其他应用使用这个组合键。')}</p>:
+      setting?.problem?<p role="alert">{t('This shortcut is unavailable. Check for conflicts, then switch it off and on to retry.',
+        '系统快捷键不可用。请检查是否被其他应用占用，再关闭并重新开启。')}</p>:
+      setting&&<p>{setting.enabled?t('Works in other apps while KiteHop is running in the tray.','KiteHop 在托盘运行时，也可以在其他应用中使用。'):
+        t('Only works in the KiteHop window.','现在仅在 KiteHop 窗口内生效。')}</p>)}
+  </>
 }
 
 function MacAppLock() {

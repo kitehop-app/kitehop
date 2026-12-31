@@ -53,9 +53,13 @@ func (h shotHost) requestAccess(ctx context.Context, prompt func() bool, guide f
 }
 
 func (w *shell) screenBridge(v *view) *browser.CaptureBridge {
-	return w.captureBridge(v, func() shotHost { return w.shotHost(v) }, capture.RequestPermission, func(win application.Window) bool {
+	bridge := w.captureBridge(v, func() shotHost { return w.shotHost(v) }, capture.RequestPermission, func(win application.Window) bool {
 		return screenguide.Open(win.NativeWindow(), zh.Load())
 	})
+	if w.key != nil {
+		bridge.Key = w.key
+	}
+	return bridge
 }
 
 func (w *shell) captureBridge(v *view, host func() shotHost, prompt func() bool, open func(application.Window) bool) *browser.CaptureBridge {

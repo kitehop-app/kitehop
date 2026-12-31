@@ -124,7 +124,7 @@ func run(assets string, smoke bool) error {
 		}
 	}
 
-	w := &shell{dir: dir, assets: root.FS(), requests: make(chan struct{}, 1), lock: applock.Open(dir)}
+	w := &shell{dir: dir, assets: root.FS(), requests: make(chan revealRequest, 1), activations: make(chan struct{}, 1), lock: applock.Open(dir)}
 	if smoke {
 		w.smoke = make(chan opened, 1)
 	}
@@ -151,6 +151,7 @@ func run(assets string, smoke bool) error {
 	}
 	start := sync.OnceFunc(func() {
 		if !smoke {
+			w.startCaptureKey() // publish capabilities before the window loop starts
 			transport := browser.LocalTransport(dir)
 			context.AfterFunc(ctx, transport.CloseIdleConnections)
 			w.clipboard = clipboard.New(ctx, dir, transport, boardFactory)

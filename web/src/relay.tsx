@@ -1,10 +1,10 @@
 import {useId,useSyncExternalStore} from 'react'
 import {action,get} from './api'
-import {clipboardSetting} from './clipboard'
+import {localSwitch} from './clipboard'
 import {useT} from './language'
 import './relay.css'
 
-const relay=clipboardSetting({get,action})
+const relay=localSwitch({get,action},'clipboard')
 
 interface SettingSwitchProps {
   label:string

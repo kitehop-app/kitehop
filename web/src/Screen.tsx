@@ -1,6 +1,7 @@
 import {Component,useId,useContext,useLayoutEffect,useRef,useState,type ReactNode} from 'react'
 import {createPortal} from 'react-dom'
-import {canCapture,screenRequest} from './api'
+import {captureTrigger,isCaptureKey,shortcutLabel,readyForShortcuts} from './capture/shortcut'
+import {canCapture,hasCaptureKey,screenRequest} from './api'
 import {Icon} from './art'
 import {Language,useT} from './language'
 import type {Rect} from './capture/model'
@@ -21,6 +22,56 @@ class EditorBoundary extends Component<{children:ReactNode,failed:()=>void}> {
 
 type Mode='exclude'|'include'
 
+export const isMac=()=>document.documentElement.classList.contains('mac')
+
+// Keep copy and save available outside a writable conversation. Only a
+// live composer may receive an attachment, never a hidden or future chat.
+export function CaptureShortcuts({active}:{active:boolean}) {
+  const [standalone,open]=useState(false)
+  useLayoutEffect(()=>{
+    // A feed failure should stop new triggers without discarding an
+    // independent editor that is already open.
+    if(!active||!canCapture())return
+    const lifetime=new AbortController()
+    const trigger=captureTrigger(()=>{
+      if(document.querySelector('dialog[open]'))return
+      const button=document.querySelector<HTMLButtonElement>('button.screenshot')
+      if(button&&!button.disabled&&!button.closest('[inert]'))button.click()
+      else open(true)
+    })
+    const key=(event:KeyboardEvent)=>{
+      if(!isCaptureKey(event,isMac()))return
+      event.preventDefault()
+      if(!event.repeat)trigger(Date.now())
+    }
+    const wake=async()=>{
+      // A notification is only a wakeup. Ask this native window for the
+      // single-use event, including when reopening from the tray.
+      const request=new AbortController()
+      const abort=()=>request.abort()
+      lifetime.signal.addEventListener('abort',abort,{once:true})
+      const timer=setTimeout(abort,3000)
+      try {
+        const {signal}=request
+        const reply=await (await screenRequest('shortcut',signal)).json()
+        if(!signal.aborted)trigger(reply.at)
+      } catch { /* A closing or locked window discards the request. */ }
+      finally {
+        clearTimeout(timer)
+        lifetime.signal.removeEventListener('abort',abort)
+      }
+    }
+    document.addEventListener('keydown',key,{signal:lifetime.signal})
+    if(hasCaptureKey()){
+      window.addEventListener('kitehop:capture',wake,{signal:lifetime.signal})
+      readyForShortcuts(lifetime.signal)
+      void wake()
+    }
+    return ()=>lifetime.abort()
+  },[active])
+  return standalone&&createPortal(<Session mode="exclude" close={()=>open(false)}/>,document.body)
+}
+
 export function Screen({attach,disabled}:{attach:(image:File)=>void,disabled:boolean}){
   const [mode,start]=useState<Mode>()
   const [menu,show]=useState<'first'|'last'>()
@@ -29,6 +80,7 @@ export function Screen({attach,disabled}:{attach:(image:File)=>void,disabled:boo
   const popup=useRef<HTMLDivElement>(null)
   const menuID=useId()
   const t=useT()
+  const shortcut=shortcutLabel(isMac())
   const label=t('Screenshot options','截图选项')
   useLayoutEffect(()=>{
     if(!menu)return
@@ -65,7 +117,8 @@ export function Screen({attach,disabled}:{attach:(image:File)=>void,disabled:boo
         arrow.current?.focus({preventScroll:true})
       }
     }}>
-      <button type="button" className="icon screenshot" disabled={disabled} onClick={()=>choose('exclude')} title={t('Take a screenshot','截图')}>
+      <button type="button" className="icon screenshot" disabled={disabled} onClick={()=>choose('exclude')} aria-label={t('Take a screenshot','截图')} aria-keyshortcuts={isMac()?'Meta+Shift+X':'Control+Shift+X'}
+        title={t('Take a screenshot','截图')+' · '+shortcut}>
         <Icon name="scissors" size={21}/>
       </button>
       <button ref={arrow} type="button" className="icon screenshot-options" title={label} aria-haspopup="menu"
@@ -87,7 +140,7 @@ export function Screen({attach,disabled}:{attach:(image:File)=>void,disabled:boo
           if(target instanceof HTMLButtonElement)target.focus()
         }}>
         <button type="button" role="menuitem" tabIndex={-1} onClick={()=>choose('exclude')}>
-          <Icon name="scissors" size={17}/>{t('Exclude KiteHop','不包含 KiteHop')}<small>{t('Default','默认')}</small>
+          <Icon name="scissors" size={17}/>{t('Exclude KiteHop','不包含 KiteHop')}<kbd>{shortcut}</kbd>
         </button>
         <button type="button" role="menuitem" tabIndex={-1} onClick={()=>choose('include')}>
           <Icon name="panel" size={17}/>{t('Include KiteHop this time','本次包含 KiteHop')}
@@ -111,7 +164,7 @@ function rectangles(header:string|null,image:HTMLImageElement){
   return rects
 }
 
-function Session({mode,attach,close}:{mode:Mode,attach:(image:File)=>void,close:()=>void}){
+function Session({mode,attach,close}:{mode:Mode,attach?:(image:File)=>void,close:()=>void}){
   const ref=useRef<HTMLDialogElement>(null)
   const stage=useRef<HTMLDivElement>(null)
   const errorBox=useRef<HTMLDivElement>(null)
@@ -276,6 +329,7 @@ function Session({mode,attach,close}:{mode:Mode,attach:(image:File)=>void,close:
       const blob=await png()
       if(signal.aborted)return
       if(action==='attach'){
+        if(!attach)throw Error('capture_unavailable')
         const timestamp=new Date().toISOString().slice(0,19).replace(/:/g,'-')
         ref.current?.close()
         attach(new File([blob],'KiteHop-'+timestamp+'.png',{type:'image/png'}))
@@ -323,16 +377,20 @@ function Session({mode,attach,close}:{mode:Mode,attach:(image:File)=>void,close:
     problem==='capture_expired'?t('Screenshot session ended. Try again.','截图已结束，请重试。'):
     t('Unable to capture this screen.','暂时无法截取当前屏幕。')
   const error=<div ref={errorBox} className="screen-wait" tabIndex={-1}>
-    <Icon name="capture" size={32}/>
+    <div className="permission-icon"><Icon name="capture" size={23}/></div>
     <span role="alert">{note}</span>
-    <button type="button" className="button" onClick={close}>{t('Cancel','取消')}</button>
+    <footer>
+      <button type="button" className="button" onClick={close}>{t('Close','关闭')}</button>
+      {problem!=='capture_fullscreen'&&problem!=='capture_size'&&<button type="button" className="button primary"
+        onClick={()=>{fail('');retry(n=>n+1)}}>{t('Try again','重新截图')}</button>}
+    </footer>
   </div>
   const staging=!frame&&!problem
   useLayoutEffect(()=>{
     if(staging)stage.current?.focus({preventScroll:true})
     else errorBox.current?.focus({preventScroll:true})
   },[staging,problem])
-  return <dialog ref={ref} className={permissionPage?'screen-permission':'screen-session'+(staging?' staging':'')} aria-label={t('Screenshot','截图')}
+  return <dialog ref={ref} className={permissionPage?'screen-permission':problem?'screen-failure':'screen-session'+(staging?' staging':'')} aria-label={t('Screenshot','截图')}
     aria-busy={staging} onCancel={e=>{e.preventDefault();close()}}
     onKeyDown={e=>{
       if(staging && e.key==='Escape' && !e.nativeEvent.isComposing){
@@ -342,7 +400,7 @@ function Session({mode,attach,close}:{mode:Mode,attach:(image:File)=>void,close:
       }
     }}>
     {frame?<EditorBoundary failed={()=>{frame.dispose();set(undefined);fail('capture_unavailable')}}>
-      <frame.Editor image={frame.image} windows={frame.windows} zh={zh} onCancel={close} onFinish={finish}/>
+      <frame.Editor image={frame.image} windows={frame.windows} zh={zh} canAttach={!!attach} onCancel={close} onFinish={finish}/>
     </EditorBoundary>:permissionPage?guide:problem?error:<div ref={stage} tabIndex={-1} className="shot-stage"/>}
   </dialog>
 }

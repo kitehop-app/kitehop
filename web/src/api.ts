@@ -94,6 +94,7 @@ export async function login(signal: AbortSignal) {
   if (signal.aborted || typeof data.key !== 'string' || !data.key) throw Error('session')
   // Cookies are shared across ports. Keep the second credential scoped
   // to this tab and origin, including when the user refreshes the page.
+  sessionStorage.setItem("kitehop.captureKey",data.captureKey===true?"1":"0")
   sessionStorage.setItem("kitehop.capture",data.capture===true?"1":"0")
   key = data.key
   sessionStorage.setItem(sessionKey, key)
@@ -421,7 +422,9 @@ export async function appLock(signal:AbortSignal, enabled?:boolean):Promise<bool
 export function canCapture(){return sessionStorage.getItem('kitehop.capture')==='1'}
 
 // Native operations are window-bound and never reach a peer or chat route.
-export async function screenRequest(verb:''|'with-app'|'present'|'permission'|'dismiss'|'save'|'close',signal:AbortSignal,token='',image?:Blob){
+export function hasCaptureKey(){return canCapture()&&sessionStorage.getItem('kitehop.captureKey')==='1'}
+
+export async function screenRequest(verb:''|'shortcut'|'with-app'|'present'|'permission'|'dismiss'|'save'|'close',signal:AbortSignal,token='',image?:Blob){
   const response=await fetch('/api/capture'+(verb?'/'+verb:''),{
     method:'POST',signal,cache:'no-store',redirect:'error',credentials:'same-origin',
     headers:{'X-KiteHop':key,'Content-Type':image?'image/png':'application/json',

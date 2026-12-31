@@ -127,3 +127,16 @@
 .kh-shot .shot-transform [data-handle=rotate][data-inset]::before { top:auto; bottom:100% }
 .kh-shot .shot-transform svg { width:16px; height:16px; pointer-events:none }
 .kh-shot .shot-surface.editing, .kh-shot .editing .shot-transform [data-handle] { cursor:grabbing }
+
+.kh-shot .shot-hint { border-radius:18px; padding:7px 8px 7px 19px; column-gap:10px }
+.kh-shot .shot-hint button[data-command=screen] { background:#ffffff12 }
+.kh-shot .shot-hint button[data-command=screen]:hover { background:#ffffff24 }
+.kh-shot .shot-bar kbd {
+  padding:2px 5px; border-radius:5px; border:1px solid #ffffff35; color:#d1d1d1;
+  font:550 11px/1.25 system-ui,sans-serif; background:#ffffff0a
+}
+.kh-shot .shot-tip { color:#f5f5f5; border-radius:9px; padding:6px 11px; font-size:12px; background:#191919ec; pointer-events:none }
+.kh-shot .shot-group [data-command=cancel] kbd { display:none }
+@media(max-width:1120px) { .kh-shot .shot-group kbd { display:none } }
+@media(max-width:490px) { .kh-shot .shot-bar kbd { display:none } }
+@media(max-height:380px) { .kh-shot .shot-tip { display:none } }

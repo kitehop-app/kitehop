@@ -10,10 +10,9 @@ function checked(data:unknown):Setting {
   return {available:value.available,enabled:value.enabled,problem:value.problem}
 }
 
-// The shortcut and Settings share one installation-wide preference. Only
-// observe its status while a control is mounted. An explicit save survives
-// navigation, and no delayed read can change the result of a newer save.
-export function clipboardSetting(api:{get:typeof get, action:typeof action}) {
+// A local preference can finish saving while the user is on another page.
+// Re-read it on return without allowing an older response to win.
+export function localSwitch(api:{get:typeof get, action:typeof action}, path:'clipboard'|'capture-key') {
   const listeners=new Set<()=>void>()
   let snapshot:Snapshot={}
   let timer:ReturnType<typeof setTimeout>
@@ -33,7 +32,7 @@ export function clipboardSetting(api:{get:typeof get, action:typeof action}) {
     const owner=reading=new AbortController()
     const timeout=setTimeout(()=>owner.abort(),8000)
     try {
-      const setting=checked(await api.get('clipboard',owner.signal))
+      const setting=checked(await api.get(path,owner.signal))
       if(owner.signal.aborted)throw Error('timeout')
       if(reading===owner)publish({setting,error:snapshot.error==='save'?'save':undefined})
     } catch {
@@ -42,7 +41,7 @@ export function clipboardSetting(api:{get:typeof get, action:typeof action}) {
       clearTimeout(timeout)
       if(reading===owner){
         reading=undefined
-        if(listeners.size&&snapshot.setting?.available!==false)timer=setTimeout(refresh,3000)
+        if(listeners.size&&snapshot.setting?.available!==false&&(path==='clipboard'||!snapshot.setting))timer=setTimeout(refresh,3000)
       }
     }
   }
@@ -53,7 +52,7 @@ export function clipboardSetting(api:{get:typeof get, action:typeof action}) {
     const save=new AbortController()
     const timeout=setTimeout(()=>save.abort(),8000)
     try {
-      const result=checked(await api.action('clipboard',save.signal,{enabled}))
+      const result=checked(await api.action(path,save.signal,{enabled}))
       if(!result.available||result.enabled!==enabled)throw Error('service')
       publish({setting:result})
     } catch {

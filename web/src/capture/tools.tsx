@@ -39,12 +39,14 @@ type ButtonProps = {
 
 export function CommandButton({name,zh,active,disabled,label,run}:ButtonProps) {
   const title = commands[name][zh ? 0 : 1]
-  return <button type="button" data-command={name} title={title} aria-label={title}
+  const key=name==='cancel'?'Esc':name==='screen'?'F':name==='copy'?'↵':undefined
+  return <button type="button" data-command={name} title={key?title+' · '+key:title} aria-label={title}
     aria-pressed={active} disabled={disabled} onClick={run}>
     <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor"
       strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       <path d={commands[name][2]}/>
     </svg>
     {label && <span>{title}</span>}
+    {key&&<kbd aria-hidden="true">{key}</kbd>}
   </button>
 }

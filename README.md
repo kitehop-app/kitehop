@@ -65,6 +65,8 @@ On mobile, relay only runs while KiteHop is active in the foreground. The system
 
 ## Take a screenshot
 
+Press **⌘⇧X** on Mac or **Ctrl+Shift+X** on Windows to take a screenshot. The global shortcut is on by default while KiteHop is running. Turn it off in **Settings → Screenshot** to use it only in the app. If KiteHop is locked, unlock it and press the shortcut again.
+
 In the desktop app, click the **scissors** beside the message box to take a screenshot without KiteHop. To keep the app in the picture, click the arrow next to the scissors and choose **Include KiteHop this time**. Click a detected window or drag to select an area. Drag a rectangle or ellipse by its outline with the matching tool to move it. Click the outline to show resize handles and a rotation handle. Drag a line or arrow by its stroke or adjust either endpoint. Hold Shift while resizing a corner to keep proportions, or while rotating for 15° steps. Copy, save or choose **Add to message**. Check the chat and click **Send** when ready. Press Escape to cancel.
 
 On macOS, click **Open System Settings** when prompted. Turn on KiteHop under **Screen & System Audio Recording**, then return to KiteHop and click **Continue screenshot**. If macOS asks you to quit and reopen the app, start a new screenshot after reopening. Exit full screen first on macOS and Linux. Window detection depends on the desktop environment. Wayland requires a compatible compositor and `grim` and only offers area selection.
@@ -146,6 +148,8 @@ KiteHop 用来在你自己的多台设备之间互传文件、文字和图片。
 **所有已开启接力且直接连接的设备都会立即同步新复制的内容**，包括密码和验证码，不受当前聊天限制。KiteHop 不保存剪贴板历史，开启或重连时不补发之前的内容。系统或其他剪贴板工具可能另有历史记录。接力支持最多 1 MiB 的文字或 4 MiB 的 PNG 图片。Wayland 下能否在后台接力取决于桌面环境。
 
 ## 截图和标注
+
+在 Mac 上按 **⌘⇧X**，在 Windows 上按 **Ctrl+Shift+X** 即可截图。KiteHop 运行时默认在全局生效。关闭「设置 → 截图 → 全局截图快捷键」后，只在应用内生效。应用已锁定时，先解锁，再按一次快捷键。
 
 点桌面应用输入框旁的**剪刀**，默认截图不包含 KiteHop。想把应用一起截进去，点剪刀旁的箭头，选择**本次包含 KiteHop**。单击识别出的窗口，或拖动框选区域。选择对应的绘图工具，拖动矩形或椭圆的边缘即可移动，点击边缘会显示缩放点和旋转柄。直线和箭头可以拖动线身或调整端点。按住 Shift 拖角点可等比缩放，按住 Shift 旋转时每次转 15°。编辑后可以复制、另存或**添加到消息**。确认当前聊天后再点**发送**。按 Esc 取消。
 

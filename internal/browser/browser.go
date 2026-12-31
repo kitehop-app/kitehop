@@ -45,6 +45,9 @@ type Server struct {
 	appLock      *AppLock
 	capture      *CaptureBridge
 	shot         *captureSession
+	lastKey      time.Time
+	pendingKey   time.Time
+	pendingEpoch uint64
 }
 
 // Ready reports whether this window has authenticated and read device status.
@@ -201,7 +204,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	s.mu.Unlock()
 	http.SetCookie(w, &http.Cookie{Name: s.cookie, Value: session, Path: "/api/", HttpOnly: true, SameSite: http.SameSiteStrictMode, MaxAge: int(lifetime / time.Second)})
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]any{"key": key, "capture": s.capture != nil})
+	json.NewEncoder(w).Encode(map[string]any{"key": key, "capture": s.capture != nil, "captureKey": s.capture != nil && s.capture.Key != nil})
 }
 
 func (s *Server) authorized(r *http.Request) bool {

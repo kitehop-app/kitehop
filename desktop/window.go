@@ -36,24 +36,44 @@ func (v *view) close() {
 	})
 }
 
-type shell struct {
-	lock       *applock.Preference
-	clipboard  *clipboard.Controller
-	app        *application.App
-	dir        string
-	assets     fs.FS
-	current    atomic.Pointer[view]
-	shotWorker sync.Mutex
-	opened     atomic.Uint64
-	requests   chan struct{}
-	smoke      chan opened
+type revealRequest struct {
+	at    time.Time // zero for ordinary window activation
+	owner *view
+	epoch uint64
 }
 
+type shell struct {
+	key         *captureKey
+	lock        *applock.Preference
+	clipboard   *clipboard.Controller
+	app         *application.App
+	dir         string
+	assets      fs.FS
+	current     atomic.Pointer[view]
+	shotWorker  sync.Mutex
+	opened      atomic.Uint64
+	activations chan struct{}
+	requests    chan revealRequest
+	requestMu   sync.Mutex
+	smoke       chan opened
+}
+
+// Coalesce ordinary activations independently from owner-bound shortcuts.
 func (w *shell) show() {
 	select {
-	case w.requests <- struct{}{}:
+	case w.activations <- struct{}{}:
 	default:
 	}
+}
+
+func (w *shell) request(r revealRequest) {
+	w.requestMu.Lock()
+	defer w.requestMu.Unlock()
+	select {
+	case <-w.requests: // keep the most recent gesture
+	default:
+	}
+	w.requests <- r
 }
 
 func (w *shell) close(v *view) {
@@ -122,11 +142,17 @@ func (w *shell) run(ctx context.Context) {
 					w.close(v)
 				}
 			}
-		case <-w.requests:
-			if err := w.reveal(ctx); err != nil && ctx.Err() == nil {
-				w.app.Dialog.Error().SetMessage(tr("Could not open KiteHop.", "无法打开 KiteHop。")).Show()
-			}
+		case <-w.activations:
+			w.open(ctx, revealRequest{})
+		case req := <-w.requests:
+			w.open(ctx, req)
 		}
+	}
+}
+
+func (w *shell) open(ctx context.Context, req revealRequest) {
+	if err := w.reveal(ctx, req); err != nil && ctx.Err() == nil {
+		w.app.Dialog.Error().SetMessage(tr("Could not open KiteHop.", "无法打开 KiteHop。")).Show()
 	}
 }
 
@@ -153,28 +179,41 @@ func onMain(ctx context.Context, fn func()) error {
 
 // Tray clicks, reopen events and global shortcuts are serialized off the
 // main thread. A close hook runs before the native registry drops the ID.
-func (w *shell) reveal(ctx context.Context) error {
+func (w *shell) reveal(ctx context.Context, req revealRequest) error {
 	wait, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
 	for {
 		if err := wait.Err(); err != nil {
 			return err
 		}
+		if req.owner != nil && req.owner != w.current.Load() {
+			return nil
+		}
 		win, ok := w.app.Window.GetByName(mainWindow)
 		if !ok {
 			if old := w.current.Load(); old != nil {
 				w.close(old)
+			}
+			if req.owner != nil {
+				return nil
 			}
 			break
 		}
 		if v := w.current.Load(); v != nil {
 			if err := onMain(wait, func() {
 				if w.current.Load() == v {
+					capture := !req.at.IsZero() && req.epoch == v.lock.Epoch() && !v.lock.Locked()
+					if capture && !v.server.RequestScreenshot(req.at) {
+						return
+					}
 					if win.IsMinimised() {
 						win.UnMinimise()
 					}
 					win.Show()
 					win.Focus()
+					if capture {
+						win.ExecJS("window.dispatchEvent(new Event('kitehop:capture'))")
+					}
 				}
 			}); err != nil {
 				return err
@@ -212,6 +251,11 @@ func (w *shell) reveal(ctx context.Context) error {
 		return err
 	}
 	v.server = s
+	// A newly created page consumes the pending key after login. Never
+	// queue a screenshot to be taken later, after unlocking the app.
+	if !req.at.IsZero() && !v.lock.Locked() {
+		s.RequestScreenshot(req.at)
+	}
 	// Creation and OnShutdown both run on the native main thread.
 	var win application.Window
 	if err := onMain(ctx, func() {

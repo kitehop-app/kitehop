@@ -225,7 +225,7 @@ func TestQuitBeforeCreation(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	w := new(shell)
-	if w.reveal(ctx) != context.Canceled || w.current.Load() != nil {
+	if w.reveal(ctx, revealRequest{}) != context.Canceled || w.current.Load() != nil {
 		t.Fatal("window opened during shutdown")
 	}
 	if err := onMain(ctx, func() { t.Fatal("invoked after shutdown") }); err != context.Canceled {

@@ -10,6 +10,7 @@ import type {Search} from './formats'
 import {useAPI,useLive, useLifetime} from './live'
 import {Modal, Pair, type Mode, type PairResult} from './dialog'
 import {RestoreDialog,RestoreLinks} from './restore'
+import {CaptureShortcuts} from './Screen'
 import {Composer, History} from './messages'
 import {StorageNotice} from './files'
 import {Icon, Logo, Illustration} from './art'
@@ -285,6 +286,7 @@ function App({systemZh,setLanguage}:{systemZh:boolean,setLanguage:(value:Prefere
   const joining=chats.current&&!chats.current.primary&&!s?.grouped
   const actionLabel = pending?t('Resume pairing','继续配对'):s?.removed?t('Re-pair this computer','重新配对这台电脑'):addLabel
   return <div className={'app'+(chats.current?' has-chats':'')+(drawer?' drawer-open':'')}>
+    <CaptureShortcuts active={!!s&&!error}/>
     {drawer && <button className="scrim" aria-label={t('Close menu','收起菜单')} onClick={()=>setDrawer(false)}/>}
     <aside>
       <div className="brand" aria-label="KiteHop"><Logo/></div>

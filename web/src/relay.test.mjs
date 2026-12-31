@@ -2,12 +2,12 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {setImmediate as drain} from 'node:timers/promises'
 import {get,action} from './api.ts'
-import {clipboardSetting} from './clipboard.ts'
+import {localSwitch} from './clipboard.ts'
 
 const off={enabled:false,available:true,problem:false}
 const on={...off,enabled:true}
-function fixture(t){
-  const relay=clipboardSetting({get,action})
+function fixture(t,path='clipboard'){
+  const relay=localSwitch({get,action},path)
   const requests=[]
   const old=Object.getOwnPropertyDescriptor(navigator,'clipboard')
   let accessed=false
@@ -26,7 +26,7 @@ function fixture(t){
     if(old)Object.defineProperty(navigator,'clipboard',old)
     else delete navigator.clipboard
     assert.equal(accessed,false)
-    for(const r of requests)assert.equal(r.url,'/api/clipboard')
+    for(const r of requests)assert.equal(r.url,'/api/'+path)
   })
   return {relay,requests,watch}
 }
@@ -142,4 +142,63 @@ test('older webviews can load and save without AbortSignal helpers',async t=>{
   requests[1].reply(on)
   await save
   assert.deepEqual(relay.read().setting,on)
+})
+
+test('changing the screenshot shortcut never writes the relay setting',async t=>{
+  const {relay,requests,watch}=fixture(t,'capture-key')
+  const leave=watch()
+  requests[0].reply({...on,problem:true})
+  await drain()
+  assert.equal(relay.read().setting.problem,true)
+  const disabling=relay.change(false)
+  assert.equal(requests[1].method,'POST')
+  assert.deepEqual(JSON.parse(requests[1].body),{enabled:false})
+  leave()
+  watch()
+  assert.equal(requests.length,2)
+  requests[1].reply(off)
+  await disabling
+  requests[2].reply(off)
+  await drain()
+  assert.deepEqual(relay.read().setting,off)
+})
+
+test('a failed shortcut save reloads the effective state and permits another change',async t=>{
+  const {relay,requests,watch}=fixture(t,'capture-key')
+  const leave=watch()
+  requests[0].reply(on)
+  await drain()
+  const change=relay.change(false)
+  requests[1].reply({},503)
+  await change
+  requests[2].reply(on)
+  await drain()
+  assert.equal(relay.read().error,'save')
+  assert.deepEqual(relay.read().setting,on)
+  assert.ok(!relay.read().saving)
+  const retry=relay.change(false)
+  requests[3].reply(off)
+  await retry
+  requests[4].reply(off)
+  await drain()
+  assert.deepEqual(relay.read().setting,off)
+  assert.equal(relay.read().error,undefined)
+  leave()
+  watch()
+  requests[5].reply(off)
+  await drain()
+  assert.deepEqual(relay.read().setting,off)
+})
+
+test('an unsuccessful read after a failed shortcut save offers no stale switch',async t=>{
+  const {relay,requests,watch}=fixture(t,'capture-key')
+  watch()
+  requests[0].reply(on)
+  await drain()
+  const change=relay.change(false)
+  requests[1].reply({},503)
+  await change
+  requests[2].reply({},503)
+  await drain()
+  assert.deepEqual(relay.read(),{error:'load'})
 })

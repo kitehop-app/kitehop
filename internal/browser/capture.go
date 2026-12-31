@@ -20,6 +20,11 @@ import (
 // CaptureBridge is available only in a native window. Raw images are not
 // routed to the device API, staged as files, or retained for later downloads.
 type CaptureBridge struct {
+	Key interface {
+		Status() (enabled, problem bool)
+		Active() bool
+		Set(bool) error
+	}
 	Take         func(ctx context.Context, includeApp bool) (*CapturedImage, error)
 	Permission   func(context.Context) (bool, error)
 	DismissGuide func()
@@ -58,6 +63,69 @@ type captureSession struct {
 	done    chan struct{}
 }
 
+// RequestScreenshot is called only by the native accelerator. A notification
+// wakes the page, but cannot mint or replay a key press. Also covers a new
+// window that has not authenticated yet. Nothing here reads the display.
+func (s *Server) RequestScreenshot(at time.Time) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	epoch := s.lockEpoch()
+	if !s.canUseKey(at) || at.Sub(s.lastKey) < 500*time.Millisecond {
+		return false
+	}
+	s.lastKey, s.pendingKey, s.pendingEpoch = at, at, epoch
+	return true
+}
+
+func (s *Server) lockEpoch() uint64 {
+	if s.appLock != nil && s.appLock.Epoch != nil {
+		return s.appLock.Epoch()
+	}
+	return 0
+}
+
+func (s *Server) canUseKey(at time.Time) bool {
+	age := time.Since(at)
+	return age >= 0 && age < 3*time.Second && s.lifetime.Err() == nil &&
+		s.capture != nil && s.capture.Key != nil && s.capture.Key.Active() &&
+		s.shot == nil && !s.saving.Load() && (s.appLock == nil || !s.appLock.Locked())
+}
+
+func (s *Server) takeKey() int64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	at := s.pendingKey
+	s.pendingKey = time.Time{}
+	if !s.canUseKey(at) || s.lockEpoch() != s.pendingEpoch {
+		return 0
+	}
+	return at.UnixMilli()
+}
+
+func (s *Server) captureKeySetting(w http.ResponseWriter, r *http.Request) {
+	if s.capture == nil || s.capture.Key == nil {
+		fail(w, 404, "not_found")
+		return
+	}
+	key := s.capture.Key
+	if r.Method == "POST" {
+		on, ok := switchChoice(w, r)
+		if !ok {
+			return
+		}
+		if r.Context().Err() != nil || s.lifetime.Err() != nil || key.Set(on) != nil {
+			fail(w, 503, "shortcut_unavailable")
+			return
+		}
+		if !on {
+			s.takeKey()
+		}
+	}
+	w.Header().Set("Content-Type", "application/json")
+	enabled, problem := key.Status()
+	json.NewEncoder(w).Encode(map[string]bool{"available": true, "enabled": enabled, "problem": problem})
+}
+
 func (s *Server) reserveCapture() *captureSession {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -65,6 +133,7 @@ func (s *Server) reserveCapture() *captureSession {
 		return nil
 	}
 	ctx, cancel := context.WithDeadline(context.Background(), s.expires)
+	s.pendingKey = time.Time{}
 	s.shot = &captureSession{token: rand.Text(), ctx: ctx, cancel: cancel, done: make(chan struct{})}
 	return s.shot
 }
@@ -140,7 +209,7 @@ func (s *Server) captureRequest(w http.ResponseWriter, r *http.Request, path str
 		return
 	}
 	tokenRequest := path == "/capture/present" || path == "/capture/close"
-	if path != "/capture" && path != "/capture/with-app" && path != "/capture/permission" && path != "/capture/dismiss" && !tokenRequest {
+	if path != "/capture/shortcut" && path != "/capture" && path != "/capture/with-app" && path != "/capture/permission" && path != "/capture/dismiss" && !tokenRequest {
 		fail(w, 404, "not_found")
 		return
 	}
@@ -154,6 +223,8 @@ func (s *Server) captureRequest(w http.ResponseWriter, r *http.Request, path str
 	}
 	w.Header().Set("Content-Type", "application/json")
 	switch path {
+	case "/capture/shortcut":
+		json.NewEncoder(w).Encode(map[string]int64{"at": s.takeKey()})
 	case "/capture/dismiss":
 		if b.DismissGuide != nil {
 			b.DismissGuide()

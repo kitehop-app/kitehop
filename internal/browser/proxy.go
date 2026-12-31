@@ -111,6 +111,10 @@ func (s *Server) proxy(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if scope == "" && path == "/capture-key" && r.URL.RawQuery == "" && (r.Method == "GET" || r.Method == "POST") {
+		s.captureKeySetting(w, r)
+		return
+	}
 	if scope == "" && path == "/clipboard" && r.URL.RawQuery == "" && (r.Method == "GET" || r.Method == "POST") {
 		s.clipboardSetting(w, r)
 		return

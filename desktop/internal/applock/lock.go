@@ -70,6 +70,13 @@ func (p *Preference) Window() *Window {
 	return w
 }
 
+func (w *Window) Epoch() uint64 {
+	if w == nil {
+		return 0
+	}
+	return w.epoch.Load()
+}
+
 func (w *Window) Locked() bool { return w != nil && w.locked.Load() }
 
 // A save panel must recheck the live owner on the AppKit thread immediately
@@ -129,6 +136,7 @@ func (w *Window) Bridge(dispatch func(func()), owner func() unsafe.Pointer, chin
 	return &browser.AppLock{
 		Enabled: w.p.Enabled,
 		Locked:  w.Locked,
+		Epoch:   w.Epoch,
 		Set: func(ctx context.Context, on bool) error {
 			return w.set(ctx, on, dispatch, func() bool { return owner() != nil }, func(on bool, complete func(error) bool) func() {
 				return change(owner, on, chinese(), complete)

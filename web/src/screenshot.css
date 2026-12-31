@@ -1,7 +1,14 @@
 dialog.screen-session { position:fixed; inset:0; padding:0; margin:0; width:100%; height:100%; max-height:none; max-width:none; border:none; border-radius:0; background:#11141c; color:white; overflow:hidden; --wails-draggable:no-drag }
-.screen-wait { display:flex; align-items:center; justify-content:center; flex-direction:column; gap:16px; height:100%; text-align:center; max-width:420px; margin:auto; padding:30px }
-.screen-wait span { color:#e3edff }
-.screen-wait button:not(.primary) { color:var(--ink) }
+.screen-wait { display:grid; gap:14px; justify-items:start; outline:none }
+.screen-wait footer { margin-top:6px; width:100% }
+.screen-wait [role=alert] { color:var(--ink); font-weight:550 }
+.screen-settings h2 kbd,.screenshot-menu kbd {
+  margin-left:auto; padding:3px 7px; border:1px solid var(--hair); border-radius:6px;
+  font:550 12px/1.35 system-ui,sans-serif; color:var(--muted); white-space:nowrap;
+  background:var(--panel); letter-spacing:.02em; box-shadow:0 1px 0 var(--hair)
+}
+.screen-settings .settings-switch+p { margin-bottom:0 }
+.screen-settings p+p { margin-top:3px }
 @media(max-width:450px) { .composer:has(.screenshot) { gap:4px; padding-inline:7px } }
 
 .screenshot-group { display:flex; align-items:stretch; position:relative; gap:1px; border-radius:10px }
@@ -10,19 +17,22 @@ dialog.screen-session { position:fixed; inset:0; padding:0; margin:0; width:100%
 .screenshot-options[aria-expanded=true] { color:var(--accent); background:var(--active) }
 .screenshot-group .icon:focus-visible { outline-offset:-2px }
 .screenshot-menu {
-  position:absolute; z-index:4; left:-36px; bottom:calc(100% + 9px); width:max-content;
+  position:absolute; z-index:4; left:-36px; bottom:calc(100% + 9px); width:max-content; max-width:calc(100vw - 44px);
   padding:5px; background:var(--surface); color:var(--ink); font-size:13px; border:1px solid var(--hair);
   border-radius:13px; box-shadow:0 5px 24px var(--dialog-shadow);
 }
 .screenshot-menu button { width:100%; padding:10px; gap:9px; font-weight:500; justify-content:start }
 .screenshot-menu button:focus { outline:none; background:var(--hover) }
-.screenshot-menu small { margin-left:auto; font-weight:400; font-size:11px }
+.screenshot-menu button { text-align:left; min-height:43px; border-radius:9px }
+.screenshot-menu button svg { color:var(--muted) }
+.screenshot-menu button:focus svg { color:var(--accent) }
+.screenshot-menu button:focus-visible { outline:2px solid var(--accent); outline-offset:-2px }
 dialog.screen-session.staging,dialog.screen-session.staging::backdrop {
   background:transparent; box-shadow:none; backdrop-filter:none; -webkit-backdrop-filter:none; outline:none;
 }
 .shot-stage:focus { outline:none }
 .shot-stage,.shot-stage img { display:block; width:100%; height:100%; object-fit:contain }
-.shot-stage img { background:#10141d }
+.shot-stage img { background:#151515 }
 
 dialog.screen-permission { width:min(458px,calc(100vw - 30px)); --wails-draggable:no-drag }
 .screen-permission header { justify-content:start; gap:13px }

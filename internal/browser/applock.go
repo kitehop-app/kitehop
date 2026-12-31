@@ -13,6 +13,7 @@ import (
 type AppLock struct {
 	Enabled func() bool
 	Locked  func() bool
+	Epoch   func() uint64
 	Set     func(context.Context, bool) error
 }
 
