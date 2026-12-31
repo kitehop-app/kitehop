@@ -333,6 +333,11 @@ const (
 	Clipboard_STORED  Clipboard_Kind = 3 // in memory only, not copied to the system clipboard
 	Clipboard_BUSY    Clipboard_Kind = 4
 	Clipboard_INVALID Clipboard_Kind = 5
+	// Sync 1.2 only. A new enablement grants a fresh per-route nonce.
+	Clipboard_ENABLE    Clipboard_Kind = 6
+	Clipboard_DISABLE   Clipboard_Kind = 7
+	Clipboard_COPY_TEXT Clipboard_Kind = 8
+	Clipboard_COPY_PNG  Clipboard_Kind = 9
 )
 
 // Enum value maps for Clipboard_Kind.
@@ -344,14 +349,22 @@ var (
 		3: "STORED",
 		4: "BUSY",
 		5: "INVALID",
+		6: "ENABLE",
+		7: "DISABLE",
+		8: "COPY_TEXT",
+		9: "COPY_PNG",
 	}
 	Clipboard_Kind_value = map[string]int32{
-		"NONE":    0,
-		"TEXT":    1,
-		"PNG":     2,
-		"STORED":  3,
-		"BUSY":    4,
-		"INVALID": 5,
+		"NONE":      0,
+		"TEXT":      1,
+		"PNG":       2,
+		"STORED":    3,
+		"BUSY":      4,
+		"INVALID":   5,
+		"ENABLE":    6,
+		"DISABLE":   7,
+		"COPY_TEXT": 8,
+		"COPY_PNG":  9,
 	}
 )
 
@@ -1236,13 +1249,17 @@ func (*Packet_PairMatched) isPacket_Body() {}
 
 func (*Packet_Clipboard) isPacket_Body() {}
 
-// Only on a negotiated 1.1 sync stream. Offers use strictly increasing
+// On sync 1.1 or later, manual offers use strictly increasing
 // sequence numbers per direction. A receipt refers to the other direction.
 type Clipboard struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Sequence      uint64                 `protobuf:"varint,1,opt,name=sequence,proto3" json:"sequence,omitempty"`
-	Kind          Clipboard_Kind         `protobuf:"varint,2,opt,name=kind,proto3,enum=kitehop.v1.Clipboard_Kind" json:"kind,omitempty"`
-	Data          []byte                 `protobuf:"bytes,3,opt,name=data,proto3" json:"data,omitempty"`
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	Sequence uint64                 `protobuf:"varint,1,opt,name=sequence,proto3" json:"sequence,omitempty"`
+	Kind     Clipboard_Kind         `protobuf:"varint,2,opt,name=kind,proto3,enum=kitehop.v1.Clipboard_Kind" json:"kind,omitempty"`
+	Data     []byte                 `protobuf:"bytes,3,opt,name=data,proto3" json:"data,omitempty"`
+	// Live copies use sequence as a logical timestamp. The random event
+	// breaks ties and identifies a single copy across multiple paths.
+	Target        uint64 `protobuf:"fixed64,4,opt,name=target,proto3" json:"target,omitempty"`
+	Event         uint64 `protobuf:"fixed64,5,opt,name=event,proto3" json:"event,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1296,6 +1313,20 @@ func (x *Clipboard) GetData() []byte {
 		return x.Data
 	}
 	return nil
+}
+
+func (x *Clipboard) GetTarget() uint64 {
+	if x != nil {
+		return x.Target
+	}
+	return 0
+}
+
+func (x *Clipboard) GetEvent() uint64 {
+	if x != nil {
+		return x.Event
+	}
+	return 0
 }
 
 // The existing device signals a code match before the new device may confirm.
@@ -1770,11 +1801,13 @@ const file_proto_kitehop_v1_kitehop_v1_proto_rawDesc = "" +
 	"file_block\x18\x11 \x01(\fH\x00R\tfileBlock\x12<\n" +
 	"\fpair_matched\x18\x12 \x01(\v2\x17.kitehop.v1.PairMatchedH\x00R\vpairMatched\x125\n" +
 	"\tclipboard\x18\x13 \x01(\v2\x15.kitehop.v1.ClipboardH\x00R\tclipboardB\x06\n" +
-	"\x04body\"\xb3\x01\n" +
+	"\x04body\"\x97\x02\n" +
 	"\tClipboard\x12\x1a\n" +
 	"\bsequence\x18\x01 \x01(\x04R\bsequence\x12.\n" +
 	"\x04kind\x18\x02 \x01(\x0e2\x1a.kitehop.v1.Clipboard.KindR\x04kind\x12\x12\n" +
-	"\x04data\x18\x03 \x01(\fR\x04data\"F\n" +
+	"\x04data\x18\x03 \x01(\fR\x04data\x12\x16\n" +
+	"\x06target\x18\x04 \x01(\x06R\x06target\x12\x14\n" +
+	"\x05event\x18\x05 \x01(\x06R\x05event\"|\n" +
 	"\x04Kind\x12\b\n" +
 	"\x04NONE\x10\x00\x12\b\n" +
 	"\x04TEXT\x10\x01\x12\a\n" +
@@ -1782,7 +1815,12 @@ const file_proto_kitehop_v1_kitehop_v1_proto_rawDesc = "" +
 	"\n" +
 	"\x06STORED\x10\x03\x12\b\n" +
 	"\x04BUSY\x10\x04\x12\v\n" +
-	"\aINVALID\x10\x05\"\r\n" +
+	"\aINVALID\x10\x05\x12\n" +
+	"\n" +
+	"\x06ENABLE\x10\x06\x12\v\n" +
+	"\aDISABLE\x10\a\x12\r\n" +
+	"\tCOPY_TEXT\x10\b\x12\f\n" +
+	"\bCOPY_PNG\x10\t\"\r\n" +
 	"\vPairMatched\"\\\n" +
 	"\n" +
 	"DevicePage\x12,\n" +

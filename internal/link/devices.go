@@ -225,6 +225,9 @@ func (m *Manager) publishLocked(next *devices, source *connection) {
 			// Do not leave pending clipboard offers readable during that drain.
 			if c.relay != nil && !c.allowed(next) {
 				c.relay.Close()
+				if c.clipboard != nil {
+					c.clipboard.Close()
+				}
 			}
 			continue
 		}

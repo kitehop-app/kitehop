@@ -63,14 +63,15 @@ func (t *Timeouts) defaults() {
 }
 
 type Config struct {
-	Key      *record.Key
-	Store    *store.Store // nil for a device without a group
-	GroupID  [16]byte
-	RootID   ID
-	Handlers Handlers
-	Relay    *relay.Hub // optional, scoped to this manager and identity
-	Timeouts Timeouts
-	OnError  func(net.Addr, error)
+	Key       *record.Key
+	Store     *store.Store // nil for a device without a group
+	GroupID   [16]byte
+	RootID    ID
+	Handlers  Handlers
+	Clipboard *relay.Exchange
+	Relay     *relay.Hub // optional, scoped to this manager and identity
+	Timeouts  Timeouts
+	OnError   func(net.Addr, error)
 }
 
 type slot struct {
@@ -166,22 +167,23 @@ func (m *Manager) Accept(ctx context.Context, raw net.Conn, wg *sync.WaitGroup) 
 type connection struct {
 	manager *Manager
 	slot
-	client   bool
-	ctx      context.Context
-	stop     context.CancelCauseFunc
-	conn     *tls.Conn
-	stream   *wire.Stream
-	relay    *relay.Route // attached after mutual authorization, guarded by manager.mu
-	started  time.Time
-	exporter [32]byte
-	check    chan struct{}
-	matched  atomic.Bool // writer to reader on inbound pairing connections
-	fileOwed atomic.Bool // one inbound request until the reply reaches the wire
-	admitted func()      // releases the inbound slot once membership is established
-	member   bool        // guarded by manager.mu
-	online   bool        // authorized sync, guarded by manager.mu
-	wg       sync.WaitGroup
-	readDone chan struct{}
+	client    bool
+	ctx       context.Context
+	stop      context.CancelCauseFunc
+	conn      *tls.Conn
+	stream    *wire.Stream
+	clipboard *relay.Endpoint
+	relay     *relay.Route // attached after mutual authorization, guarded by manager.mu
+	started   time.Time
+	exporter  [32]byte
+	check     chan struct{}
+	matched   atomic.Bool // writer to reader on inbound pairing connections
+	fileOwed  atomic.Bool // one inbound request until the reply reaches the wire
+	admitted  func()      // releases the inbound slot once membership is established
+	member    bool        // guarded by manager.mu
+	online    bool        // authorized sync, guarded by manager.mu
+	wg        sync.WaitGroup
+	readDone  chan struct{}
 }
 
 func (c *connection) startReader(read func()) {
