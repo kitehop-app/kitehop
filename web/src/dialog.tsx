@@ -82,6 +82,8 @@ export function Pair({mode, active, status, scope, close, complete}: PairProps) 
   const controller = useRef<AbortController | null>(null)
   const [event, setEvent] = useState<Packet>()
   const [code, setCode] = useState('')
+  const manualEntry=useRef<HTMLDetailsElement>(null)
+  const [manual,setManual]=useState(false)
   const [address, setAddress] = useState('')
   const [addresses, setAddresses] = useState<string[]>([])
   const [error, setError] = useState<unknown>()
@@ -122,7 +124,7 @@ export function Pair({mode, active, status, scope, close, complete}: PairProps) 
         void get<{addresses:string[]}>('addresses',signal).then(r => {
           if (!signal.aborted) setAddresses(r.addresses || [])
         }).catch(() => {})
-      } else if (!pending && address.trim()) input.address = address.trim()
+      } else if (!pending && manualEntry.current?.open && address.trim()) input.address = address.trim()
       for await (const packet of stream(adding ? "pair-device" : mode, signal, input)) {
         if (signal.aborted) return
         if (packet.type === 'added' || packet.type === 'joined') {
@@ -148,7 +150,8 @@ export function Pair({mode, active, status, scope, close, complete}: PairProps) 
 
   // Acknowledge a match only after the user has actually seen the notice.
   const cancel = () => { controller.current?.abort(); close() }
-  const startLabel = pending ? t('Resume pairing','继续配对') : adding ? t('Start pairing','开始配对') : t('Continue','继续')
+  const startLabel = pending ? t('Resume pairing','继续配对') : adding ? t('Start pairing','开始配对') : manual&&address.trim()?t('Connect','连接'):t('Find nearby device','查找附近设备')
+  const step=!event?0:['matched','confirm','sent'].includes(event.type)?2:1
   // Keep an in-flight pairing alive for its terminal event, but do not
   // submit an old confirmation if a different window switched identity.
   if (!active && (!event || event.prompt || event.type === 'code')) return <Modal title={title} close={cancel}>
@@ -156,13 +159,19 @@ export function Pair({mode, active, status, scope, close, complete}: PairProps) 
     <footer><button className="button" onClick={cancel}>{t('Close','关闭')}</button></footer>
   </Modal>
   return <Modal title={title} close={cancel}>
+    {!recovery&&!pending&&!error&&<ol className="pair-progress">
+      {[adding?t('History','历史范围'):t('Get ready','准备'),t('Pairing code','配对码'),t('Confirm','确认')].map((label,i)=>
+        <li key={i} aria-current={i===step?'step':undefined} className={i<step?'done':''}>
+          <i>{i<step?<Icon name="check" size={13}/>:i+1}</i>{label}
+        </li>)}
+    </ol>}
     {error ? <><p role="alert">{describe(error,t)}</p><footer><button className="button" onClick={cancel}>{t('Close','关闭')}</button></footer></> :
     !event ? <form onSubmit={e => {e.preventDefault();void begin()}}>
       {abandon ? <p>{t('Abandon this attempt? Your history will stay here. Check the other device and remove any unused entry.', '放弃这次配对？本机历史不变。请在另一台设备检查并移除多余的设备记录。')}</p> : <>
         {recovery && <p>{t('Only after pairing succeeds will your old history become read-only on this computer. It will not sync to other devices. Their copies may sync back. Canceling, timing out or failing keeps your current history intact.', '配对成功后，旧历史会保留，但只能在本机查看，不会同步到其他设备。其他设备已有的消息仍可能同步回来。取消、超时或失败时，原来的连接和历史不变。')}</p>}
         <p>{pending ? t('Check the previous attempt. If it succeeded, this computer will finish connecting.', '查询上次的配对结果。如果已成功，这台电脑会完成连接。') :
-          adding ? t('Keep both devices on the same network. On the new device, choose “Join from this computer” or “Connect to an existing device”.', '请将两台设备连接到同一网络。在新设备上选择“从这台电脑加入”或“连接已有设备”。') :
-          t('Start pairing on a trusted device first. KiteHop will look for it on your network.', '请先在可信设备上选择“添加设备”并开始配对。KiteHop 会在局域网里查找它。')}</p>
+          adding ? t('Connect both devices to the same network. Choose what to share, then start pairing.', '将两台设备连到同一网络。选择要同步的内容后，点「开始配对」。') :
+          t('On the other device, choose “Add a device” then “Start pairing”. Keep it open while KiteHop searches the same network.', '在另一台设备上点「添加设备」→「开始配对」。保持页面打开，KiteHop 会在同一网络中查找它。')}</p>
         {adding&&<fieldset className="history-options">
           <legend>{t('Share history from “All devices”?','同步“所有设备”的历史吗？')}</legend>
           <p>{t('The new device joins All devices. Other chats need a separate invitation.','新设备会加入“所有设备”。其他聊天需要单独邀请。')}</p>
@@ -175,7 +184,13 @@ export function Pair({mode, active, status, scope, close, complete}: PairProps) 
           {history==='new'&&<p>{t('Update KiteHop on your other devices too. Older versions cannot verify this choice and will refuse to sync.',
             '请同时更新其他设备上的 KiteHop。旧版本无法识别这项授权，会拒绝同步。')}</p>}
         </fieldset>}
-        {!adding && !pending && <label>{t('Address (optional)','地址（可选）')}<input type="text" value={address} onChange={e => setAddress(e.target.value)} autoComplete="off" spellCheck={false} maxLength={512} placeholder={t('Find automatically','自动查找')}/></label>}
+        {!adding && !pending && <details ref={manualEntry} className="manual-pair" open={manual} onToggle={e=>setManual(e.currentTarget.open)}>
+          <summary>{t('Enter an address manually','手动输入地址')}</summary>
+          <label>{t('Address shown on the other device','另一台设备上显示的地址')}
+            <input type="text" value={address} onChange={e=>setAddress(e.target.value)} autoComplete="off"
+              spellCheck={false} maxLength={512} placeholder={t('Address and port','地址和端口')}/>
+          </label>
+        </details>}
         {status.fallback && <p className="warning">{t('The system keyring is unavailable. Keys are stored in unencrypted files accessible to your user.', '系统凭据库不可用，密钥将保存在仅当前用户可读的未加密文件中。')}</p>}
       </>}
       <footer>
@@ -198,8 +213,13 @@ export function Pair({mode, active, status, scope, close, complete}: PairProps) 
         <footer><button className="button" onClick={()=>answer('n')}>{t('No, cancel','不一致，取消')}</button><button className="button primary" onClick={()=>answer('y')}>{t('Yes, connect','一致，连接')}</button></footer>
       </> : <>
         {event.type === 'code' ? <><p>{t('Enter these digits on the other device.', '在另一台设备上输入这 6 位数字。')}</p><strong className="code">{code}</strong></> :
-         <p>{event.type === 'sent' ? t('Waiting for confirmation…','等待确认…') : pending ? t('Checking the previous attempt…', '正在查询上次配对结果…') : adding ? t('Waiting for the other device to join…','等待另一台设备加入…') : t('Connecting to the other device…','正在连接另一台设备…')}</p>}
-        {adding && event.type === 'waiting' && addresses.length > 0 && <div className="addresses">{t('To connect manually, enter one of these addresses there.', '如需手动连接，请在另一台设备上输入以下任一地址。')}{addresses.map(a=><code key={a}>{a}</code>)}</div>}
+         <p>{event.type === 'sent' ? t('Waiting for confirmation…','等待确认…') : pending ? t('Checking the previous attempt…', '正在查询上次配对结果…') : adding ? t('On the other device, choose “Join from this computer” or “Connect to an existing device”. Enter the six digits it shows here.','在另一台设备上选「从这台电脑加入」或「连接已有设备」。看到 6 位数字后，回到这里输入。') : t('Looking for the other device…','正在查找另一台设备…')}</p>}
+        {adding && event.type === 'waiting' && addresses.length > 0 && <details className="manual-pair">
+          <summary>{t('Can’t find this device?','找不到这台设备？')}</summary>
+          <div className="addresses">{t('Enter one of these addresses on the other device.', '在另一台设备上选择「手动输入地址」，填入以下任一地址。')}
+            {addresses.map(a=><code key={a}>{a}</code>)}
+          </div>
+        </details>}
         {delay && event.type === 'waiting' && <p>{t('Check that both devices are on the same network and pairing is open.', '请检查两台设备是否在同一网络，且配对窗口已打开。')}</p>}
         <footer><button className="button" onClick={cancel}>{t('Cancel','取消')}</button></footer>
       </>}

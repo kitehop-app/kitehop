@@ -358,16 +358,24 @@ function App({systemZh,setLanguage}:{systemZh:boolean,setLanguage:(value:Prefere
           <Illustration/>
           <h2>{pending?t('Finish pairing','完成配对'):t('Connect your devices','连接你的设备')}</h2>
           <p>{pending?t('Keep the other device online to check the result of your last attempt.', '请让另一台设备保持在线，以查询上次的配对结果。') :
-            s.attachments ? t('Send messages, photos and files on the same network. No account needed.', '无需账号，在同一局域网内互传消息、照片和文件。') :
-            t('Send text between your devices on the same network. No account needed.', '无需账号，在同一局域网内互传文字。')}</p>
-          <div className="choices">
-            <button className="button primary" onClick={()=>open(pending||joining?'join':'add')}><Icon name={pending||joining?'link':'plus'}/>{joining&&!pending?joinLabel:actionLabel}</button>
-            {!pending && !joining && <button className="button" onClick={()=>open('join')}><Icon name="link"/>{joinLabel}</button>}
-          </div>
+            t('Open KiteHop on both devices and connect them to the same network.', '两台设备连上同一网络后，分别打开 KiteHop。')}</p>
+          {pending||joining?<button className="button primary" onClick={()=>open('join')}><Icon name="link"/>{pending?actionLabel:joinLabel}</button>:
+            <div className="pair-choices">
+              <button type="button" onClick={()=>open('add')}>
+                <i><Icon name="plus" size={21}/></i>
+                <span>{addLabel}<small>{t('Start here if this is your first pair.','首次配对，从这里开始。')}</small></span>
+                <Icon name="next" size={16}/>
+              </button>
+              <button type="button" onClick={()=>open('join')}>
+                <i><Icon name="link" size={20}/></i>
+                <span>{joinLabel}<small>{t('The other device has already started pairing.','另一台设备已点「开始配对」。')}</small></span>
+                <Icon name="next" size={16}/>
+              </button>
+            </div>}
         </section>
         <div className="security"><Icon name="lock" size={15}/>{t('End-to-end encrypted','端到端加密')}</div>
       </> :
-      <History active={tabs.active?.id} key={s.id+archive+s.removed+library} covered={covered} preview={preview?tabs.open:undefined} library={library} status={s} items={items} files={files} archive={archive} query={query} focus={!query&&!archive&&chats.destination?.device===s.id?chats.destination:undefined} remove={dissolved?undefined:message=>setConfirm({owner:s.id,kind:'delete',message})} notify={setToast}/>}
+      <History addDevice={canAdd&&!custom&&!others.length?()=>open('add'):undefined} active={tabs.active?.id} key={s.id+archive+s.removed+library} covered={covered} preview={preview?tabs.open:undefined} library={library} status={s} items={items} files={files} archive={archive} query={query} focus={!query&&!archive&&chats.destination?.device===s.id?chats.destination:undefined} remove={dissolved?undefined:message=>setConfirm({owner:s.id,kind:'delete',message})} notify={setToast}/>}
       {ready && !dissolved && s.removed && <div className="recovery"><p>{t('This computer was removed. Add it again from a trusted device.', '这台电脑已被移除，请通过仍有权限的可信设备重新配对。')}</p>
         <button className="button primary" onClick={()=>open('rejoin')}>{actionLabel}</button></div>}
       {!dissolved&&<StorageNotice report={files}/>}

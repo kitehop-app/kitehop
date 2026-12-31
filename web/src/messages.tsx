@@ -26,6 +26,7 @@ const MessageBody=memo(function MessageBody({text,collapsed}:{text:string,collap
 })
 
 interface HistoryProps {
+  addDevice?:()=>void
   active?:string
   items: Message[]
   status: Status
@@ -49,7 +50,7 @@ function trackWidth(change:()=>void) {
   return ()=>compact.removeEventListener('change',change)
 }
 
-export function History({active,items,status,archive,query,focus,files,remove,notify,library,covered,preview}:HistoryProps) {
+export function History({addDevice,active,items,status,archive,query,focus,files,remove,notify,library,covered,preview}:HistoryProps) {
   const narrow=useSyncExternalStore(trackWidth,()=>compact.matches)
   const thumbnails=!covered && !(library && narrow)
   const zh = useContext(Language)
@@ -145,6 +146,13 @@ export function History({active,items,status,archive,query,focus,files,remove,no
     <h2>{t('Select an archived chat','选择已存档的群聊')}</h2>
     <p>{t('Choose a chat under Local archive to read its messages and view files saved on this computer.',
       '从左侧「本机存档」选择群聊，查看这台电脑上保留的消息和附件。')}</p>
+  </div>
+  if (!populated && addDevice && !archive && !searching && !library) return <div className="center">
+    <Illustration/>
+    <h2>{t('Just this computer for now','目前只有这台电脑')}</h2>
+    <p>{t('Add a device on the same network to share notes and files. You can also write a note here now.',
+      '添加同一网络下的设备，互传消息和文件。也可以先在这里记点东西。')}</p>
+    <button type="button" className="button primary" onClick={addDevice}><Icon name="plus" size={17}/>{t('Add a device','添加设备')}</button>
   </div>
   if (!populated) return <div className="center" role="status">
     <Illustration/>
