@@ -289,6 +289,8 @@ private struct Conversations: View {
                     }
             }
             if !directory.primary.grouped && directory.canAddDevices {
+                Text("Send messages, photos and files between your own devices.")
+                    .font(.subheadline).foregroundStyle(Color.muted)
                 Button { nav.pairing = true } label: { Label("Add Device", systemImage: "plus.circle") }
                     .buttonStyle(SecondaryButtonStyle()).padding(.top, 14)
             }

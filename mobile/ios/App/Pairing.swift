@@ -108,6 +108,8 @@ struct PairingView: View {
             .frame(maxWidth: .infinity).padding(.vertical, 20).accessibilityHidden(true)
             VStack(spacing: 9) {
                 Text("Pair with a nearby device").font(.title2.bold())
+                Text("Send messages, photos and files between your own devices.")
+                    .font(.subheadline)
                 Text("On your other device, tap + in Devices and choose what to share. Keep both devices on the same network.")
                     .font(.subheadline).foregroundStyle(Color.muted)
             }.multilineTextAlignment(.center)
