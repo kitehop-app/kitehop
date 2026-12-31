@@ -16,13 +16,15 @@ import {StorageNotice} from './files'
 import {Icon, Logo, Illustration} from './art'
 import {Settings} from './preferences'
 import {usePages, usePanelFocus, TabBar, Viewer} from './viewer'
+import {useWebPanel,WebViewer} from './WebViewer'
 import {caption, installWindowDrag} from './windowDrag'
 import './style.css'
 import './workspace.css'
 import './chats.css'
 import './devices.css'
 
-const wideScreen=matchMedia('(min-width: 900px)')
+// The navigation rail and two usable panes fit once the chat list folds away.
+const wideScreen=matchMedia('(min-width: 720px)')
 function watchWidth(change:()=>void) {
   wideScreen.addEventListener('change',change)
   return ()=>wideScreen.removeEventListener('change',change)
@@ -86,7 +88,10 @@ function App({systemZh,setLanguage}:{systemZh:boolean,setLanguage:(value:Prefere
   const canBrowse=!!(s?.attachments && s.grouped && !s.removed)
   const library=canBrowse&&query?.kind==='files'&&!archive
   const preview=canBrowse && !!s?.previews && !archive && !error
-  const tabs=usePages(files,items,preview)
+  const [toast,setToast] = useState('')
+  const tabs=usePages(files,items,preview,error?'':s?.id||'',archive,setToast)
+  const web=!setting&&!devices&&tabs.active&&'url' in tabs.active?tabs.active:undefined
+  const webPanel=useWebPanel(tabs.pages,web,tabs.close)
   const wide=useSyncExternalStore(watchWidth,()=>wideScreen.matches)
   const [expanded,setExpanded]=useState(false)
   useEffect(()=>{
@@ -142,7 +147,6 @@ function App({systemZh,setLanguage}:{systemZh:boolean,setLanguage:(value:Prefere
   useEffect(()=>{if(!tabs.active||!wide)setExpanded(false)},[tabs.active,wide])
   usePanelFocus(setting?'settings':devices?(drawer?'device-list':'devices'):tabs.active?.id||'',tabs.pages.length,split)
   const select=(id:string)=>{setSetting(false);tabs.select(id);setDrawer(false)}
-  const [toast,setToast] = useState('')
   useEffect(()=>{
     if (s) setLanguage(s.preferences?.language ?? 'system')
     if (!s) {setSetting(false);selectDevice(undefined)}
@@ -375,7 +379,7 @@ function App({systemZh,setLanguage}:{systemZh:boolean,setLanguage:(value:Prefere
         </section>
         <div className="security"><Icon name="lock" size={15}/>{t('End-to-end encrypted','端到端加密')}</div>
       </> :
-      <History addDevice={canAdd&&!custom&&!others.length?()=>open('add'):undefined} active={tabs.active?.id} key={s.id+archive+s.removed+library} covered={covered} preview={preview?tabs.open:undefined} library={library} status={s} items={items} files={files} archive={archive} query={query} focus={!query&&!archive&&chats.destination?.device===s.id?chats.destination:undefined} remove={dissolved?undefined:message=>setConfirm({owner:s.id,kind:'delete',message})} notify={setToast}/>}
+      <History addDevice={canAdd&&!custom&&!others.length?()=>open('add'):undefined} openLink={tabs.openLink} active={tabs.active?.id} key={s.id+archive+s.removed+library} covered={covered} preview={preview?tabs.open:undefined} library={library} status={s} items={items} files={files} archive={archive} query={query} focus={!query&&!archive&&chats.destination?.device===s.id?chats.destination:undefined} remove={dissolved?undefined:message=>setConfirm({owner:s.id,kind:'delete',message})} notify={setToast}/>}
       {ready && !dissolved && s.removed && <div className="recovery"><p>{t('This computer was removed. Add it again from a trusted device.', '这台电脑已被移除，请通过仍有权限的可信设备重新配对。')}</p>
         <button className="button primary" onClick={()=>open('rejoin')}>{actionLabel}</button></div>}
       {!dissolved&&<StorageNotice report={files}/>}
@@ -388,10 +392,11 @@ function App({systemZh,setLanguage}:{systemZh:boolean,setLanguage:(value:Prefere
         rename={id=>show({kind:'devices',edit:id})} forget={d=>forget(d,true)}/>}
       {!setting&&!devices&&!!tabs.pages.length&&<div className={'preview-pane'+(tabs.active?' reading':'')}>
         <div className="tab-row">
-          <TabBar tabs={tabs} home={library?t('Files','文件'):t('Messages','消息')} select={select} split={split}/>
+          <TabBar tabs={tabs} webStates={webPanel.states} home={library?t('Files','文件'):t('Messages','消息')} select={select} split={split}/>
           {wide&&tabs.active&&<button className="icon" title={expanded?t('Show conversation','显示聊天'):t('Expand preview','展开预览')} onClick={()=>setExpanded(!expanded)}><Icon name={expanded?'panel':'fit'}/></button>}
         </div>
-        {tabs.active&&currentMessage&&<Viewer key={tabs.active.id} file={tabs.active} source={source} notify={setToast}
+        {web&&<WebViewer key={web.id} page={web} panel={webPanel} notify={setToast}/>}
+        {tabs.active&&!('url' in tabs.active)&&currentMessage&&<Viewer key={tabs.active.id} file={tabs.active} source={source} notify={setToast}
           remove={dissolved?undefined:()=>setConfirm({owner:tabs.active!.device,kind:'delete',message:currentMessage})}/>}
       </div>}
       <Settings open={setting} status={s} systemZh={systemZh} back={()=>setSetting(false)}/>

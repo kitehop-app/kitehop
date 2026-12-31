@@ -143,6 +143,11 @@ func run(assets string, smoke bool) error {
 		cancel()
 		if v := w.current.Load(); v != nil {
 			w.close(v)
+			if runtime.GOOS == "windows" {
+				if win, ok := w.app.Window.GetByName(mainWindow); ok {
+					closeWebPanel(win.NativeWindow())
+				}
+			}
 		}
 		stopNotifications()
 	})

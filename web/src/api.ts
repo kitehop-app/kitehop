@@ -1,3 +1,5 @@
+import type {PanelInput,PanelStatus} from './webPanel'
+
 export interface Device {
   id: string
   name: string
@@ -96,6 +98,9 @@ export async function login(signal: AbortSignal) {
   // to this tab and origin, including when the user refreshes the page.
   sessionStorage.setItem("kitehop.captureKey",data.captureKey===true?"1":"0")
   sessionStorage.setItem("kitehop.capture",data.capture===true?"1":"0")
+  sessionStorage.setItem('kitehop.webLinks',data.webLinks===true?'1':data.webLinks===false?'0':'')
+  sessionStorage.setItem('kitehop.webPanel',data.webPanel===true?'1':'0')
+  sessionStorage.setItem('kitehop.panelSeq','0')
   key = data.key
   sessionStorage.setItem(sessionKey, key)
 }
@@ -420,6 +425,51 @@ export async function appLock(signal:AbortSignal, enabled?:boolean):Promise<bool
 }
 
 export function canCapture(){return sessionStorage.getItem('kitehop.capture')==='1'}
+
+// Reject ambiguous input before URL can silently repair slashes, drop
+// controls or strip an empty userinfo field. Never rebuild the query.
+export function webURL(raw:string) {
+  const authority=/^https?:\/\/([^/?#]+)/i.exec(raw)?.[1]
+  if(!authority||/[@%]|:$/.test(authority)||/[\s\p{Cc}\p{Cf}\p{Cs}\\"]|%(?![\da-f]{2})/iu.test(raw))return
+  try {
+    const url=new URL(raw)
+    if(url.hostname&&url.port!=='0'&&!url.username&&!url.password&&url.href.length<=16384)return url.href
+  }catch{/* Invalid hosts and ports stay plain text. */}
+}
+
+export async function openWebLink(raw:string,signal:AbortSignal) {
+  const url=webURL(raw)
+  if(!url||signal.aborted)throw Error('input')
+  const mode=sessionStorage.getItem('kitehop.webLinks')
+  if(mode==='0'){
+    window.open(url,'_blank','noopener,noreferrer')
+    return
+  }
+  if(mode!=='1')throw Error('service')
+  const reply:unknown=await action('open-link',signal,{url})
+  if(!reply||typeof reply!=='object'||'error' in reply||!('ok' in reply)||reply.ok!==true)throw Error('service')
+}
+
+export function hasWebPanel(){return sessionStorage.getItem('kitehop.webPanel')==='1'}
+
+// Sequence numbers belong to the window session, including page reloads.
+export async function webPanel(input:PanelInput,signal?:AbortSignal):Promise<PanelStatus>{
+  const seq=Number(sessionStorage.getItem('kitehop.panelSeq'))+1
+  if(!hasWebPanel()||!Number.isSafeInteger(seq)||seq<1||signal?.aborted)throw Error('service')
+  sessionStorage.setItem('kitehop.panelSeq',String(seq))
+  const response=await fetch('/api/web-panel',{
+    method:'POST',signal,cache:'no-store',redirect:'error',credentials:'same-origin',
+    keepalive:!input.pages.length,
+    headers:{'X-KiteHop':key,'Content-Type':'application/json'},
+    body:JSON.stringify({...input,seq}),
+  })
+  await requireSuccess(response)
+  const data=await response.json()
+  if(typeof data?.url!=='string'||(data.url&&!webURL(data.url))||
+      !['back','forward','loading','close'].every(k=>typeof data[k]==='boolean')||
+      ![undefined,'','failed','download','unavailable'].includes(data.error))throw Error('service')
+  return data
+}
 
 // Native operations are window-bound and never reach a peer or chat route.
 export function hasCaptureKey(){return canCapture()&&sessionStorage.getItem('kitehop.captureKey')==='1'}

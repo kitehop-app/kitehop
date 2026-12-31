@@ -26,6 +26,7 @@ Source: "payload\kitehop.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "payload\kitehop-desktop.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "payload\KiteHop.ico"; DestDir: "{app}"; Flags: ignoreversion
 Source: "payload\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
+Source: "payload\THIRD-PARTY-NOTICES.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "payload\web\dist\*"; DestDir: "{app}\web\dist"; Flags: ignoreversion recursesubdirs
 ; Preserve the previous receipt if copying the new web files is interrupted.
 Source: "payload\kitehop-assets.txt"; DestDir: "{app}"; Flags: ignoreversion

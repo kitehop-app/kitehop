@@ -15,13 +15,14 @@ import {Language, useT, describe} from './language'
 import {Icon, Illustration} from './art'
 
 const Formatted=lazy(()=>import('./MessageBody').catch(()=>({default:({text}:{text:string})=>text})))
-const MessageBody=memo(function MessageBody({text,collapsed}:{text:string,collapsed:boolean}) {
+type OpenLink=(message:string,url:string)=>void
+const MessageBody=memo(function MessageBody({text,collapsed,id,openLink}:{text:string,collapsed:boolean,id:string,openLink:OpenLink}) {
   // A preview can end in the middle of a code fence or formula. Only parse
   // complete messages, and never split a surrogate pair at the cutoff.
   const body=collapsed?text.slice(0,4096).replace(/[\uD800-\uDBFF]$/,'')+'…':text
   const markup=!collapsed&&text.length<=16384 && /[\n#*~_\u0060>\[$\\|+@-]|^\s*\d{1,9}[.)] |https?:\/\/|www\./i.test(text)
   return <div className="message-body" dir="auto">
-    {markup?<Suspense fallback={text}><Formatted text={text}/></Suspense>:body}
+    {markup?<Suspense fallback={text}><Formatted text={text} openLink={url=>openLink(id,url)}/></Suspense>:body}
   </div>
 })
 
@@ -34,6 +35,7 @@ interface HistoryProps {
   library:boolean
   covered:boolean
   preview?:(m:Message)=>void
+  openLink:OpenLink
   files?: FileReport
   query?: Search
   focus?: {message:string}
@@ -50,7 +52,7 @@ function trackWidth(change:()=>void) {
   return ()=>compact.removeEventListener('change',change)
 }
 
-export function History({addDevice,active,items,status,archive,query,focus,files,remove,notify,library,covered,preview}:HistoryProps) {
+export function History({addDevice,active,items,status,archive,query,focus,files,remove,notify,library,covered,preview,openLink}:HistoryProps) {
   const narrow=useSyncExternalStore(trackWidth,()=>compact.matches)
   const thumbnails=!covered && !(library && narrow)
   const zh = useContext(Language)
@@ -215,7 +217,7 @@ export function History({addDevice,active,items,status,archive,query,focus,files
             {(view==='details' || text) && <div className="line" title={grouped?times.format(m.time_ms):undefined}>
               <div className={attachment?'bubble attachment':'bubble'}>
                 {attachment && <FileCard thumbnails={thumbnails} preview={preview} message={m} devices={names} report={files} actions={actions} readOnly={readOnly}/>}
-                {text && <MessageBody text={text} collapsed={long && !open}/>}
+                {text && <MessageBody text={text} collapsed={long && !open} id={m.id} openLink={openLink}/>}
                 {long && <button className="expand" onClick={()=>setExpanded(open?undefined:String(row.key))}>{open?t('Show less','收起'):t('Read more','展开全文')}</button>}
               </div>
             </div>}

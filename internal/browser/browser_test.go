@@ -89,8 +89,14 @@ func login(t *testing.T, s *Server) *credentials {
 		t.Fatal("invalid window cookie")
 	}
 	c := cookies[0]
-	var result struct{ Key string }
+	var result struct {
+		Key      string
+		WebLinks *bool
+		WebPanel *bool
+	}
 	if c.MaxAge <= 0 || c.MaxAge > 86400 || json.NewDecoder(resp.Body).Decode(&result) != nil ||
+		result.WebPanel == nil || *result.WebPanel != (s.syncPanel != nil) ||
+		result.WebLinks == nil || *result.WebLinks != (s.openLink != nil) ||
 		len(result.Key) < 20 || result.Key == c.Value || result.Key == s.token {
 		t.Fatal("missing window-specific key or cookie lifetime")
 	}

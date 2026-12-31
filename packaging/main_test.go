@@ -155,6 +155,11 @@ func TestInstallerLayout(t *testing.T) {
 						t.Fatalf("missing upgrade guard %q", token)
 					}
 				}
+				notices := string(read(t, filepath.Join(root, "THIRD-PARTY-NOTICES.txt")))
+				if !strings.Contains(notices, "github.com/wailsapp/go-webview2") || !strings.Contains(notices, "webviewloader") ||
+					!strings.Contains(setup, `Source: "payload\THIRD-PARTY-NOTICES.txt"`) {
+					t.Fatal("missing web preview notices")
+				}
 				_, sources, ok := strings.Cut(setup, "[Files]")
 				sources, _, end := strings.Cut(sources, "[Icons]")
 				if !ok || !end || strings.Count(sources, `Source: "payload\kitehop-assets.txt"`) != 1 ||

@@ -95,11 +95,37 @@ export interface Page {
   size:number
   mark:{page:number,zoom:number,rotation:number,x:number,y:number,time:number}
 }
-export function addPage(pages:Page[],file:Omit<Page,'mark'>){
+export interface WebPage {
+  id:string
+  device:string
+  name:string
+  message:string
+  url:string
+  archive:boolean
+}
+export type PreviewPage=Page|WebPage
+
+export function retainedPages(pages:PreviewPage[],device:string,archive:boolean,items:Message[]|undefined,readable:(file:Page)=>boolean){
+  return pages.filter(p=>'url' in p
+    ? !!device&&p.device===device&&p.archive===archive&&items?.some(m=>m.id===p.message)
+    : readable(p)&&items?.some(m=>m.id===p.id))
+}
+
+export function webPageID(){return crypto.randomUUID().replaceAll('-','')}
+
+export function openWebPage(pages:PreviewPage[],device:string,archive:boolean,message:string,url:string,id:string){
+  const web=pages.filter(p=>'url' in p)
+  const existing=web.find(p=>p.device===device&&p.archive===archive&&p.message===message&&p.url===url)
+  if(existing)return {active:existing.id,pages}
+  if(web.length>=8)return
+  return {active:id,pages:[...pages,{device,archive,id,message,url,name:new URL(url).host}]}
+}
+
+export function addPage(pages:PreviewPage[],file:Omit<Page,'mark'>){
   if (pages.some(p=>p.device===file.device && p.id===file.id)) return pages
   return [...pages,{...file,mark:{page:0,zoom:1,rotation:0,x:0,y:0,time:0}}]
 }
-export function closePage(pages:Page[],active:string,id:string) {
+export function closePage(pages:PreviewPage[],active:string,id:string) {
   const index=pages.findIndex(p=>p.id===id)
   const rest=pages.filter(p=>p.id!==id)
   return {pages:rest,active:active===id?(rest[index] || rest[index-1])?.id || '':active}

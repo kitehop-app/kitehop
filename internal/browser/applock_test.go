@@ -27,7 +27,7 @@ func TestNativeAppLockRoute(t *testing.T) {
 		enabled.Store(on)
 		return nil
 	}}
-	s, err := StartDesktop(t.Context(), dir, fstest.MapFS{"index.html": {}}, nil, nil, nil, bridge)
+	s, err := StartDesktop(t.Context(), dir, fstest.MapFS{"index.html": {}}, nil, nil, nil, bridge, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

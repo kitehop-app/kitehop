@@ -1,37 +1,47 @@
-import {useEffect,useLayoutEffect,useRef,useState} from 'react'
+import {useCallback,useEffect,useLayoutEffect,useRef,useState} from 'react'
 import {useAPI} from './live'
 import {type Message} from './api'
 import {imageZoom,clampZoom} from './imageZoom'
 import {useImageMenu} from './imageMenu'
 import {Icon} from './art'
 import {bytes,fileError} from './files'
-import {format,symbol,addPage,closePage,markdownLines,type Page} from './formats'
+import {format,symbol,addPage,closePage,openWebPage,retainedPages,webPageID,markdownLines,type Page,type PreviewPage} from './formats'
 import {useT} from './language'
 import {useLifetime} from './live'
 import {load,type Preview,type Section} from './reader'
 import type {FileReport} from './feed'
+import type {PanelStatus} from './webPanel'
 import type {PDFDocumentProxy} from 'pdfjs-dist'
 
-export function usePages(report:FileReport|undefined,items:Message[]|undefined,enabled:boolean) {
-  const [state,set]=useState<{active:string,pages:Page[]}>({active:'',pages:[]})
-  const pages=state.pages.filter(p=>{
+export function usePages(report:FileReport|undefined,items:Message[]|undefined,enabled:boolean,
+  device:string,archive:boolean,notify:(notice:string)=>void) {
+  const [state,set]=useState<{active:string,pages:PreviewPage[],full?:boolean}>({active:'',pages:[]})
+  const pages=retainedPages(state.pages,device,archive,items,p=>{
     const current=report?.data?.files.get(p.id)
-    return enabled && report?.device===p.device && !report.signal.aborted && current?.complete && !current.cleared && items?.some(item=>item.id===p.id)
+    return enabled && report?.device===p.device && !report.signal.aborted && !!current?.complete && !current.cleared
   })
   const active=pages.find(p=>p.id===state.active)
+  const t=useT()
+  const full=t('Close a web tab before opening another.','请先关闭一个网页页签。')
   // A fresh report can arrive before the history stream or vice versa.
   // Retire a tab permanently as soon as either source invalidates it.
   useLayoutEffect(()=>{
-    if(pages.length!==state.pages.length) set({pages,active:active?.id||''})
-  },[pages.length,state,active])
+    if(state.full)notify(full)
+    if(state.full||pages.length!==state.pages.length)set({pages,active:active?.id||''})
+  },[pages.length,state,active,notify,full])
   function open(m:Message){
     const f=report?.data?.files.get(m.id)
     if(!enabled||!m.file||!report||!f?.complete||f.cleared)return
     const file={device:report.device,id:m.id,name:m.file,size:f.size??f.saved}
     set(old=>({active:m.id,pages:addPage(old.pages,file)}))
   }
-  return {pages,active,open,select:(id:string)=>set(old=>({...old,active:id})),
-    close:(id:string)=>set(old=>closePage(old.pages,old.active,id))}
+  const openLink=useCallback((message:string,url:string)=>{
+    if(!device)return
+    const id=webPageID()
+    set(old=>openWebPage(old.pages,device,archive,message,url,id)??{...old,full:true})
+  },[device,archive])
+  const close=useCallback((id:string)=>set(old=>closePage(old.pages,old.active,id)),[])
+  return {pages,active,open,openLink,close,select:(id:string)=>set(old=>({...old,active:id}))}
 }
 
 // Preserve a keyboard destination when a pane opens or closes.
@@ -60,11 +70,19 @@ export function usePanelFocus(panel:string,count:number,split:boolean) {
 }
 
 type Tabs=ReturnType<typeof usePages>
-export function TabBar({tabs,home,select,split}:{tabs:Tabs,home:string,select:(id:string)=>void,split:boolean}){
+export function TabBar({tabs,home,select,split,webStates}:{tabs:Tabs,home:string,select:(id:string)=>void,split:boolean,webStates:Record<string,PanelStatus>}){
   const t=useT()
   const bar=useRef<HTMLDivElement>(null)
   const current=tabs.active?.id||''
   const order=tabs.pages.map(p=>p.id)
+  const counts=new Map<string,number>()
+  const labels=tabs.pages.map(p=>{
+    const url='url' in p?webStates[p.id]?.url||p.url:undefined
+    const label=url?new URL(url).host:p.name
+    const ordinal=(counts.get(label)||0)+1
+    counts.set(label,ordinal)
+    return {url,label,ordinal}
+  })
   if(!split)order.unshift('')
   // Re-check the visible span after resizing, including the sticky Home tab.
   useLayoutEffect(()=>{
@@ -94,21 +112,20 @@ export function TabBar({tabs,home,select,split}:{tabs:Tabs,home:string,select:(i
     select(order[index])
     bar.current?.querySelectorAll<HTMLElement>('[role=tab]')[index]?.focus()
   }
-  return <div className="tabstrip" role="tablist" aria-label={t('Open files','打开的文件')} ref={bar}
+  return <div className="tabstrip" role="tablist" aria-label={t('Open previews','打开的预览')} ref={bar}
     onWheel={e=>{if(!e.deltaX&&e.deltaY) e.currentTarget.scrollLeft+=e.deltaY}}>
     {order.map((id,i)=>{
-      const file=tabs.pages[split?i:i-1]
-      const kind=file&&format(file.name)
-      const label=file?file.name:home
-      const repeated=file&&tabs.pages.some(p=>p.id!==id&&p.name===label)
+      const {label,url,ordinal}=labels[split?i:i-1]??{label:home}
+      const kind=id&&!url?format(label):undefined
+      const repeated=id&&(counts.get(label)??0)>1
       return <div className={'tab '+(current===id?'current ':'')+(!id?'home-tab':'')} key={id}
         onKeyDown={e=>keyDown(e,i)}
         onAuxClick={e=>{if(id&&e.button===1) tabs.close(id)}}>
-        <button role="tab" aria-selected={current===id} tabIndex={current===id?0:-1} title={label} onClick={()=>select(id)}>
-          <span className={'type '+kind}><Icon name={kind?symbol(kind):'message'} size={16}/></span>
-          <bdi>{label}</bdi>{repeated&&<small>{id.slice(0,5)}</small>}
+        <button role="tab" aria-selected={current===id} tabIndex={current===id?0:-1} title={url||label} onClick={()=>select(id)}>
+          <span className={'type '+(url?'web':kind)}><Icon name={url?'globe':kind?symbol(kind):'message'} size={16}/></span>
+          <bdi>{label}</bdi>{repeated&&<small>{ordinal}</small>}
         </button>
-        {id&&<button className="tab-close" aria-label={t('Close ','关闭 ')+label} onClick={()=>tabs.close(id)}><Icon name="close" size={14}/></button>}
+        {id&&<button className="tab-close" aria-label={t('Close ','关闭 ')+label+(repeated?' '+ordinal:'')} onClick={()=>tabs.close(id)}><Icon name="close" size={14}/></button>}
       </div>
     })}
   </div>

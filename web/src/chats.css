@@ -107,6 +107,17 @@ article.found :is(.bubble,.album,.compact-file .file-open) { outline:2px solid v
   .switch-chat { font-size:17px }
   .title .connection { font-size:11px }
 }
+/* Keep the current thread beside the preview. Its Chats button opens
+   the full list as a drawer without changing either pane's width. */
+@media(min-width:720px) and (max-width:879px) {
+  .has-chats:has(.preview-pane.reading) { grid-template-columns:78px 0 minmax(0,1fr) }
+  .has-chats:has(.preview-pane.reading):not(.drawer-open) > .sidebar { display:none }
+  .has-chats:has(.preview-pane.reading) main { grid-column:3 }
+  .split .work-area { width:clamp(320px,45%,348px) }
+  .split .top { padding-inline:10px; gap:4px }
+  .split .scroll { padding-inline:14px }
+  .split .composer-area { padding-inline:12px }
+}
 @container (max-width:120px) {
   .sidebar-head { justify-content:center; padding:12px 0 6px; min-height:58px }
   .sidebar-head h2,.find-all span,.find-all kbd,.chat-list .summary { display:none }

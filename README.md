@@ -53,6 +53,8 @@ On desktop, right-click a dissolved chat or click **…**. Choose **Move to loca
 
 Use the copy button below a message to copy its Markdown and LaTeX, or select a passage and copy it separately. Use `$x^2$` for inline math and `$$x^2$$` for a separate equation. Code blocks stay literal. The app displays the original source for unsupported formulas and oversized messages.
 
+Click an HTTP or HTTPS link to open a tab alongside your photos and files. On Mac and Windows, browse in the preview pane, expand it, or switch back to chat without losing your place. Select **Open in browser** for downloads, sites that require your browser, or when using Linux or the web client.
+
 Open **Settings** for language and notification previews. Use search to filter by files, photos and videos, links, music or date. On desktop, select a downloaded file to preview it. Open more files in separate tabs and switch between them. Office previews focus on text and tables. Media playback depends on the system.
 
 ## Copy on one computer, paste on another
@@ -136,6 +138,8 @@ KiteHop 用来在你自己的多台设备之间互传文件、文字和图片。
 在电脑上，右键点击已解散的群聊，或点这一行的 **…**。选择**移至本机存档**，群聊会从消息列表移除，历史仍可只读查看。在**本机存档**中可以将它**放回消息列表**。选择**从本机删除**并确认后，这台电脑上的聊天记录和附件将永久删除。其他设备和已另存的文件不受影响。
 
 点消息下方的复制图标可复制含 Markdown 和 LaTeX 的原文，也可以直接选中一段文字复制。行内公式写作 `$x^2$`，独立公式写作 `$$x^2$$`。代码块保留原样。遇到不支持的公式或过长的消息，应用会显示原文。
+
+点击消息里的 HTTP 或 HTTPS 链接，网页会和图片、文件排在同一行预览页签里。在 Mac 和 Windows 上可以边聊边看、展开预览，或在不同页签之间切换。如需下载、网站要求使用系统浏览器，或在 Linux 和网页版中查看网页，点击「在浏览器中打开」。
 
 在**设置**里选择语言和通知预览。搜索时可按文件、图片与视频、链接、音乐或日期筛选。桌面端点击已下载的文件即可预览。可以打开多个文件，点击页签切换。Office 文档主要显示文字和表格，音视频播放能力取决于系统。
 

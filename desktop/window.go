@@ -23,10 +23,12 @@ const mainWindow = "kitehop"
 // The browser session and its API streams belong to a single native window.
 // A callback on a closing window must never shut down its replacement.
 type view struct {
-	lock   *applock.Window
-	server *browser.Server
-	closed chan struct{}
-	once   sync.Once
+	panelSeq   uint64      // UI thread only
+	panelTimer *time.Timer // UI thread only
+	lock       *applock.Window
+	server     *browser.Server
+	closed     chan struct{}
+	once       sync.Once
 }
 
 func (v *view) close() {
@@ -93,6 +95,11 @@ func (w *shell) bind(win application.Window) {
 	}
 	win.RegisterHook(events.Common.WindowClosing, func(_ *application.WindowEvent) {
 		w.close(v)
+		// The child controller must be released on its owning thread before
+		// the Windows default handler destroys the HWND. AppKit observes close.
+		if runtime.GOOS == "windows" {
+			application.InvokeSync(func() { closeWebPanel(win.NativeWindow()) })
+		}
 	})
 }
 
@@ -246,7 +253,7 @@ func (w *shell) reveal(ctx context.Context, req revealRequest) error {
 			return "", nil
 		}
 		return w.app.Dialog.SaveFile().AttachToWindow(win).SetFilename(name).CanCreateDirectories(true).PromptForSingleSelection()
-	}, w.screenBridge(v), w.clipboard, lock)
+	}, w.screenBridge(v), w.clipboard, lock, w.webActions(v, owner))
 	if err != nil {
 		return err
 	}

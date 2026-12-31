@@ -40,6 +40,8 @@ type Server struct {
 	lifetime     context.Context
 	documents    chan struct{}
 	choose       SaveDialog
+	openLink     OpenLink
+	syncPanel    SyncWebPanel
 	saving       atomic.Bool
 	clipboard    *clipboard.Controller
 	appLock      *AppLock
@@ -70,10 +72,10 @@ func StartWithSave(ctx context.Context, dir string, assets fs.FS, choose SaveDia
 }
 
 func StartWithCapture(ctx context.Context, dir string, assets fs.FS, choose SaveDialog, capture *CaptureBridge) (*Server, error) {
-	return StartDesktop(ctx, dir, assets, choose, capture, nil, nil)
+	return StartDesktop(ctx, dir, assets, choose, capture, nil, nil, nil)
 }
 
-func StartDesktop(ctx context.Context, dir string, assets fs.FS, choose SaveDialog, capture *CaptureBridge, controller *clipboard.Controller, appLock *AppLock) (*Server, error) {
+func StartDesktop(ctx context.Context, dir string, assets fs.FS, choose SaveDialog, capture *CaptureBridge, controller *clipboard.Controller, appLock *AppLock, web *WebActions) (*Server, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -98,6 +100,10 @@ func StartDesktop(ctx context.Context, dir string, assets fs.FS, choose SaveDial
 		media: make(map[string]*mediaTicket), lifetime: ctx, documents: make(chan struct{}, 2), host: ln.Addr().String(), token: rand.Text(), cookie: "kitehop-" + rand.Text(),
 		expires: time.Now().Add(time.Minute), assets: assets, transport: LocalTransport(dir),
 		stop: cancel, done: make(chan struct{}),
+	}
+	if web != nil {
+		s.openLink = web.Open
+		s.syncPanel = web.Panel
 	}
 	h := &http.Server{
 		Handler: s, BaseContext: func(net.Listener) context.Context { return ctx },
@@ -204,7 +210,10 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	s.mu.Unlock()
 	http.SetCookie(w, &http.Cookie{Name: s.cookie, Value: session, Path: "/api/", HttpOnly: true, SameSite: http.SameSiteStrictMode, MaxAge: int(lifetime / time.Second)})
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]any{"key": key, "capture": s.capture != nil, "captureKey": s.capture != nil && s.capture.Key != nil})
+	json.NewEncoder(w).Encode(map[string]any{
+		"key": key, "webLinks": s.openLink != nil, "webPanel": s.syncPanel != nil,
+		"capture": s.capture != nil, "captureKey": s.capture != nil && s.capture.Key != nil,
+	})
 }
 
 func (s *Server) authorized(r *http.Request) bool {

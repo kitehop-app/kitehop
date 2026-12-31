@@ -13,6 +13,9 @@ import (
 //go:embed installer.iss
 var windowsInstaller string
 
+//go:embed windows-notice.txt
+var windowsNotice string
+
 const macInfo = `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
@@ -120,6 +123,9 @@ func (t target) layout(work string, o options) error {
 	}
 	// Installer permissions must not depend on the builder's umask.
 	if t.os == "windows" {
+		if err := write(filepath.Join(root, "THIRD-PARTY-NOTICES.txt"), windowsNotice); err != nil {
+			return err
+		}
 		receipt, err := assetReceipt(root)
 		if err != nil {
 			return err

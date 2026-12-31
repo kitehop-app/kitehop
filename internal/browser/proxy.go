@@ -124,6 +124,14 @@ func (s *Server) proxy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method == "POST" {
+		if scope == "" && path == "/web-panel" && r.URL.RawQuery == "" && s.syncPanel != nil {
+			s.websitePanel(w, r)
+			return
+		}
+		if scope == "" && path == "/open-link" && r.URL.RawQuery == "" && s.openLink != nil {
+			s.openWebsite(w, r)
+			return
+		}
 		if scope == "" && r.URL.RawQuery == "" && (path == "/capture" || strings.HasPrefix(path, "/capture/")) {
 			s.captureRequest(w, r, path)
 			return

@@ -30,7 +30,7 @@ func TestClipboardSwitch(t *testing.T) {
 	factory := func() clipboard.Board { return untouchedBoard{} }
 	ctrl := clipboard.New(ctx, dir, LocalTransport(dir), factory)
 	start := func(c *clipboard.Controller) *Server {
-		s, err := StartDesktop(ctx, dir, fstest.MapFS{"index.html": {}}, nil, nil, c, nil)
+		s, err := StartDesktop(ctx, dir, fstest.MapFS{"index.html": {}}, nil, nil, c, nil, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
