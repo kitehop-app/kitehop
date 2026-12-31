@@ -177,7 +177,9 @@
     <string name="enable">Enable</string>
     <string name="file_unavailable">File unavailable</string>
     <string name="waiting_file">Waiting for a source…</string>
-    <string name="copy_original">Copy original</string>
+    <string name="copy">Copy</string>
+    <string name="select_text">Select text</string>
+    <string name="message_actions">Message actions</string>
     <string name="copy_image">Copy image</string>
     <string name="copy_filename">Copy file name</string>
     <string name="copied">Copied</string>

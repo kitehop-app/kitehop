@@ -14,19 +14,6 @@ internal data class Decoration(
     val start: Int, val end: Int, val kind: Format, val level: Int = 0, val formula: Formula? = null,
 )
 
-// The same gesture must begin and end outside a selection. The native
-// detector handles long presses, dragging and double taps.
-internal class MessageTap {
-    private var pending: Long? = null
-    fun down(time: Long, selected: Boolean) { pending = time.takeUnless { selected } }
-    fun cancel() { pending = null }
-    fun confirm(time: Long, selected: Boolean): Boolean {
-        if (pending != time) return false
-        cancel()
-        return !selected
-    }
-}
-
 internal fun selectedText(value: CharSequence, start: Int, end: Int): String? {
     if (start == end || start !in 0..value.length || end !in 0..value.length) return null
     return value.subSequence(minOf(start, end), maxOf(start, end)).toString()
@@ -41,6 +28,9 @@ internal val Record.copyKind get() = when {
     picture -> CopyKind.Picture
     else -> CopyKind.Filename
 }
+
+internal fun Record.canCopy(info: FileInfo?, copying: String?) =
+    copyKind != CopyKind.Picture || (info?.ready == true && copying != key)
 
 private class MathNode(val source: String, val body: String, val display: Boolean) : CustomNode()
 

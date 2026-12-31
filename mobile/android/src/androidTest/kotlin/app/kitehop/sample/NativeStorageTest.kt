@@ -54,6 +54,7 @@ class NativeStorageTest : Instrumentation() {
             SampleStateTest.runAll(targetContext.cacheDir)
             stage = "theme"
             ThemeTest.verify(targetContext)
+            stage = "message rendering"
             messageRendering()
             clipboardPipeCancellation()
             stage = "native storage"
@@ -84,6 +85,24 @@ class NativeStorageTest : Instrumentation() {
     private fun messageRendering() {
         val message = formatMessage("**Area**: \\(\\frac{a}{b}\\)")
         val raw = message.styled(400, 32f, -1, 0) as android.text.Spanned
+        var touches: Result<Unit>? = null
+        runOnMainSync {
+            touches = runCatching {
+                val bubble = SelectableMessage(targetContext, selectable = false).apply { text = raw }
+                val detail = SelectableMessage(targetContext, selectable = true).apply { text = raw }
+                check(!bubble.isTextSelectable && detail.isTextSelectable)
+                val down = android.view.MotionEvent.obtain(0, 0, android.view.MotionEvent.ACTION_DOWN, 1f, 1f, 0)
+                try {
+                    check(!bubble.dispatchTouchEvent(down)) { "Bubble text consumed the gesture" }
+                } finally {
+                    down.recycle()
+                }
+                val displayed = detail.text as android.text.Spannable
+                android.text.Selection.setSelection(displayed, 1, 3)
+                check(selectedText(displayed, detail.selectionStart, detail.selectionEnd) == "re")
+            }
+        }
+        checkNotNull(touches).getOrThrow()
         val spans = raw.getSpans(0, raw.length, android.text.style.ReplacementSpan::class.java)
         val formula = spans.single()
         val paint = android.graphics.Paint().apply { color = -1; textSize = 32f }

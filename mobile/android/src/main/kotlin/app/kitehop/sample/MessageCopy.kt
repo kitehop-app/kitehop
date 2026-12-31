@@ -5,14 +5,14 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.os.Build
 import android.widget.Toast
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
@@ -71,29 +71,33 @@ internal suspend fun copyImage(app: Context, files: Documents, record: Record, c
 }
 
 @Composable
-internal fun CopyMessage(model: SampleModel, room: Room, item: Record, info: FileInfo?) {
-    val kind = item.copyKind
+internal fun MessageMenu(model: SampleModel, room: Room, item: Record, info: FileInfo?,
+                         expanded: Boolean, dismiss: () -> Unit, select: (() -> Unit)? = null) {
     val context = LocalContext.current
-    val label = when (kind) {
-        CopyKind.Source -> R.string.copy_original
-        CopyKind.Picture -> R.string.copy_image
-        CopyKind.Filename -> R.string.copy_filename
-    }
-    TextButton(onClick = {
-        when (kind) {
-            CopyKind.Source -> copyText(context, item.text)
-            CopyKind.Filename -> copyText(context, item.file)
-            CopyKind.Picture -> if ((info?.size ?: Long.MAX_VALUE) !in 1L..MAX_PNG.toLong()) {
-                copied(context, R.string.copy_image_failed)
-            } else {
-                model.copyPicture(item, room)
-            }
+    DropdownMenu(expanded, dismiss, modifier = Modifier.widthIn(min = 172.dp),
+        shape = RoundedCornerShape(18.dp), containerColor = palette.surfaceContainer) {
+        val kind = item.copyKind
+        val label = when (kind) {
+            CopyKind.Source -> R.string.copy
+            CopyKind.Picture -> R.string.copy_image
+            CopyKind.Filename -> R.string.copy_filename
         }
-    }, enabled = kind != CopyKind.Picture || info?.ready == true && model.copying != item.key,
-        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-        colors = ButtonDefaults.textButtonColors(contentColor = muted)) {
-        Mark(Glyph.Copy, 16, LocalContentColor.current)
-        Spacer(Modifier.width(5.dp))
-        Text(stringResource(label), fontSize = 12.sp)
+        DropdownMenuItem(text = { Text(stringResource(label)) }, leadingIcon = { Mark(Glyph.Copy, 20) },
+            enabled = item.canCopy(info, model.copying), onClick = {
+                dismiss()
+                when (kind) {
+                    CopyKind.Source -> copyText(context, item.text)
+                    CopyKind.Filename -> copyText(context, item.file)
+                    CopyKind.Picture -> if ((info?.size ?: Long.MAX_VALUE) !in 1L..MAX_PNG.toLong()) {
+                        copied(context, R.string.copy_image_failed)
+                    } else {
+                        model.copyPicture(item, room)
+                    }
+                }
+            })
+        if (kind == CopyKind.Source && select != null) {
+            DropdownMenuItem(text = { Text(stringResource(R.string.select_text)) },
+                leadingIcon = { Mark(Glyph.Select, 20) }, onClick = { dismiss(); select() })
+        }
     }
 }

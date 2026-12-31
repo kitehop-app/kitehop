@@ -10,7 +10,6 @@ import android.text.SpannableStringBuilder
 import android.text.TextUtils
 import android.text.style.*
 import android.util.TypedValue
-import android.view.GestureDetector
 import android.view.MotionEvent
 import android.view.ViewGroup
 import android.view.textclassifier.TextClassifier
@@ -24,6 +23,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.*
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -32,26 +32,31 @@ import kotlinx.coroutines.withContext
 import kotlin.math.ceil
 
 @Composable
-internal fun MessageText(source: String, color: Color, open: (() -> Unit)? = null) {
+internal fun MessageText(source: String, color: Color, selectable: Boolean) {
     if (source.isEmpty()) return
     val fontSize = with(LocalDensity.current) { 16.sp.toPx() }
     val foreground = color.toArgb()
     if (remember(source) { largeMessage(source) }) {
-        if (open != null) {
+        if (!selectable) {
             val excerpt = remember(source) {
                 if (source.length > 4096) source.take(4096).trimEnd { it.isHighSurrogate() } + "…" else source
             }
-            NativeText(excerpt, foreground, fontSize, open)
+            NativeText(excerpt, foreground, fontSize, selectable)
         } else {
             val parts = remember(source) { rawParts(source) }
             LazyColumn(Modifier.fillMaxWidth().heightIn(max = 340.dp)) {
-                items(parts.size) { index -> NativeText(parts[index], foreground, fontSize, null) }
+                items(parts.size) { index -> NativeText(parts[index], foreground, fontSize, selectable) }
             }
         }
         return
     }
-    BoxWithConstraints {
-        val width = constraints.maxWidth
+    // Dialogs probe several widths per frame. Only format the selectable view
+    // for its placed width so an intermediate measure cannot reset selection.
+    var placedWidth by remember { mutableIntStateOf(0) }
+    val modifier = if (selectable) Modifier.fillMaxWidth().onPlaced { placedWidth = it.size.width } else Modifier
+    BoxWithConstraints(modifier) {
+        val width = if (selectable) placedWidth else constraints.maxWidth
+        if (width == 0) return@BoxWithConstraints
         val codeColor = color.copy(alpha = .12f).toArgb()
         key(source, width, fontSize, foreground) {
             val body by produceState<CharSequence>(source) {
@@ -63,18 +68,17 @@ internal fun MessageText(source: String, color: Color, open: (() -> Unit)? = nul
                     }
                 }
             }
-            NativeText(body, foreground, fontSize, open)
+            NativeText(body, foreground, fontSize, selectable)
         }
     }
 }
 
 @Composable
-private fun NativeText(body: CharSequence, foreground: Int, fontSize: Float, open: (() -> Unit)?) {
-    val click = rememberUpdatedState(open)
+private fun NativeText(body: CharSequence, foreground: Int, fontSize: Float, selectable: Boolean) {
     AndroidView(factory = { context ->
-        SelectableMessage(context, if (open == null) null else ({ click.value?.invoke() })).apply {
+        SelectableMessage(context, selectable).apply {
             layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-            if (open != null) {
+            if (!selectable) {
                 maxLines = 20
                 ellipsize = TextUtils.TruncateAt.END
             }
@@ -89,36 +93,13 @@ private fun NativeText(body: CharSequence, foreground: Int, fontSize: Float, ope
     })
 }
 
-private class SelectableMessage(context: Context, open: (() -> Unit)?) : TextView(context) {
-    // TextView may consume the first click for focus and clear its selection
-    // before a posted click listener runs. Observe confirmed taps separately.
-    private val tap = MessageTap()
-    private val gestures = open?.let {
-        GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
-            override fun onDown(event: MotionEvent) = true
-            override fun onSingleTapConfirmed(event: MotionEvent): Boolean {
-                if (!tap.confirm(event.downTime, hasSelection()) || !isAttachedToWindow || !hasWindowFocus()) return false
-                open()
-                return true
-            }
-        })
-    }
-
-    override fun onTouchEvent(event: MotionEvent): Boolean {
-        if (event.actionMasked == MotionEvent.ACTION_DOWN) tap.down(event.downTime, hasSelection())
-        if (event.actionMasked == MotionEvent.ACTION_CANCEL) tap.cancel()
-        val handled = super.onTouchEvent(event)
-        gestures?.onTouchEvent(event)
-        return handled || gestures != null
-    }
-
-    override fun onDetachedFromWindow() {
-        tap.cancel()
-        super.onDetachedFromWindow()
-    }
+internal class SelectableMessage(context: Context, selectable: Boolean) : TextView(context) {
+    // In the list, Compose owns taps, long presses and scroll cancellation
+    // across the entire bubble. Only the detail view supports native selection.
+    override fun onTouchEvent(event: MotionEvent) = isTextSelectable && super.onTouchEvent(event)
 
     init {
-        setTextIsSelectable(true)
+        setTextIsSelectable(selectable)
         setTextClassifier(TextClassifier.NO_OP)
         includeFontPadding = false
         setLineSpacing(0f, 1.08f)

@@ -217,7 +217,17 @@ private fun Records(query: Query, model: SampleModel, library: Library, choose: 
         val room = library.room(item.room) ?: return@let
         val info = result.file(item)
         AlertDialog(onDismissRequest = { open = null },
-            title = { Text(item.file.ifBlank { room.title() }, maxLines = 3, overflow = TextOverflow.Ellipsis) },
+            title = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(item.file.ifBlank { room.title() }, Modifier.weight(1f), maxLines = 3,
+                        overflow = TextOverflow.Ellipsis)
+                    Box {
+                        var menu by remember(item.key) { mutableStateOf(false) }
+                        Action(Glyph.More, R.string.message_actions) { menu = true }
+                        MessageMenu(model, room, item, info, menu, { menu = false })
+                    }
+                }
+            },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Hint(room.title() + " · " + result.author(item) + " · " + stamp(item.time))
@@ -225,8 +235,7 @@ private fun Records(query: Query, model: SampleModel, library: Library, choose: 
                         Picture(model, item, info, 1280, Modifier.fillMaxWidth().heightIn(max = 360.dp))
                         FileMeta(info, room)
                     }
-                    MessageText(item.text, palette.onSurface)
-                    CopyMessage(model, room, item, info)
+                    MessageText(item.text, palette.onSurface, selectable = true)
                     if (screen.error != null) Text(stringResource(screen.error), color = palette.error)
                 }
             }, confirmButton = {
@@ -268,6 +277,7 @@ private fun FileMeta(info: FileInfo?, room: Room) {
     Hint(listOfNotNull(size, stringResource(state)).joinToString(" · "))
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun Bubble(model: SampleModel, room: Room, item: Record, author: String, info: FileInfo?, open: () -> Unit) {
     val mine = item.author == room.device
@@ -283,17 +293,22 @@ private fun Bubble(model: SampleModel, room: Room, item: Record, author: String,
             Hint(stamp(item.time))
         }
         val shape = RoundedCornerShape(19.dp, 19.dp, if (mine) 4.dp else 19.dp, if (mine) 19.dp else 4.dp)
-        Column(Modifier.widthIn(max = 306.dp).clip(shape)
-            .background(if (outgoingText) outgoingBubble(night) else palette.surfaceContainerHigh)
-            .clickable(onClick = open).padding(horizontal = 14.dp, vertical = 11.dp)) {
-            if (file) {
-                Picture(model, item, info, 540, Modifier.width(220.dp).heightIn(max = 220.dp).clip(RoundedCornerShape(9.dp)))
-                Text(item.file, fontWeight = FontWeight.Medium, maxLines = 3, overflow = TextOverflow.Ellipsis)
-                FileMeta(info, room)
+        Box {
+            var menu by remember(item.key) { mutableStateOf(false) }
+            Column(Modifier.widthIn(max = 306.dp).clip(shape)
+                .background(if (outgoingText) outgoingBubble(night) else palette.surfaceContainerHigh)
+                .combinedClickable(onClick = open, onLongClickLabel = stringResource(R.string.message_actions),
+                    onLongClick = { menu = true })
+                .padding(horizontal = 14.dp, vertical = 11.dp)) {
+                if (file) {
+                    Picture(model, item, info, 540, Modifier.width(220.dp).heightIn(max = 220.dp).clip(RoundedCornerShape(9.dp)))
+                    Text(item.file, fontWeight = FontWeight.Medium, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                    FileMeta(info, room)
+                }
+                MessageText(item.text, if (outgoingText) Color.White else palette.onSurface, selectable = false)
             }
-            MessageText(item.text, if (outgoingText) Color.White else palette.onSurface, open)
+            MessageMenu(model, room, item, info, menu, { menu = false }, select = open)
         }
-        CopyMessage(model, room, item, info)
     }
 }
 
