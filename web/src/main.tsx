@@ -1,4 +1,4 @@
-import {useEffect, useState} from 'react'
+import {useEffect, useState, useSyncExternalStore} from 'react'
 import {createRoot} from 'react-dom/client'
 import {login, content, type Status, type Message, type Device, type Preferences} from './api'
 import {Language, useT, describe} from './language'
@@ -11,9 +11,15 @@ import {StorageNotice} from './files'
 import {Icon, Logo, Illustration} from './art'
 import {Settings} from './preferences'
 import {usePages, usePanelFocus, TabBar, Viewer} from './viewer'
-import {Horizon} from './scenery'
+import {installWindowDrag} from './windowDrag'
 import './style.css'
 import './workspace.css'
+
+const wideScreen=matchMedia('(min-width: 900px)')
+function watchWidth(change:()=>void) {
+  wideScreen.addEventListener('change',change)
+  return ()=>wideScreen.removeEventListener('change',change)
+}
 
 type Confirm = {kind:'remove', device:Device} | {kind:'delete', message:Message}
 type Pairing = {mode:Mode, status:Status}
@@ -62,8 +68,15 @@ function App({systemZh,setLanguage}:{systemZh:boolean,setLanguage:(value:Prefere
   useEffect(()=>{if(!library)setLibraryDevice(undefined)},[library])
   const preview=canBrowse && !!s?.previews && !archive && !error
   const tabs=usePages(files,items,preview)
-  const covered=!!tabs.active||setting
-  usePanelFocus(setting?'settings':tabs.active?.id||'',tabs.pages.length)
+  const wide=useSyncExternalStore(watchWidth,()=>wideScreen.matches)
+  const [expanded,setExpanded]=useState(false)
+  const [devices,setDevices]=useState(false)
+  const split=wide && !!tabs.active && !setting && !expanded
+  const covered=setting || (!!tabs.active && !split)
+  const author=tabs.active && items?.find(m=>m.id===tabs.active!.id)?.author
+  const source=author && s?.devices.find(d=>d.id===author)?.name
+  useEffect(()=>{if(!tabs.active||!wide)setExpanded(false)},[tabs.active,wide])
+  usePanelFocus(setting?'settings':tabs.active?.id||'',tabs.pages.length,split)
   const select=(id:string)=>{setSetting(false);tabs.select(id);setDrawer(false)}
   const [toast,setToast] = useState('')
   useEffect(()=>{
@@ -77,7 +90,7 @@ function App({systemZh,setLanguage}:{systemZh:boolean,setLanguage:(value:Prefere
   },[toast])
   useEffect(()=>{
     function escape(e:KeyboardEvent) {
-      if (pair||confirm||document.querySelector('dialog[open]'))return
+      if (e.isComposing||e.keyCode===229||e.defaultPrevented||pair||confirm||document.querySelector('dialog[open]'))return
       if ((e.metaKey||e.ctrlKey) && e.key.toLowerCase()==='w'&&tabs.active&&!setting){
         e.preventDefault()
         tabs.close(tabs.active.id)
@@ -85,14 +98,20 @@ function App({systemZh,setLanguage}:{systemZh:boolean,setLanguage:(value:Prefere
       if(e.key==='Escape'){
         if (drawer) setDrawer(false)
         else if(setting) setSetting(false)
+        else if(e.target instanceof HTMLInputElement && e.target.type==='search') {
+          e.preventDefault()
+          setQuery(undefined)
+          document.querySelector<HTMLButtonElement>('.top .search-toggle')?.focus()
+        }
+        else if(wide&&expanded) setExpanded(false)
         else if(tabs.active) tabs.select('')
         else setQuery(undefined)
       }
     }
     document.addEventListener('keydown',escape)
     return ()=>document.removeEventListener('keydown',escape)
-  },[drawer,pair,confirm,setting,tabs])
-  useEffect(()=>{setConfirm(undefined);setQuery(undefined)},[s?.id])
+  },[drawer,pair,confirm,setting,tabs,expanded,wide])
+  useEffect(()=>{setConfirm(undefined);setQuery(undefined);setDevices(false)},[s?.id])
 
   function open(mode: Mode) {
     if (s) setPair({mode,status:s})
@@ -139,15 +158,17 @@ function App({systemZh,setLanguage}:{systemZh:boolean,setLanguage:(value:Prefere
   return <div className={'app'+(drawer?' drawer-open':'')}>
     {drawer && <button className="scrim" aria-label={t('Close menu','收起菜单')} onClick={()=>setDrawer(false)}/>}
     <aside>
-      <div className="brand"><Logo/>KiteHop<button className="mobile icon" onClick={()=>setDrawer(false)} title={t('Close','关闭')}><Icon name="close"/></button></div>
-      <ChatSwitcher closeDrawer={()=>setDrawer(false)}/>
+      <div className="brand" aria-label="KiteHop"><Logo/><button className="mobile icon" onClick={()=>setDrawer(false)} title={t('Close','关闭')}><Icon name="close"/></button></div>
       <nav>
-        <button className={!archive&&!library&&!covered?'selected':''} onClick={()=>navigate(false)}><Icon name="message"/>{t('Messages','消息')}</button>
-        {canBrowse && <button className={library&&!covered?'selected':''} onClick={()=>navigate(false,true)}><Icon name="folder"/>{t('Files','文件')}</button>}
-        {s && typeof s.removed==='boolean' && <button className={archive&&!covered?'selected':''} onClick={()=>navigate(true)}><Icon name="archive"/>{archiveLabel}</button>}
+        <button title={t('Messages','消息')} className={!archive&&!library&&!covered?'selected':''} onClick={()=>navigate(false)}><Icon name="inbox" size={21}/></button>
+        {canBrowse && <button title={t('Files','文件')} className={library&&!covered?'selected':''} onClick={()=>navigate(false,true)}><Icon name="folder" size={21}/></button>}
         {s?.relay&&<Relay notify={setToast}/>}
+        {s && typeof s.removed==='boolean' && <button title={archiveLabel} className={archive&&!covered?'selected':''} onClick={()=>navigate(true)}><Icon name="archive" size={21}/></button>}
       </nav>
-      <div className="devices-label">{t('Devices','设备')}<span>{s?others.length+1:''}</span></div>
+      <button className="devices-link" title={t('Devices','设备')} disabled={!s} onClick={()=>{setDrawer(false);setDevices(true)}}><Icon name="devices" size={21}/></button>
+      <button disabled={!s} title={t('Settings','设置')} className={'settings-link'+(setting?' selected':'')} onClick={()=>{setSetting(true);setDrawer(false)}}><Icon name="gear" size={21}/></button>
+    </aside>
+    {devices && s && <Modal title={t('Devices','设备')+' · '+(others.length+1)} close={()=>setDevices(false)}>
       <div className="devices">
         {local && [local,...others].map((d,i)=>{
           const self = d.id===s?.id
@@ -156,24 +177,24 @@ function App({systemZh,setLanguage}:{systemZh:boolean,setLanguage:(value:Prefere
             <div className="name"><bdi title={d.name+' · '+d.id.slice(0,12)}>{d.name.replace(/\.local$/i,'') || d.name}</bdi>
               <small>{d.removed?t('Removed','已移除'):self?t('This computer','这台电脑'):d.online?t('Online','在线'):t('Offline','离线')}{others.filter(other=>other.name===d.name).length>1&&' · '+d.id.slice(0,6)}</small>
             </div>
-            {s && !self && !archive && !s.removed && <button className="icon danger" title={t('Remove ','移除 ')+d.name} onClick={()=>setConfirm({owner:s.id,kind:'remove',device:d})}><Icon name="close" size={15}/></button>}
+            {s && !self && !archive && !s.removed && <button className="icon danger" title={t('Remove ','移除 ')+d.name} onClick={()=>{setDevices(false);setConfirm({owner:s.id,kind:'remove',device:d})}}><Icon name="close" size={15}/></button>}
           </div>
         })}
       </div>
-      <Horizon/>
-      <button disabled={!s} className={'settings-link'+(setting?' selected':'')} onClick={()=>{setSetting(true);setDrawer(false)}}><Icon name="gear" size={18}/>{t('Settings','设置')}<Icon name="next" size={15}/></button>
-    </aside>
-    <main>
-      {!!tabs.pages.length && <TabBar tabs={tabs} home={library?t('Files','文件'):t('Messages','消息')} select={select} settings={setting}/>}
-      <div className="work-area">
-      <div className="conversation" inert={covered}>
+      {canAdd&&<footer><button className="button primary" onClick={()=>{setDevices(false);open('add')}}><Icon name="plus"/>{addLabel}</button></footer>}
+    </Modal>}
+    <main className={split?'split':''}>
+      <div className="work-area" inert={covered}>
+      <div className="conversation">
       <header className="top">
         <button className="mobile icon" title={t('Devices','设备')} onClick={()=>setDrawer(true)}><Icon name="menu"/></button>
-        <div className="title"><h1>{archive?archiveLabel:library?t('Files','文件'):chats.current?.name||t('My devices','我的设备')}</h1>
-          <small>{activity}</small>
+        <div className="title">
+          {chats.current ? <ChatSwitcher page={archive?archiveLabel:library?t('Files','文件'):undefined} closeDrawer={()=>setDrawer(false)}/> :
+            <h1>{archive?archiveLabel:library?t('Files','文件'):t('My devices','我的设备')}</h1>}
+          <button className="connection" disabled={!s} title={t('Devices','设备')} onClick={()=>setDevices(true)}>{activity}</button>
         </div>
-        {(ready || archive) && <button className="icon" title={t('Search messages','搜索消息')} onClick={()=>setQuery(query===undefined?'':undefined)}><Icon name="search" size={20}/></button>}
-        {canAdd && <button className="button secondary" onClick={()=>open('add')}><Icon name="plus" size={17}/>{addLabel}</button>}
+        {(ready || archive) && <button className="icon search-toggle" title={t('Search messages','搜索消息')} onClick={()=>setQuery(query===undefined?'':undefined)}><Icon name="search" size={20}/></button>}
+        {canAdd && <button className="icon" title={addLabel} onClick={()=>open('add')}><Icon name="plus" size={21}/></button>}
       </header>
       {query!==undefined && <div className="search"><input autoFocus value={query} onChange={e=>setQuery(e.target.value)} type="search" placeholder={t('Search messages','搜索消息')} aria-label={t('Search messages','搜索消息')}/><button className="icon" onClick={()=>setQuery(undefined)} title={t('Close search','关闭搜索')}><Icon name="close"/></button></div>}
       {error ? <div className="center" role="alert"><Logo/><h2>{t('Connection interrupted','连接中断')}</h2><p>{describe(error,t)}</p><button className="button" onClick={()=>refresh(v=>v+1)}>{t('Retry','重试')}</button></div> :
@@ -192,15 +213,21 @@ function App({systemZh,setLanguage}:{systemZh:boolean,setLanguage:(value:Prefere
         </section>
         <div className="security"><Icon name="lock" size={15}/>{t('End-to-end encrypted','端到端加密')}</div>
       </> :
-      <History key={s.id+archive+s.removed+library} covered={covered} preview={preview?tabs.open:undefined} library={library} status={s} items={items} files={files} archive={archive} query={query||''} remove={message=>setConfirm({owner:s.id,kind:'delete',message})} notify={setToast}/>}
+      <History active={tabs.active?.id} key={s.id+archive+s.removed+library} covered={covered} preview={preview?tabs.open:undefined} library={library} status={s} items={items} files={files} archive={archive} query={query||''} remove={message=>setConfirm({owner:s.id,kind:'delete',message})} notify={setToast}/>}
       {ready && s.removed && <div className="recovery"><p>{t('This computer was removed. Add it again from a trusted computer.', '这台电脑已被移除，请通过仍有权限的可信电脑重新配对。')}</p>
         <button className="button primary" onClick={()=>open('rejoin')}>{actionLabel}</button></div>}
       <StorageNotice report={files}/>
       {s?.grouped && !s.removed && <Composer key={s.id} status={s} suspended={covered} hidden={archive || library || !!error} sent={()=>setQuery(undefined)}/>}
       </div>
-      <Settings open={setting} status={s} systemZh={systemZh} back={()=>setSetting(false)}/>
-      {!setting&&tabs.active&&<Viewer key={tabs.active.id} file={tabs.active} notify={setToast}/>}
       </div>
+      {!setting&&!!tabs.pages.length&&<div className={'preview-pane'+(tabs.active?' reading':'')}>
+        <div className="tab-row">
+          <TabBar tabs={tabs} home={library?t('Files','文件'):t('Messages','消息')} select={select} split={split}/>
+          {wide&&tabs.active&&<button className="icon" title={expanded?t('Show conversation','显示聊天'):t('Expand preview','展开预览')} onClick={()=>setExpanded(!expanded)}><Icon name={expanded?'panel':'fit'}/></button>}
+        </div>
+        {tabs.active&&<Viewer key={tabs.active.id} file={tabs.active} source={source} notify={setToast}/>}
+      </div>}
+      <Settings open={setting} status={s} systemZh={systemZh} back={()=>setSetting(false)}/>
       {toast && <div className="toast" role="status">{toast}</div>}
     </main>
     {pair && <Pair {...pair} active={pair.status.id===s?.id} close={()=>{setPair(undefined);refresh(v=>v+1)}} complete={finish}/>}
@@ -213,6 +240,8 @@ function App({systemZh,setLanguage}:{systemZh:boolean,setLanguage:(value:Prefere
 
 const launch = new AbortController()
 const session = login(launch.signal).then(() => true, () => false)
+// login applies the native platform class before its first await.
+installWindowDrag(launch.signal)
 
 function Window() {
   const [language,setLanguage] = useState<Preferences['language']>('system')

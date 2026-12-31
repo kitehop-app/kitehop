@@ -20,7 +20,16 @@ import (
 // an explicit permission request. Take never calls this function.
 func RequestPermission() bool { return bool(C.kh_permission(true)) }
 
-func take(ctx context.Context, screens []Display) (*Frame, error) {
+// Preflight checks access before the caller hides its window. Take checks
+// again in case access changed and never requests permission.
+func Preflight() error {
+	if !bool(C.kh_permission(false)) {
+		return ErrPermission
+	}
+	return nil
+}
+
+func take(ctx context.Context, screens []Display, includeApp bool) (*Frame, error) {
 	var x, y C.int
 	switch C.kh_pointer(&x, &y) {
 	case -1:
@@ -42,7 +51,10 @@ func take(ctx context.Context, screens []Display) (*Frame, error) {
 	}
 	b := d.Bounds
 	rect := C.KHRect{x: C.int(b.Min.X), y: C.int(b.Min.Y), w: C.int(b.Dx()), h: C.int(b.Dy())}
-	request := C.kh_begin(C.uint32_t(id), rect, C.int(w), C.int(h))
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	request := C.kh_begin(C.uint32_t(id), rect, C.int(w), C.int(h), C.bool(includeApp))
 	if request == nil {
 		return nil, ErrUnavailable
 	}
@@ -67,7 +79,7 @@ func take(ctx context.Context, screens []Display) (*Frame, error) {
 		return nil, ErrUnavailable
 	}
 	var windows [maxWindows]C.KHRect
-	n := C.kh_windows(&windows[0], maxWindows)
+	n := C.kh_windows(&windows[0], maxWindows, C.bool(includeApp))
 	for _, r := range windows[:int(n)] {
 		x, y := int(r.x), int(r.y)
 		f.addWindow(image.Rect(x, y, x+int(r.w), y+int(r.h)), b)

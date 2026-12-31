@@ -11,12 +11,14 @@ import (
 	"image/png"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"testing/fstest"
+	"testing/synctest"
 	"time"
 )
 
@@ -33,8 +35,8 @@ func newCaptureFixture(t *testing.T, choose SaveDialog, change func(*CaptureBrid
 	t.Helper()
 	f := &captureFixture{restore: make(chan struct{}, 4)}
 	bridge := &CaptureBridge{
-		Permission: func(context.Context) bool { f.permissions.Add(1); return true },
-		Take: func(context.Context) (*CapturedImage, error) {
+		Permission: func(context.Context) (bool, error) { f.permissions.Add(1); return true, nil },
+		Take: func(context.Context, bool) (*CapturedImage, error) {
 			f.takes.Add(1)
 			img := image.NewRGBA(image.Rect(0, 0, 32, 24))
 			img.SetRGBA(31, 23, color.RGBA{10, 20, 30, 255})
@@ -119,6 +121,196 @@ func (f *captureFixture) waitRestore(t *testing.T) {
 	}
 }
 
+func TestCaptureIncludeAppIsExplicitAndOneShot(t *testing.T) {
+	modes := make(chan bool, 4)
+	released := make(chan struct{}, 4)
+	f := newCaptureFixture(t, nil, func(b *CaptureBridge) {
+		take := b.Take
+		b.Take = func(ctx context.Context, includeApp bool) (*CapturedImage, error) {
+			modes <- includeApp
+			frame, err := take(ctx, includeApp)
+			frame.Release = func() { released <- struct{}{} }
+			return frame, err
+		}
+	})
+	perform(t, request(t, f.Server, "POST", shotPath+"/with-app", "{}", nil), 403)
+	f.post(t, "/with-app", `{"token":"other"}`, 400)
+	f.post(t, "", `{"includeApp":true}`, 400)
+	f.post(t, "/with-app?repeat=true", "{}", 404)
+	for _, path := range []string{"", "/with-app", ""} {
+		res := f.post(t, path, "{}", 200)
+		token := res.Header.Get(captureHeader)
+		res.Body.Close()
+		if got := <-modes; got != (path == "/with-app") {
+			t.Fatalf("capture %q included app: %v", path, got)
+		}
+		f.post(t, "/with-app", "{}", 409)
+		f.post(t, "/close", tokenBody(token), 200)
+		select {
+		case <-released:
+		default:
+			t.Fatal("close acknowledged before the window restore was queued")
+		}
+	}
+	if f.takes.Load() != 3 {
+		t.Fatal("capture started without an explicit request")
+	}
+}
+
+func TestCaptureHandoffRetiresBeforeReuse(t *testing.T) {
+	for _, action := range []string{"close", "expired", "shutdown", "delivery", "presentation"} {
+		t.Run(action, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				released := 0
+				server := &Server{expires: time.Now().Add(time.Hour), capture: &CaptureBridge{
+					Take: func(context.Context, bool) (*CapturedImage, error) {
+						f := &CapturedImage{
+							Image:   image.NewRGBA(image.Rect(0, 0, 2, 2)),
+							Release: func() { released++ },
+							Present: func(context.Context) (func(), error) { return nil, ErrCaptureDisplay },
+						}
+						if action == "delivery" {
+							f.Image = nil
+						}
+						return f, nil
+					},
+				}}
+				call := func(path, body string) int {
+					r := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
+					r.Header.Set("Content-Type", "application/json")
+					w := httptest.NewRecorder()
+					server.captureRequest(w, r, path)
+					return w.Code
+				}
+				status := call("/capture", "{}")
+				if action == "delivery" {
+					if status != 503 {
+						t.Fatal(status)
+					}
+				} else {
+					if status != 200 {
+						t.Fatal(status)
+					}
+					server.mu.Lock()
+					c := server.shot
+					server.mu.Unlock()
+					switch action {
+					case "close":
+						if call("/capture/close", tokenBody(c.token)) != 200 {
+							t.Fatal("close failed")
+						}
+					case "expired":
+						time.Sleep(6 * time.Second)
+						server.mu.Lock()
+						early := released != 0 || server.shot != c
+						server.mu.Unlock()
+						if early {
+							t.Fatal("early hidden window timeout")
+						}
+						time.Sleep(5 * time.Second)
+						synctest.Wait()
+					case "shutdown":
+						server.stopCapture("")
+					case "presentation":
+						if call("/capture/present", tokenBody(c.token)) != 409 {
+							t.Fatal("presentation not rejected")
+						}
+					}
+					select {
+					case <-c.done:
+					default:
+						t.Fatal("capture still busy")
+					}
+				}
+				if released != 1 {
+					t.Fatalf("restore queued %d times before retry", released)
+				}
+				next := server.reserveCapture()
+				if next == nil {
+					t.Fatal("immediate retry failed")
+				}
+				time.Sleep(time.Minute)
+				synctest.Wait()
+				if released != 1 || server.shot != next {
+					t.Fatal("old timer touched a new session")
+				}
+				server.releaseCapture(next)
+			})
+		})
+	}
+}
+
+func TestCaptureExpiresWhileTakingFrame(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		released := 0
+		server := &Server{expires: time.Now().Add(time.Second), capture: &CaptureBridge{
+			Take: func(context.Context, bool) (*CapturedImage, error) {
+				time.Sleep(2 * time.Second)
+				return &CapturedImage{
+					Image:   image.NewRGBA(image.Rect(0, 0, 2, 2)),
+					Release: func() { released++ },
+					Present: func(context.Context) (func(), error) { t.Fatal("presented expired frame"); return nil, nil },
+				}, nil
+			},
+		}}
+		r := httptest.NewRequest(http.MethodPost, "/capture", strings.NewReader("{}"))
+		r.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		server.captureRequest(w, r, "/capture")
+		if w.Code != 409 || !strings.Contains(w.Body.String(), "capture_expired") || w.Header().Get(captureHeader) != "" || released != 1 || server.shot != nil {
+			t.Fatal("expired capture not retired", w.Code, released)
+		}
+	})
+}
+
+func TestPermissionDismissDuringPrompt(t *testing.T) {
+	started := make(chan struct{})
+	done := make(chan struct{})
+	var dismissed atomic.Int32
+	f := newCaptureFixture(t, nil, func(b *CaptureBridge) {
+		b.Permission = func(ctx context.Context) (bool, error) {
+			close(started)
+			select {
+			case <-done:
+			case <-ctx.Done():
+			}
+			return false, errors.New("platform unavailable")
+		}
+		b.DismissGuide = func() {
+			if dismissed.Add(1) == 1 {
+				close(done)
+			}
+		}
+	})
+	perform(t, request(t, f.Server, "POST", shotPath+"/dismiss", "{}", nil), 403)
+	f.post(t, "/dismiss", `{"extra":"field"}`, 400)
+	if dismissed.Load() != 0 {
+		t.Fatal("dismissed without a valid request")
+	}
+	req := request(t, f.Server, "POST", shotPath+"/permission", "{}", f.auth)
+	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
+	defer cancel()
+	finished := make(chan int, 1)
+	go func() {
+		res, err := http.DefaultClient.Do(req.WithContext(ctx))
+		if err != nil {
+			finished <- 0
+			return
+		}
+		res.Body.Close()
+		finished <- res.StatusCode
+	}()
+	select {
+	case <-started:
+	case <-ctx.Done():
+		t.Fatal("prompt did not start")
+	}
+	f.post(t, "/dismiss", "{}", 200)
+	if <-finished != 503 || dismissed.Load() != 1 || f.takes.Load() != 0 {
+		t.Fatal("unexpected permission result")
+	}
+}
+
 func TestCaptureAuthorizationAndIsolation(t *testing.T) {
 	f := newCaptureFixture(t, nil, nil)
 	ordinary := window(t, t.Context(), t.TempDir())
@@ -136,7 +328,7 @@ func TestCaptureAuthorizationAndIsolation(t *testing.T) {
 	forged.Header.Set("Origin", "http://127.0.0.1:1")
 	perform(t, forged, 403)
 	// Capture belongs to a native window, never to a single chat.
-	for _, suffix := range []string{"", "/permission", "/present", "/save", "/close"} {
+	for _, suffix := range []string{"", "/with-app", "/permission", "/dismiss", "/present", "/save", "/close"} {
 		path := "/api/chats/" + strings.Repeat("c", 32) + "/capture" + suffix
 		perform(t, request(t, f.Server, "POST", path, "{}", f.auth), 404)
 	}
@@ -216,7 +408,9 @@ func TestCaptureErrors(t *testing.T) {
 		{ErrCaptureSize, 413, "capture_size"}, {errors.New("do not disclose internal errors"), 503, "capture_unavailable"},
 	} {
 		t.Run(tc.code, func(t *testing.T) {
-			f := newCaptureFixture(t, nil, func(b *CaptureBridge) { b.Take = func(context.Context) (*CapturedImage, error) { return nil, tc.err } })
+			f := newCaptureFixture(t, nil, func(b *CaptureBridge) {
+				b.Take = func(context.Context, bool) (*CapturedImage, error) { return nil, tc.err }
+			})
 			res := f.post(t, "", "{}", tc.status)
 			data, _ := io.ReadAll(res.Body)
 			if strings.TrimSpace(string(data)) != fmt.Sprintf(`{"error":%q}`, tc.code) || f.permissions.Load() != 0 {
@@ -228,8 +422,8 @@ func TestCaptureErrors(t *testing.T) {
 	var restored atomic.Bool
 	f := newCaptureFixture(t, nil, func(b *CaptureBridge) {
 		capture := b.Take
-		b.Take = func(ctx context.Context) (*CapturedImage, error) {
-			frame, err := capture(ctx)
+		b.Take = func(ctx context.Context, includeApp bool) (*CapturedImage, error) {
+			frame, err := capture(ctx, includeApp)
 			frame.Present = func(context.Context) (func(), error) { return func() { restored.Store(true) }, ErrCaptureDisplay }
 			return frame, err
 		}

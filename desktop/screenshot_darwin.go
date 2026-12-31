@@ -18,6 +18,11 @@ typedef struct {
 
 static char khShotTitle;
 
+static bool khShotWindowMatches(void *ptr, bool shown) {
+    NSWindow *w = (NSWindow *)ptr;
+    return w && w.visible == shown;
+}
+
 static void khRestoreShot(void *ptr, KHShotStyle saved) {
     NSWindow *w = (NSWindow *)ptr;
     if (!w) return;
@@ -79,8 +84,19 @@ import (
 	"strconv"
 
 	"github.com/kitehop-app/kitehop/desktop/internal/capture"
+	"github.com/kitehop-app/kitehop/desktop/internal/screenguide"
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
+
+func dismissScreenGuide(win application.Window) {
+	screenguide.Close(win.NativeWindow())
+}
+
+// Wails derives IsVisible from occlusionState, which can lag orderOut
+// and treats a covered window as hidden. Match AppKit window order instead.
+func shotWindowMatches(win application.Window, shown bool) bool {
+	return bool(C.khShotWindowMatches(win.NativeWindow(), C.bool(shown)))
+}
 
 func presentOnDisplay(win application.Window, screen capture.Display) (func(), error) {
 	if win.IsFullscreen() {

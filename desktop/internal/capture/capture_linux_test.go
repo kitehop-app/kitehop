@@ -15,8 +15,10 @@ func TestHeadless(t *testing.T) {
 		t.Setenv(key, "")
 	}
 	b := image.Rect(0, 0, 50, 40)
-	if f, err := Take(t.Context(), []Display{{Bounds: b, Physical: b}}); f != nil || err != ErrNoDisplay {
-		t.Fatal(f, err)
+	for _, includeApp := range []bool{false, true} {
+		if f, err := Take(t.Context(), []Display{{Bounds: b, Physical: b}}, includeApp); f != nil || err != ErrNoDisplay {
+			t.Fatal(f, err)
+		}
 	}
 }
 

@@ -35,9 +35,10 @@ const (
 	maxWindows = 512
 )
 
-// Take must be called off the UI thread, after hiding the application. Put
-// the current screen first for compositors without global cursor coordinates.
-func Take(ctx context.Context, screens []Display) (*Frame, error) {
+// Take runs off the UI thread. Unless includeApp is requested, the caller
+// must hide the window first. Put the current screen first for compositors
+// without global cursor coordinates.
+func Take(ctx context.Context, screens []Display, includeApp bool) (*Frame, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -46,7 +47,7 @@ func Take(ctx context.Context, screens []Display) (*Frame, error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	f, err := take(ctx, screens)
+	f, err := take(ctx, screens, includeApp)
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}

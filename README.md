@@ -36,21 +36,21 @@ Run `kitehop` to see **My devices**. The background service starts when needed. 
 
 ## Keep chats separate
 
-You can keep using **My devices** for everything. To share only selected files with a work computer, open the chat picker in the sidebar and choose **New chat**. Name it, then select **Add a device** there. On the work computer, use **Join a chat** and check the digits. You can give the same chat a different name on each computer.
+You can keep using **My devices** for everything. To share only selected files with a work computer, click the chat name at the top of Messages and choose **New chat**. Name it, then select **Add a device** there. On the work computer, use **Join a chat** and check the digits. You can give the same chat a different name on each computer.
 
 On the command line, use `kitehop chat create Work` and `kitehop chats` to find its local ID. Run `kitehop --chat ID add` there and `kitehop chat join Work` on the other computer. With multiple chats, put `--chat ID` before commands such as `send`, `log`, `devices` and `rejoin`. IDs are local to each computer.
 
-Open **Settings** for language and notification previews. Select a downloaded file in Messages or Files to open a preview. Switch back to open another file, then use the tabs to move between them. Office previews focus on text and tables. Media playback depends on the system.
+Open **Settings** for language and notification previews. Select a downloaded file in Messages or Files to open a preview. In a wide window, the conversation stays on the left while you preview files on the right. Click another file to open it in a new tab. In a narrow window, use the Messages or Files tab to return to the list. Office previews focus on text and tables. Media playback depends on the system.
 
 ## Pass a clipboard item to one device
 
-Open **Clipboard relay** and choose a connected device from any of your chats. Read the clipboard or paste text or a PNG image, check the preview, then press **Send once**. On the other device, choose **Receive**, then **Copy to clipboard**. Items expire after one minute and stay out of chat history.
+Open **Clipboard relay**. Click **Read clipboard** or paste text or a PNG image into the box (⌘V on Mac, Ctrl+V on Windows and Linux). If reading stalls, paste directly. Check the preview, select one connected device from any chat and click **Send once**. On the other device, choose **Receive**, then **Copy to clipboard**. Items expire after one minute and stay out of chat history.
 
 ## Take a screenshot
 
-In the desktop app, click **Take a screenshot** beside the message box. KiteHop hides its window. Click a detected window or drag to select an area. Draw, add text or change colors, then copy, save or choose **Add to message**. Check the chat and click **Send** when ready. Press Escape to cancel.
+In the desktop app, click the **scissors** beside the message box to take a screenshot without KiteHop. To keep the app in the picture, click the arrow next to the scissors and choose **Include KiteHop this time**. Click a detected window or drag to select an area. Draw, add text or change colors, then copy, save or choose **Add to message**. Check the chat and click **Send** when ready. Press Escape to cancel.
 
-On macOS, allow screen recording when prompted. Exit full screen first on macOS and Linux. Window detection depends on the desktop environment. Wayland requires a compatible compositor and `grim` and only offers area selection.
+On macOS, click **Open System Settings** when prompted. Turn on KiteHop under **Screen & System Audio Recording**, then return to KiteHop and click **Continue screenshot**. If macOS asks you to quit and reopen the app, start a new screenshot after reopening. Exit full screen first on macOS and Linux. Window detection depends on the desktop environment. Wayland requires a compatible compositor and `grim` and only offers area selection.
 
 ## Send and save files
 
@@ -101,21 +101,21 @@ KiteHop 用来在你自己的多台设备之间互传文件、文字和图片。
 
 ## 分开使用不同的聊天
 
-平常用**我的设备**就可以。如果只想给工作电脑发部分文件，点侧栏的聊天名称，选择**新建聊天**，命名后在这里点**添加设备**。工作电脑选择**加入聊天**，按提示核对数字。每台电脑可以为同一个聊天取不同的名字。
+平常用**我的设备**就可以。如果只想给工作电脑发部分文件，点消息列表顶部的聊天名称，选择**新建聊天**，命名后在这里点**添加设备**。工作电脑选择**加入聊天**，按提示核对数字。每台电脑可以为同一个聊天取不同的名字。
 
 命令行可用 `kitehop chat create 工作` 创建聊天，再用 `kitehop chats` 查看本机的聊天编号。在这台电脑上运行 `kitehop --chat 编号 add`，另一台运行 `kitehop chat join 工作`。有多个聊天时，在 `send`、`log`、`devices`、`rejoin` 等命令前加 `--chat 编号`，编号以当前电脑显示的为准。
 
-在**设置**里选择语言和通知预览。点消息或文件列表中已下载的文件即可预览。切回列表打开更多文件，点页签在文件之间切换。Office 文档主要显示文字和表格，音视频播放能力取决于系统。
+在**设置**里选择语言和通知预览。点消息或文件列表中已下载的文件即可预览。窗口较宽时，左边保留聊天，右边显示预览。点其他文件可在新页签打开。窗口较窄时，点「消息」或「文件」页签返回列表。Office 文档主要显示文字和表格，音视频播放能力取决于系统。
 
 ## 把剪贴板内容传给一台设备
 
-打开**剪贴板接力**，从所有聊天里选一台已连接的设备。读取剪贴板或粘贴文字、PNG 图片，核对预览后点**发送一次**。在另一台设备上点**接收**，再点**复制到剪贴板**。内容一分钟后过期，不写入聊天记录。
+打开**剪贴板接力**，点**读取剪贴板**，或在输入框里粘贴文字、PNG 图片（Mac 按 ⌘V，Windows 和 Linux 按 Ctrl+V）。读取时也可以直接粘贴。核对内容，从所有聊天中选一台已连接的设备，点**发送一次**。在另一台设备上点**接收**，再点**复制到剪贴板**。内容一分钟后过期，不写入聊天记录。
 
 ## 截图和标注
 
-在桌面应用里点输入框旁的**截图**，KiteHop 会先隐藏窗口。单击识别出的窗口，或拖动框选区域。画线、加文字或形状、选颜色后，可以复制、另存或**添加到消息**。确认当前聊天后再点**发送**。按 Esc 取消。
+点桌面应用输入框旁的**剪刀**，默认截图不包含 KiteHop。想把应用一起截进去，点剪刀旁的箭头，选择**本次包含 KiteHop**。单击识别出的窗口，或拖动框选区域。画线、加文字或形状、选颜色后，可以复制、另存或**添加到消息**。确认当前聊天后再点**发送**。按 Esc 取消。
 
-macOS 首次使用时按提示允许录屏。在 macOS 和 Linux 上请先退出全屏。能否识别窗口取决于桌面环境。Wayland 需要兼容的合成器和 `grim`，仅支持框选。
+在 Mac 上，按提示点**打开系统设置**，在「录屏与系统录音」里打开 KiteHop 旁的开关，返回应用后点**继续截图**。如果系统要求退出并重新打开应用，重开后再点一次剪刀。在 macOS 和 Linux 上请先退出全屏。能否识别窗口取决于桌面环境。Wayland 需要兼容的合成器和 `grim`，仅支持框选。
 
 ## 发送和保存文件
 

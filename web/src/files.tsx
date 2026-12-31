@@ -20,7 +20,7 @@ export function FileLabel({name,size}: {name:string,size?:number}) {
   const t = useT()
   const label = fileName(name,t('Attachment','附件'))
   return <div className="file-label">
-    <span className={'file-icon type '+format(name)}><Icon name={symbol(format(name))} size={21}/></span>
+    <span className={'file-icon type '+format(name)}>{format(name)==='pdf'?'PDF':<Icon name={symbol(format(name))} size={21}/>}</span>
     <span><bdi title={label}>{label}</bdi><small>{size === undefined ? t('Size unknown','大小未知') : bytes(size)}</small></span>
   </div>
 }
@@ -168,7 +168,7 @@ export function FileCard({message,devices,report,actions,readOnly,thumbnails,pre
   </div>
 }
 
-function Thumbnail({device,id,name,size}:{device:string,id:string,name:string,size:number}){
+export function Thumbnail({device,id,name,size}:{device:string,id:string,name:string,size:number}){
   const api=useAPI()
   const [url,set]=useState<string>()
   const owner=useRef<AbortController>(null)
@@ -178,5 +178,5 @@ function Thumbnail({device,id,name,size}:{device:string,id:string,name:string,si
     void imageURL(api,{device,id,name,size},ctl.signal).then(u=>{if(!ctl.signal.aborted)set(u)}).catch(()=>{})
     return ()=>ctl.abort()
   },[api,device,id,name,size])
-  return url?<img alt="" loading="lazy" draggable={false} src={url} onError={()=>{owner.current?.abort();set(undefined)}}/>:null
+  return url?<img alt={name} loading="lazy" draggable={false} src={url} onError={()=>{owner.current?.abort();set(undefined)}}/>:null
 }

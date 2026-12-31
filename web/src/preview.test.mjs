@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import {addPage,closePage,decode,extension,format,hexDump,imageMime,markdownLines,table} from './formats.ts'
+import {albumRows,addPage,closePage,decode,extension,format,hexDump,imageMime,markdownLines,table} from './formats.ts'
 
 test('tabs are distinct by file, retain per-file state and select a neighbour on close',()=>{
   const open=id=>({device:'d',id,name:'notes.pdf',size:128})
@@ -46,4 +46,28 @@ test('names without a suffix are not mistaken for binary viewers',()=>{
   assert.equal(imageMime('a.CUR'),'image/x-icon')
   assert.deepEqual(markdownLines('# title\r\n\r\nend\nlast'),['# title','','end','last'])
   assert.equal(markdownLines('a\n'.repeat(2100)).length,2001)
+})
+
+test('local consecutive photos keep message identity, order and history boundaries',()=>{
+  const t=new Date(2026,0,5,9).getTime()
+  const source=Array.from({length:7},(_,id)=>({id:String(id),author:'a',time_ms:t+id,file:'lake.jpg'}))
+  const files=new Map(source.map(({id})=>[id,{complete:true,size:1048576}]))
+  const groups=(rows=source)=>albumRows(rows,files).map(row=>row.map(m=>m.id).join(''))
+  assert.deepEqual(groups(),['012','345','6'])
+  assert.deepEqual(albumRows(source).map(row=>row.length),Array(7).fill(1))
+  const separated=['01','2','345','6']
+  for(const change of [{author:'b'},{text:'caption'},{file:'note.pdf'},{author_removed:true},{time_ms:t+300001}]){
+    const copy=source.slice()
+    copy[2]={...copy[2],...change}
+    assert.deepEqual(groups(copy),separated)
+  }
+  for(const change of [{complete:false},{cleared:true},{size:0},{size:8388609}]){
+    files.set('2',{complete:true,size:10,...change})
+    assert.deepEqual(groups(),separated)
+  }
+  files.delete('2')
+  assert.deepEqual(groups(),separated)
+  assert.ok(albumRows(source,files).flat().every((item,index)=>item===source[index]))
+  const midnight=new Date(2026,0,6).getTime()
+  assert.deepEqual(groups([{...source[0],time_ms:midnight-1},{...source[1],time_ms:midnight}]),['0','1'])
 })

@@ -52,7 +52,7 @@ int kh_pointer(int *x, int *y) {
     return 0;
 }
 
-KHSnap kh_begin(uint32_t display, KHRect bounds, int width, int height) {
+KHSnap kh_begin(uint32_t display, KHRect bounds, int width, int height, bool includeApp) {
     if (@available(macOS 14.0, *)) {
         @autoreleasepool {
             if (!CGDisplayIsActive(display) || !CGRectEqualToRect(CGDisplayBounds(display),
@@ -76,8 +76,17 @@ KHSnap kh_begin(uint32_t display, KHRect bounds, int width, int height) {
                     }
                     for (SCDisplay *screen in list.displays) {
                         if (screen.displayID != display) continue;
+                        NSArray *excluded = @[];
+                        if (!includeApp) {
+                            for (SCRunningApplication *app in list.applications) {
+                                if (app.processID == getpid()) {
+                                    excluded = @[app];
+                                    break;
+                                }
+                            }
+                        }
                         SCContentFilter *filter = [[NSClassFromString(@"SCContentFilter") alloc]
-                            initWithDisplay:screen excludingWindows:@[]];
+                            initWithDisplay:screen excludingApplications:excluded exceptingWindows:@[]];
                         SCStreamConfiguration *config = [NSClassFromString(@"SCStreamConfiguration") new];
                         config.width = width;
                         config.height = height;
@@ -129,14 +138,14 @@ bool kh_pixels(KHSnap opaque, unsigned char *dst, int width, int height) {
 }
 
 // Only geometry crosses the bridge. Do not read titles or other metadata.
-int kh_windows(KHRect *dst, int capacity) {
+int kh_windows(KHRect *dst, int capacity, bool includeApp) {
     @autoreleasepool {
         CFArrayRef windows = CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements, kCGNullWindowID);
         int count = 0;
         for (NSDictionary *w in (NSArray*)windows) {
             if (count >= capacity) break;
-            if ([w[(id)kCGWindowLayer] intValue] != 0 || [w[(id)kCGWindowOwnerPID] intValue] == getpid() ||
-                [w[(id)kCGWindowAlpha] doubleValue] <= 0) continue;
+            if ([w[(id)kCGWindowLayer] intValue] != 0 || [w[(id)kCGWindowAlpha] doubleValue] <= 0) continue;
+            if (!includeApp && [w[(id)kCGWindowOwnerPID] intValue] == getpid()) continue;
             CGRect rect;
             CFDictionaryRef bounds = (CFDictionaryRef)w[(id)kCGWindowBounds];
             if (!bounds || !CGRectMakeWithDictionaryRepresentation(bounds, &rect)) continue;

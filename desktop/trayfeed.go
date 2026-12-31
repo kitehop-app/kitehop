@@ -149,9 +149,6 @@ func (f *trayFeed) subscribe(ctx context.Context, t http.RoundTripper) {
 	}
 }
 
-func (f *trayFeed) notify(ctx context.Context, t http.RoundTripper, device, id string) {
-	f.notifyChat(ctx, t, "", device, id)
-}
 func (f *trayFeed) notifyChat(ctx context.Context, t http.RoundTripper, scope, device, id string) {
 	sender := f.sender.Load()
 	opened := f.window.opened.Load()

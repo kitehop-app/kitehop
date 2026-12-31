@@ -4,4 +4,4 @@ package capture
 
 import "context"
 
-func take(context.Context, []Display) (*Frame, error) { return nil, ErrUnavailable }
+func take(context.Context, []Display, bool) (*Frame, error) { return nil, ErrUnavailable }
