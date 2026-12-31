@@ -37,6 +37,7 @@ struct ScenePrivacyCover: UIViewRepresentable {
 
     final class Observer: UIView {
         private(set) var cover: UIWindow?
+        private weak var observedScene: UIWindowScene?
         private var inactive = false
         private var locked = false
         private var subscription: AnyCancellable?
@@ -46,11 +47,13 @@ struct ScenePrivacyCover: UIViewRepresentable {
         var appLock: AppLock? {
             didSet {
                 guard oldValue !== appLock else { return }
+                oldValue?.observe(.inactive)
                 subscription = appLock?.$locked.sink { [weak self] value in
                     self?.locked = value
                     self?.refresh()
                 }
                 if appLock == nil { locked = false; refresh() }
+                syncIfAttached()
             }
         }
         var appearance: UIUserInterfaceStyle = .unspecified {
@@ -63,21 +66,41 @@ struct ScenePrivacyCover: UIViewRepresentable {
         override func didMoveToWindow() {
             detach()
             guard let scene = window?.windowScene else { return }
+            observedScene = scene
             let center = NotificationCenter.default
             center.addObserver(self, selector: #selector(hideContent), name: UIScene.willDeactivateNotification, object: scene)
             center.addObserver(self, selector: #selector(backgrounded), name: UIScene.didEnterBackgroundNotification, object: scene)
             center.addObserver(self, selector: #selector(showContent), name: UIScene.didActivateNotification, object: scene)
             inactive = scene.activationState != .foregroundActive
             refresh()
+            syncIfAttached()
+        }
+
+        // The scene is the lock's only lifecycle source. Either the view or
+        // the lock may be attached after didActivate. Leave the SwiftUI view
+        // update before publishing, and never replay a captured phase.
+        private func syncIfAttached() {
+            guard let appLock, let scene = observedScene else { return }
+            DispatchQueue.main.async { [weak self, weak scene, weak appLock] in
+                guard let self, let scene, let appLock, self.appLock === appLock,
+                      self.observedScene === scene, self.window?.windowScene === scene else { return }
+                switch scene.activationState {
+                case .foregroundActive where !self.inactive: appLock.observe(.active)
+                case .background where self.inactive: appLock.observe(.background)
+                default: break
+                }
+            }
         }
 
         func detach() {
             NotificationCenter.default.removeObserver(self)
+            observedScene = nil
+            appLock?.observe(.inactive)
             inactive = false
             dismissCover()
         }
 
-        @objc private func backgrounded() {
+        @objc func backgrounded() {
             inactive = true
             appLock?.observe(.background)
             refresh()
@@ -85,11 +108,15 @@ struct ScenePrivacyCover: UIViewRepresentable {
 
         @objc func hideContent() {
             inactive = true
+            appLock?.observe(.inactive)
             refresh()
         }
 
         @objc func showContent() {
             inactive = false
+            // Commit any pending approval in the scene's activation callback.
+            // SwiftUI can deliver its scenePhase update a render pass later.
+            appLock?.observe(.active)
             refresh()
         }
 
@@ -107,7 +134,7 @@ struct ScenePrivacyCover: UIViewRepresentable {
 
         private func refresh() {
             backgroundColor = inactive && mode == .digits ? UIColor(Color.canvas) : .clear
-            guard let host = window, let scene = host.windowScene else { return }
+            guard let host = window, let scene = observedScene, host.windowScene === scene else { return }
             if locked, let appLock {
                 guard protectedWindow == nil else { return }
                 let mask = cover

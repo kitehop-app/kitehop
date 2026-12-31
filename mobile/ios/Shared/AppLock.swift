@@ -61,7 +61,10 @@ final class AppLock: ObservableObject {
     private var active = false
     private var automatic = true
     private enum Request { case unlock, change(Bool) }
-    private var approved: Request?
+    private enum Verification {
+        case idle, evaluating, approved(Request)
+    }
+    @Published private var verification: Verification = .idle
 
     @Published private(set) var enabled: Bool
     // An extension may synchronously mount its picker in this callback.
@@ -70,7 +73,14 @@ final class AppLock: ObservableObject {
     @Published private(set) var locked: Bool {
         didSet { onLockChange?() }
     }
-    @Published private(set) var checking = false
+    var checking: Bool {
+        if case .evaluating = verification { return true }
+        return false
+    }
+    var awaitingActivation: Bool {
+        if case .approved = verification { return true }
+        return false
+    }
     @Published private(set) var failure: LocalizedStringKey?
 
     init(defaults: UserDefaults? = UserDefaults(suiteName: ShareQueue.group),
@@ -93,7 +103,7 @@ final class AppLock: ObservableObject {
             if enabled { locked = true }
         } else if active {
             refreshPreference()
-            if let approved { accept(approved) }
+            if case let .approved(request) = verification { accept(request) }
             if locked && automatic { unlock() }
         }
     }
@@ -122,15 +132,14 @@ final class AppLock: ObservableObject {
         let old = context
         context = nil
         old?.invalidate()
-        approved = nil
-        checking = false
+        verification = .idle
         failure = nil
     }
 
     private func authenticate(_ request: Request) {
-        guard active, !checking else { return }
+        guard active, case .idle = verification else { return }
         automatic = false
-        checking = true
+        verification = .evaluating
         failure = nil
         let next = makeContext()
         context = next
@@ -147,11 +156,11 @@ final class AppLock: ObservableObject {
                 self.context = nil
                 // The system prompt itself may temporarily deactivate the app.
                 if self.active { self.accept(request) }
-                else { self.approved = request }
+                else { self.verification = .approved(request) }
             } catch {
                 guard let self, self.context === next else { return }
                 self.context = nil
-                self.checking = false
+                self.verification = .idle
                 self.failure = (error as? LAError)?.code == .passcodeNotSet
                     ? "Set a device passcode in Settings, then try again."
                     : "Couldn’t verify your identity. Try again."
@@ -160,8 +169,7 @@ final class AppLock: ObservableObject {
     }
 
     private func accept(_ request: Request) {
-        approved = nil
-        checking = false
+        verification = .idle
         switch request {
         case .unlock:
             locked = false
@@ -202,10 +210,15 @@ struct AppLockScreen: View {
     private var prompt: some View {
         VStack(spacing: 20) {
             Image("KiteWordmark").resizable().scaledToFit().frame(maxWidth: 184).accessibilityHidden(true)
-            Text("KiteHop is locked").font(.title2.bold()).accessibilityAddTraits(.isHeader)
-            if lock.checking {
-                ProgressView("Verifying…").accessibilityIdentifier("appLock.progress")
+            if lock.awaitingActivation {
+                // Authentication is complete. Keep the opaque cover until
+                // this scene can receive input, without a second spinner.
+                Image(systemName: "checkmark.circle.fill").font(.title2)
+                    .accessibilityLabel("Done").accessibilityIdentifier("appLock.approved")
+            } else if lock.checking {
+                ProgressView().accessibilityLabel("Verifying…").accessibilityIdentifier("appLock.progress")
             } else {
+                Text("KiteHop is locked").font(.title2.bold()).accessibilityAddTraits(.isHeader)
                 if let failure = lock.failure {
                     Text(failure).font(.callout).foregroundStyle(Color.muted)
                         .accessibilityIdentifier("appLock.failure")

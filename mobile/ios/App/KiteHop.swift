@@ -146,7 +146,6 @@ private struct KiteHopView: View {
         .onChange(of: appLock.enabled, initial: true) { _, enabled in
             ShareSuggestions.protectChats(enabled)
         }
-        .onChange(of: phase, initial: true) { _, phase in appLock.observe(phase) }
         .onChange(of: workspacePhase, initial: true) { _, phase in observe(phase) }
     }
 
