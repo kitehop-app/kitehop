@@ -27,6 +27,8 @@ type Lease struct {
 	ready             chan struct{}
 	last, tie, serial uint64
 	since             int64
+	takenAt           int64
+	takenSerial       uint64
 	pending           *delivery
 }
 
@@ -35,6 +37,7 @@ type Lease struct {
 type delivery struct {
 	value      Update
 	stamp, tie uint64
+	at         int64
 	paths      map[*Endpoint]struct{}
 }
 
@@ -163,6 +166,7 @@ func (l *Lease) Take() *Update {
 		return nil
 	}
 	l.last, l.tie = p.stamp, p.tie
+	l.takenAt, l.takenSerial = p.at, p.value.Serial
 	for endpoint := range l.x.endpoints {
 		endpoint.out = nil
 	}
@@ -172,6 +176,8 @@ func (l *Lease) Take() *Update {
 // Copy replaces any unsent content. A local unsupported format also fences
 // older in-flight writes, but is never put on the wire. The event time is
 // sampled on this host before reading a possibly slow data provider.
+// The returned serial acknowledges only updates through that point. A
+// newer remote event must survive whether queued or already in the stream.
 func (l *Lease) Copy(at int64, kind Kind, data []byte) (uint64, error) {
 	// The stream establishes both the consent and ordering boundary.
 	// Reject a prior sample before it can touch any pending data.
@@ -190,8 +196,14 @@ func (l *Lease) Copy(at int64, kind Kind, data []byte) (uint64, error) {
 		return 0, ErrUnavailable
 	}
 	if p := l.current(); p != nil {
+		if at < p.at {
+			return p.value.Serial - 1, nil
+		}
 		l.last = p.stamp
+	} else if at < l.takenAt {
+		return l.takenSerial - 1, nil
 	}
+	l.takenAt = 0
 	l.pending = nil
 	l.serial++
 	l.last = max(l.last+1, uint64(at))
@@ -268,7 +280,8 @@ func (e *Endpoint) Receive(c *pb.Clipboard) {
 	}
 	// A hybrid timestamp advances on a local copy even if the source clock
 	// is behind. Never let a bogus far-future packet pin the clipboard.
-	if c.Sequence > uint64(time.Now().Add(time.Minute).UnixNano()) ||
+	now := time.Now()
+	if c.Sequence > uint64(now.Add(time.Minute).UnixNano()) ||
 		c.Sequence < l.last || c.Sequence == l.last && c.Event <= l.tie {
 		return
 	}
@@ -290,6 +303,12 @@ func (e *Endpoint) Receive(c *pb.Clipboard) {
 		return
 	}
 	l.serial++
-	l.pending = &delivery{value: Update{Serial: l.serial, Kind: kind, Data: c.Data}, stamp: c.Sequence, tie: c.Event, paths: map[*Endpoint]struct{}{e: {}}}
+	// Compare against the copy time, not just network arrival. A peer
+	// clock ahead of ours cannot fence a copy made after local receipt.
+	l.pending = &delivery{
+		value: Update{Serial: l.serial, Kind: kind, Data: c.Data},
+		stamp: c.Sequence, tie: c.Event, at: min(int64(c.Sequence), now.UnixNano()),
+		paths: map[*Endpoint]struct{}{e: {}},
+	}
 	signal(l.ready)
 }

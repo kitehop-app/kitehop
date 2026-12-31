@@ -221,3 +221,63 @@ func TestClipboardWithdrawBeforeCommit(t *testing.T) {
 		t.Fatal("lost local copy")
 	}
 }
+
+func TestSlowCopyDoesNotOvertakeNewerPeer(t *testing.T) {
+	for _, take := range []bool{false, true} {
+		synctest.Test(t, func(t *testing.T) {
+			var a, b Exchange
+			left, right := openLease(t, &a), openLease(t, &b)
+			out, in := a.Attach(t.Context()), b.Attach(t.Context())
+			out.Receive(in.Next())
+			in.Receive(out.Next())
+			started := time.Now().UnixNano()
+			time.Sleep(time.Millisecond)
+			right.copyText(t, "new")
+			packet := in.Next()
+			// An ahead-of-time peer must not prevent the next local copy.
+			packet.Sequence += uint64(20 * time.Second)
+			out.Receive(packet)
+			var update *Update
+			if take {
+				update = left.Take()
+			}
+			time.Sleep(time.Millisecond)
+			through, err := left.Copy(started, Text, []byte("late"))
+			if err != nil || out.Next() != nil {
+				t.Fatal("slow local read replaced a newer peer event", take, err)
+			}
+			if !take {
+				update = left.Take()
+			}
+			if update == nil || through >= update.Serial || string(update.Data) != "new" {
+				t.Fatal("response discarded the new inbound event", take)
+			}
+			left.copyText(t, "later")
+			in.Receive(out.Next())
+			if u := right.Take(); u == nil || string(u.Data) != "later" {
+				t.Fatal("fast clock suppressed a subsequent local copy", take)
+			}
+		})
+	}
+}
+
+func TestDelayedPeerDoesNotOvertakeLocalRead(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var a, b Exchange
+		left, right := openLease(t, &a), openLease(t, &b)
+		out, in := a.Attach(t.Context()), b.Attach(t.Context())
+		out.Receive(in.Next())
+		in.Receive(out.Next())
+		right.copyText(t, "old")
+		time.Sleep(time.Millisecond)
+		started := time.Now().UnixNano()
+		time.Sleep(time.Millisecond)
+		out.Receive(in.Next())
+		if _, err := left.Copy(started, Text, []byte("new")); err != nil || left.Take() != nil {
+			t.Fatal("older in-flight event blocked a later copy", err)
+		}
+		if p := out.Next(); p == nil || string(p.Data) != "new" {
+			t.Fatal("missing new event")
+		}
+	})
+}

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -213,4 +214,54 @@ func TestNewInboundCopiesDoNotExtendBlockedRead(t *testing.T) {
 			t.Fatal("inbound copies restarted read retries")
 		}
 	})
+}
+
+type acknowledged struct {
+	incoming
+	reply string
+}
+
+func (s *acknowledged) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.Method != "POST" {
+		return s.incoming.RoundTrip(req)
+	}
+	s.copies.Add(1)
+	return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(s.reply))}, nil
+}
+
+func TestPeerCopySurvivesLocalReadRetries(t *testing.T) {
+	for _, tc := range []struct {
+		reply      string
+		inbound    uint64
+		wantWrites int
+	}{
+		{"0", 1, 1}, {"1", 2, 1}, {"3", 2, 0}, {"null", 2, 0},
+	} {
+		synctest.Test(t, func(t *testing.T) {
+			b := &busy{}
+			b.written = make(chan uint64, 1)
+			s := &acknowledged{incoming: incoming{feed: make(chan *io.PipeWriter, 1)}, reply: tc.reply}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			go run(ctx, b, s, new(atomic.Bool))
+			updates := json.NewEncoder(<-s.feed)
+			synctest.Wait()
+			// Begin reading a busy local clipboard, then queue the peer event
+			// during a retry. Only discard it if the response covers its serial.
+			time.Sleep(60 * time.Millisecond)
+			synctest.Wait()
+			if b.reads.Load() != 1 {
+				t.Fatal("missing first attempt")
+			}
+			if err := updates.Encode(relay.Update{Serial: tc.inbound, Kind: relay.Text, Data: []byte("new")}); err != nil {
+				t.Fatal(err)
+			}
+			synctest.Wait()
+			time.Sleep(240 * time.Millisecond)
+			synctest.Wait()
+			if b.reads.Load() != 5 || s.copies.Load() != 1 || len(b.written) != tc.wantWrites {
+				t.Fatal("wrong clipboard decision for acknowledged serial", tc.reply)
+			}
+		})
+	}
 }

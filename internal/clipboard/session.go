@@ -119,7 +119,6 @@ func run(parent context.Context, b Board, t http.RoundTripper, problem *atomic.B
 				} else {
 					problem.Store(false)
 				}
-				waiting = nil
 				// Expensive image conversion can finish after the next copy.
 				if now, err := b.Version(); err != nil || now != current {
 					continue
@@ -129,7 +128,11 @@ func run(parent context.Context, b Board, t http.RoundTripper, problem *atomic.B
 					return
 				}
 				version, serial, at, reads = current, next, 0, 0
-				continue
+				// An inbound update may already be waiting after a read retry.
+				if waiting == nil || waiting.Serial <= serial {
+					waiting = nil
+					continue
+				}
 			}
 		}
 		if waiting == nil || ctx.Err() != nil {
@@ -164,9 +167,10 @@ func publish(parent context.Context, t http.RoundTripper, id string, c api.Clipb
 		return 0, err
 	}
 	defer res.Body.Close()
-	var serial uint64
-	if res.StatusCode != 200 || json.NewDecoder(io.LimitReader(res.Body, 64)).Decode(&serial) != nil || serial == 0 {
+	// Zero is a valid boundary before the first update. Reject JSON null.
+	var serial *uint64
+	if res.StatusCode != 200 || json.NewDecoder(io.LimitReader(res.Body, 64)).Decode(&serial) != nil || serial == nil {
 		return 0, relay.ErrUnavailable
 	}
-	return serial, nil
+	return *serial, nil
 }
