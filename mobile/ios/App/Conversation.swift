@@ -397,21 +397,7 @@ private struct MessageBubble: View {
             if let name = item.message.file {
                 Button(action: open) {
                     if item.reservesPhotoTile {
-                        Color.field.frame(maxWidth: 300).aspectRatio(1.6, contentMode: .fit)
-                            .overlay {
-                                if item.file?.complete == true {
-                                    AttachmentImage(item: item)
-                                } else {
-                                    VStack(spacing: 8) {
-                                        Image(systemName: item.chat.isDissolved ? "lock" : "arrow.down.circle")
-                                            .font(.title)
-                                        Text(verbatim: safeName(name)).font(.subheadline).lineLimit(1)
-                                        if let size = item.file?.formatted, !size.isEmpty {
-                                            Text(verbatim: size).font(.caption).foregroundStyle(Color.muted)
-                                        }
-                                    }.padding(12)
-                                }
-                            }.clipShape(RoundedRectangle(cornerRadius: 16))
+                        AttachmentImage(item: item, standalone: true)
                     } else {
                         HStack(spacing: 12) {
                             AttachmentIcon(name: name)
@@ -442,13 +428,14 @@ private struct Composer: View {
     @EnvironmentObject private var model: SampleModel
     @State private var showFiles = false
     @State private var showPhotos = false
-    @State private var importing = false
-    @State private var photo: PhotosPickerItem?
-    @State private var attachment: Attachment?
+    private var importing: Bool { model.importing.contains(chat.id) }
+    @State private var photos: [PhotosPickerItem] = []
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let chat: Chat
 
+    private var files: [Attachment] { model.attachments[chat.id] ?? [] }
     private var draft: String { model.drafts[chat.id] ?? "" }
-    private var tooLong: Bool { draft.utf8.count > (attachment == nil ? 1 << 20 : 2048) }
+    private var tooLong: Bool { draft.utf8.count > (files.isEmpty ? 1 << 20 : 2048) }
 
     var body: some View {
         VStack(spacing: 4) {
@@ -456,17 +443,21 @@ private struct Composer: View {
                 Text("Shorten the message before sending.").font(.footnote).foregroundStyle(.red)
                     .padding(.horizontal, 14).padding(.top, 8)
             }
-            if importing { ProgressView().padding(.top, 10) }
-            if let attachment {
-                HStack(spacing: 12) {
-                    AttachmentIcon(name: attachment.url.lastPathComponent)
-                    Text(verbatim: attachment.url.lastPathComponent).lineLimit(2)
-                    Spacer()
-                    Button { self.attachment = nil } label: {
-                        Image(systemName: "xmark.circle.fill").frame(width: 44, height: 44)
-                            .accessibilityLabel("Remove attachment")
-                    }
-                }.padding(.leading, 12).padding(.top, 6)
+            if !files.isEmpty || importing {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(alignment: .bottom, spacing: 8) {
+                        ForEach(files) { file in
+                            DraftTile(file: file) {
+                                model.attachments[chat.id]?.removeAll { $0 === file }
+                            }.disabled(model.busy)
+                        }
+                        if importing {
+                            ProgressView().frame(width: TileShape.height, height: TileShape.height)
+                                .background(Color.field, in: TileShape.mask)
+                        }
+                    }.padding(.horizontal, 6)
+                }.frame(height: TileShape.height).padding(.top, 5)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: files.map(\.id))
             }
             HStack(alignment: .bottom, spacing: 6) {
                 Menu {
@@ -476,7 +467,7 @@ private struct Composer: View {
                     Image(systemName: "plus").font(.title2.weight(.medium)).foregroundStyle(Color.primary)
                         .frame(width: 44, height: 44).contentShape(Circle())
                 }.accessibilityLabel("Attach").disabled(model.busy)
-                let destination: LocalizedStringKey = "Send to \(chat.title)…"
+                let destination: LocalizedStringKey = files.count > 1 ? "Add a caption to the first file…" : "Send to \(chat.title)…"
                 // Keep focus while the store reopens. Only actions require a live session.
                 TextField(destination, text: Binding(get: { draft }, set: { model.drafts[chat.id] = $0 }),
                           prompt: Text(destination).foregroundColor(.primary.opacity(0.68)), axis: .vertical)
@@ -487,52 +478,53 @@ private struct Composer: View {
                     Image(systemName: "arrow.up").font(.title3.bold()).foregroundStyle(Color.onControl)
                         .frame(width: 40, height: 40).background(Color.controlInk, in: Circle())
                         .frame(width: 44, height: 44).contentShape(Circle())
-                }.disabled(model.busy || tooLong || (attachment == nil && draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
+                }.disabled(model.busy || tooLong || (files.isEmpty && draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
                     .accessibilityLabel("Send")
             }.disabled(importing)
         }
         .padding(6)
         .modifier(ComposerGlass())
         .padding(.horizontal, 13).padding(.vertical, 6)
-        .photosPicker(isPresented: $showPhotos, selection: $photo, matching: .any(of: [.images, .videos]))
-        .fileImporter(isPresented: $showFiles, allowedContentTypes: [.item]) { result in
-            guard case .success(let url) = result else { return }
-            prepare { try await Task.detached { try Attachment.stage(url) }.value }
+        .photosPicker(isPresented: $showPhotos, selection: $photos, selectionBehavior: .ordered, matching: .any(of: [.images, .videos]))
+        .fileImporter(isPresented: $showFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
+            guard case .success(let urls) = result else { return }
+            prepare(urls) { url in try await Task.detached { try Attachment.stage(url) }.value }
         }
-        .onChange(of: photo) { _, selected in
-            guard let selected else { return }
-            photo = nil
-            prepare { try await selected.loadTransferable(type: Attachment.self) }
+        .onChange(of: photos) { _, selected in
+            guard !selected.isEmpty else { return }
+            photos = []
+            prepare(selected) { try await $0.loadTransferable(type: Attachment.self) }
         }
     }
 
-    private func prepare(_ load: @escaping () async throws -> Attachment?) {
-        importing = true
+    private func prepare<T>(_ items: [T], load: @escaping (T) async throws -> Attachment?) {
+        guard model.importing.insert(chat.id).inserted else { return }
         Task {
-            defer { importing = false }
-            do {
-                guard let ready = try await load() else { throw DeviceStore.Failure.operation }
-                attachment = ready
-            } catch { model.actionError = "Could not open this attachment." }
+            defer { model.importing.remove(chat.id) }
+            for item in items {
+                do {
+                    guard let ready = try await load(item) else { throw DeviceStore.Failure.operation }
+                    guard let directory = model.directory, let current = directory.chat(chat.id),
+                          current.device == chat.device, directory.canManage(current) else { return }
+                    model.attachments[chat.id, default: []].append(ready)
+                } catch { model.actionError = "Could not open this attachment." }
+            }
         }
     }
 
     private func send() {
-        guard let directory = model.directory, let current = directory.chat(chat.id),
+        guard !importing, let directory = model.directory, let current = directory.chat(chat.id),
               current.device == chat.device, directory.canManage(current) else { return }
         let text = draft
-        let request: DeviceRequest
-        if let attachment {
-            request = .sendFile(chat: chat.id, file: attachment.url, caption: text)
-        } else {
-            request = .api(chat.path + "/messages", ChatInput(text: text))
+        if !files.isEmpty {
+            model.sendFiles(in: chat, caption: text)
+            return
         }
-        model.submit(request, returning: Receipt.self) { [attachment] _ in
+        model.submit(.api(chat.path + "/messages", ChatInput(text: text)), returning: Receipt.self) { _ in
             if let current = model.directory?.chat(chat.id), current.device == chat.device,
                let target = model.directory?.shareTarget(for: current),
                directory.shareTarget(for: chat)?.id == target.id { ShareSuggestions.sent(target) }
             if model.drafts[chat.id] == text { model.drafts[chat.id] = nil }
-            if self.attachment === attachment { self.attachment = nil }
         }
     }
 }

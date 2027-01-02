@@ -128,6 +128,7 @@ struct AttachmentImage: View {
     @Environment(\.scenePhase) private var phase
     @State private var image: UIImage?
     let item: HistoryItem
+    var standalone = false
 
     private var canLoadThumbnail: Bool {
         item.reservesPhotoTile && item.file?.complete == true && item.file?.size != nil
@@ -136,7 +137,24 @@ struct AttachmentImage: View {
     var body: some View {
         Group {
             if let image {
-                Image(uiImage: image).resizable().scaledToFill()
+                if standalone {
+                    Color.clear.frame(width: TileShape.width(image.size), height: TileShape.height)
+                        .overlay { Image(uiImage: image).resizable().scaledToFill() }
+                        .clipShape(TileShape.mask)
+                        .overlay(TileShape.mask.strokeBorder(Color.primary.opacity(0.11)))
+                        .contentShape(TileShape.mask)
+                } else {
+                    Image(uiImage: image).resizable().scaledToFill()
+                }
+            } else if standalone {
+                VStack(spacing: 5) {
+                    Image(systemName: item.file?.complete == true ? "photo" : item.chat.isDissolved ? "lock" : "arrow.down.circle")
+                    Text(verbatim: safeName(item.message.summary)).lineLimit(2).font(.caption)
+                    if let size = item.file?.formatted, !size.isEmpty {
+                        Text(verbatim: size).font(.caption2).foregroundStyle(Color.muted)
+                    }
+                }.padding(8).frame(width: 128, height: TileShape.height)
+                    .background(Color.field, in: TileShape.mask).clipShape(TileShape.mask)
             } else {
                 VStack {
                     AttachmentIcon(name: item.message.summary)

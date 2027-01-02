@@ -313,3 +313,5 @@
 "Go to page" = "跳转到指定页";
 "Page number" = "页码";
 "Go" = "跳转";
+"Add a caption to the first file…" = "为第一个文件添加说明…";
+"Upload stopped. Check your messages before sending again." = "上传已停止，重发前请核对最后一条消息。";

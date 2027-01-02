@@ -29,17 +29,20 @@ final class SampleModel: ObservableObject {
         didSet {
             updateRelay()
             guard let current = displayedDirectory else { return }
-            for id in drafts.keys {
+            for id in Set(drafts.keys).union(attachments.keys) {
                 if let chat = current.chat(id), !chat.isDissolved,
                    (chat.primary ? current.status : current.otherStatus[id])?.removed != true,
                    oldValue == nil || oldValue?.chat(id)?.device == chat.device { continue }
                 drafts[id] = nil
+                attachments[id] = nil
             }
         }
     }
     var directory: ChatDirectory? { status == nil ? nil : displayedDirectory }
     var showsActivity: Bool { busy && status != nil }
     private(set) var historySession = 0
+    @Published var importing = Set<String>()
+    @Published var attachments: [String: [Attachment]] = [:]
     @Published var drafts: [String: String] = [:]
     @Published var actionError: LocalizedStringKey?
     @Published private(set) var nearby: [String] = []
@@ -196,6 +199,7 @@ final class SampleModel: ObservableObject {
                     }
                     if let draftOwner, draftOwner != update.snapshot.id {
                         drafts.removeAll()
+                        attachments.removeAll()
                         draft = ""
                     }
                     draftOwner = update.snapshot.id
@@ -254,6 +258,36 @@ extension SampleModel {
         try Task.checkCancellation()
         guard foreground, readSession == expected else { throw CancellationError() }
         return response
+    }
+
+    func sendFiles(in chat: Chat, caption: String) {
+        guard foreground, !busy, !importing.contains(chat.id), let files = attachments[chat.id], !files.isEmpty else { return }
+        busy = true
+        revision += 1
+        let expected = revision
+        work.enqueue { [self] in
+            defer { if revision == expected { busy = false } }
+            for (index, file) in files.enumerated() {
+                guard foreground, revision == expected, let directory, let current = directory.chat(chat.id),
+                      current.device == chat.device, directory.canManage(current),
+                      attachments[chat.id]?.first === file else { return }
+                do {
+                    _ = try await store.exchange(.sendFile(chat: chat.id, file: file.url, caption: index == 0 ? caption : ""))
+                    guard attachments[chat.id]?.first === file else { return }
+                    attachments[chat.id]?.removeFirst()
+                    if attachments[chat.id]?.isEmpty == true { attachments[chat.id] = nil }
+                    if index == 0, drafts[chat.id] == caption { drafts[chat.id] = nil }
+                    if index == 0, let target = directory.shareTarget(for: current) { ShareSuggestions.sent(target) }
+                } catch {
+                    if revision == expected { actionError = "Upload stopped. Check your messages before sending again." }
+                    break
+                }
+            }
+            if revision == expected, let updated = try? await store.poll(peers: nearby), revision == expected {
+                status = updated.snapshot
+                if let next = updated.directory { displayedDirectory = next.usingLocalModel(deviceName) }
+            }
+        }
     }
 
     func submit<T: Decodable & Sendable>(_ request: DeviceRequest, returning type: T.Type,
