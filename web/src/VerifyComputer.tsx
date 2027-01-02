@@ -20,17 +20,27 @@ export function VerificationBoundary({children}:{children:ReactNode}){
       if(finished||signal.aborted)return
       if(checking){again ||= required;return}
       checking=true
+      let retried=false
       try {
         do {
           again=false
-          const status=await client('').get<Status>('status',signal)
-          if(signal.aborted)return
-          if(!status?.id)throw Error('service')
-          if(status.verifying){finished=true;verify(status);return}
+          try {
+            const status=await client('').get<Status>('status',signal)
+            if(signal.aborted)return
+            if(!status?.id)throw Error('service')
+            if(status.verifying){finished=true;verify(status);return}
+          }catch{
+            if(signal.aborted)return
+            // A lock event may belong to the next service, after this read
+            // started. Try that service once before showing the retry page.
+            if(!again||retried){
+              if(required||again){finished=true;fail(true)}
+              return
+            }
+            retried=true
+          }
           required ||= again
         }while(again)
-      }catch{
-        if(!signal.aborted&&(required||again)){finished=true;fail(true)}
       }finally{
         checking=false
         if(!signal.aborted)wait(false)

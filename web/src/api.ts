@@ -133,9 +133,10 @@ export class StreamEnded extends Error {}
 async function requireSuccess(response:Response) {
   if(response.ok)return
   if(response.status===403)throw Error('session')
-  const code=(await response.json().catch(()=>null))?.error
+  const raw=(await response.json().catch(()=>null))?.error
+  const code=typeof raw==='string'?raw:''
   if((response.status===423&&!code||code==='verification_required')&&typeof window!=='undefined')window.dispatchEvent(new Event('kitehop-verify'))
-  throw Error(typeof code==='string'&&code?code:'service')
+  throw Error(code||'service')
 }
 
 export function client(chat:string) {
