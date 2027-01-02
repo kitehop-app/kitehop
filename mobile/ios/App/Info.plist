@@ -28,6 +28,8 @@
     <array>
         <string>_kitehop._tcp</string>
     </array>
+    <key>NSCameraUsageDescription</key>
+    <string>Scan a pairing code on your other device.</string>
     <key>NSLocalNetworkUsageDescription</key>
     <string>Find and pair your devices to share messages, photos and files over your local network.</string>
     <key>UILaunchScreen</key>

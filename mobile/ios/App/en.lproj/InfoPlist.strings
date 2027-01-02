@@ -1,3 +1,4 @@
 "CFBundleDisplayName" = "KiteHop";
 "NSLocalNetworkUsageDescription" = "Find and pair your devices to share messages, photos and files over your local network.";
 "NSFaceIDUsageDescription" = "Use Face ID to unlock KiteHop and verify changes to App Lock.";
+"NSCameraUsageDescription" = "Scan a pairing code on your other device.";

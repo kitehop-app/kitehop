@@ -315,3 +315,9 @@
 "Go" = "Go";
 "Add a caption to the first file…" = "Add a caption to the first file…";
 "Upload stopped. Check your messages before sending again." = "Upload stopped. Check your messages before sending again.";
+"Verify the new device" = "Verify the new device";
+"Scan pairing code" = "Scan pairing code";
+"Scan the code shown in KiteHop." = "Scan the code shown in KiteHop.";
+"Camera unavailable. Enter the six digits instead." = "Camera unavailable. Enter the six digits instead.";
+"Scan with your paired device or enter the six digits there." = "Scan with your paired device or enter the six digits there.";
+"Stop scanning" = "Stop scanning";

@@ -315,3 +315,9 @@
 "Go" = "跳转";
 "Add a caption to the first file…" = "为第一个文件添加说明…";
 "Upload stopped. Check your messages before sending again." = "上传已停止，重发前请核对最后一条消息。";
+"Verify the new device" = "验证新设备";
+"Scan pairing code" = "扫描配对码";
+"Scan the code shown in KiteHop." = "请扫描 KiteHop 显示的二维码。";
+"Camera unavailable. Enter the six digits instead." = "相机不可用，请输入六位配对码。";
+"Scan with your paired device or enter the six digits there." = "用已配对的设备扫码，也可以在那台设备上输入下方六位数字。";
+"Stop scanning" = "停止扫描";

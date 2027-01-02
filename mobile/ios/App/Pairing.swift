@@ -249,7 +249,10 @@ struct PairingView: View {
                 }
             Text("Confirm the match on your new device.")
         case "code", "confirm":
-            Text("Enter these digits on your existing device. Wait until it says they match.")
+            if status.step == "code" {
+                Text("Scan with your paired device or enter the six digits there.")
+                PairingCodeImage(digits: status.code).protectPairingDigits()
+            }
             Text(verbatim: "\(status.code.prefix(3)) \(status.code.suffix(3))")
                 .font(.system(.largeTitle, design: .rounded).weight(.bold)).monospacedDigit()
                 .tracking(4).foregroundStyle(Color.hop).frame(maxWidth: .infinity, minHeight: 84)
@@ -287,7 +290,14 @@ private struct DigitsEntry: View {
     @State private var digits = ""
 
     var body: some View {
-        Text("Enter the six digits on the new device").font(.title2.bold())
+        Text("Verify the new device").font(.title2.bold())
+        ScanPairingCode { code in
+            guard !model.busy, !token.isEmpty, model.status?.step == "digits",
+                  model.status?.token == token else { return }
+            digits = ""
+            model.perform(.digits(token: token, value: code))
+        }.disabled(model.busy)
+        Text("Enter the six digits on the new device").font(.subheadline).foregroundStyle(Color.muted)
         PairingDigits(text: $digits).frame(maxWidth: 398).frame(maxWidth: .infinity).protectPairingDigits()
         Button("Check digits") {
             model.perform(.digits(token: token, value: digits))
