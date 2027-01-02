@@ -34,7 +34,6 @@ export function fileError(error:unknown, t:ReturnType<typeof useT>) {
     case 'unavailable': return t('File unavailable. Bring a device with a complete copy online.','文件暂不可用，请让保留完整文件的设备上线。')
     case 'canceled': return t('Canceled','已取消')
     case 'caption': return t('Shorten the caption to 2,048 bytes or less.','请将说明缩短至 2048 字节以内。')
-    case 'one_file': return t('Attach one file at a time.','一次只能添加一个附件。')
     case 'upload_stopped': return t('Upload stopped. Check your messages before sending again.','已停止上传。再次发送前，请先检查消息记录。')
     default: return describe(error,t)
   }

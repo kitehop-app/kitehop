@@ -77,6 +77,8 @@ On macOS, click **Open System Settings** when prompted. Turn on KiteHop under **
 
 ## Send and save files
 
+On desktop, select several files with the paperclip, drop them into the conversation, or paste them. Remove any you don’t want, then click Send once. Each file is sent as a separate message, in order. The caption goes with the first file. If an upload stops, check the last message before sending the remaining files.
+
 1. Run `kitehop send-file photo.jpg` on the sending computer. This shares the file with the devices in the selected device group.
 2. On the receiving computer, run `kitehop log` and find the file name. Use the first column as `ID` in the commands below.
 3. Files up to 100 MB download automatically while space allows. Run `kitehop fetch ID` for larger files or if the download would take your stored downloads over 20 GB. Keep a device with the file online until the download finishes. Interrupted transfers resume after reconnecting.
@@ -166,6 +168,8 @@ If the result is uncertain, run `kitehop rejoin` without an address to resume. T
 在 Mac 上，按提示点**打开系统设置**，在「录屏与系统录音」里打开 KiteHop 旁的开关，返回应用后点**继续截图**。如果系统要求退出并重新打开应用，重开后再点一次剪刀。在 macOS 和 Linux 上请先退出全屏。能否识别窗口取决于桌面环境。Wayland 需要兼容的合成器和 `grim`，仅支持框选。
 
 ## 发送和保存文件
+
+桌面端可以点回形针多选文件，也可以拖入或粘贴多个文件。发送前可以逐个移除。点一次发送，每个文件会按顺序单独发出，说明附在第一个文件上。上传中断后，先核对最后一条消息，再发送剩余文件。
 
 1. 在发送端运行 `kitehop send-file photo.jpg`。文件会分享给当前设备组里的设备。
 2. 在接收端运行 `kitehop log`，找到文件名。把下面命令中的 `ID` 换成该行第一列的编号。

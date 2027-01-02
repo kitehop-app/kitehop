@@ -2,6 +2,7 @@ import {lazy, memo, Suspense, useCallback, useContext, useEffect, useLayoutEffec
 import {useVirtualizer} from '@tanstack/react-virtual'
 import {anchorHistoryResize} from './historyScroll'
 import {useImageMenu} from './imageMenu'
+import {sendAttachments} from './attachments'
 import {Screen} from './Screen'
 import {chatName,useChats} from './chats'
 import {useAPI, useLifetime} from './live'
@@ -253,18 +254,27 @@ export function Composer({sent,hidden,status,suspended}: {sent:()=>void,hidden:b
   const recipient=current&&chatName(current,t,entries)
   const draftKey=(current?.id||'')+'/'+status.id
   const [text,setText] = useState(()=>drafts.get(draftKey)?.text||'')
-  const [file,setFile] = useState<File|undefined>(()=>drafts.get(draftKey)?.file)
+  const [files,setFiles] = useState<File[]>(()=>drafts.get(draftKey)?.files||[])
+  const attached = files.length > 0
+  const [error,setError] = useState<unknown>(()=>drafts.get(draftKey)?.stopped?Error('upload_stopped'):null)
   useLayoutEffect(()=>{
-    if(text||file)drafts.set(draftKey,{text,file})
+    const stopped=error instanceof Error && error.message==='upload_stopped'
+    if(text||files.length)drafts.set(draftKey,{text,files,stopped})
     else drafts.delete(draftKey)
-  },[text,file,drafts,draftKey])
+  },[text,files,drafts,draftKey,error])
   const [dragging,setDragging] = useState(false)
-  const [sending,setSending] = useState(false)
-  const [error,setError] = useState<unknown>()
+  const [batchSize,setBatchSize] = useState<number>()
+  const sending = batchSize !== undefined
   const input = useRef<HTMLTextAreaElement>(null)
   const picker = useRef<HTMLInputElement>(null)
   const pending = useRef<AbortController | null>(null)
   const life = useLifetime()
+  useLayoutEffect(()=>()=>{
+    if (!pending.current) return
+    pending.current.abort()
+    const draft=drafts.get(draftKey)
+    if (draft?.files.length) drafts.set(draftKey,{...draft,stopped:true})
+  },[drafts,draftKey])
   useLayoutEffect(()=>{
     const el = input.current
     if (!el) return
@@ -273,11 +283,12 @@ export function Composer({sent,hidden,status,suspended}: {sent:()=>void,hidden:b
   },[text,hidden])
   const attach = useCallback((files:FileList|File[])=>{
     if (!files.length || pending.current || !status.attachments || hidden) return
-    if (files.length!==1 || file) {setError(Error('one_file')); return}
-    setFile(files[0])
+    // FileList is live and the picker is cleared immediately after this call.
+    const added = Array.from(files)
+    setFiles(current=>current.concat(added))
     setError(null)
     input.current?.focus()
-  },[file,status.attachments,hidden])
+  },[status.attachments,hidden])
   useEffect(()=>{
     if (suspended || hidden || !status.attachments) {
       setDragging(false)
@@ -318,27 +329,37 @@ export function Composer({sent,hidden,status,suspended}: {sent:()=>void,hidden:b
   },[attach,hidden,status.attachments,suspended])
   // Keep the draft in this identity's component, with no editable controls
   // mounted while a read-only archive or connection error is visible.
-  const uploading = sending && file && <><span role="status">{t('Uploading…','正在上传…')}</span>
+  const uploading = sending && attached && <><span role="status">{batchSize>1?
+    t('Sending ','正在发送 ')+(batchSize-files.length+1)+' / '+batchSize:t('Uploading…','正在上传…')}</span>
     <button className="cancel-upload" onClick={()=>pending.current?.abort()}>{t('Cancel','取消')}</button></>
   if (hidden) return uploading ? <div className="upload-status">{uploading}</div> : null
   async function send() {
     const owner = life.current
-    if (!owner || owner.aborted || pending.current || !(file || text.trim())) return
-    if (!file && new TextEncoder().encode(text).length > 1048576) {setError(Error('text')); return}
-    if (file && !status.attachments) return
+    if (!owner || owner.aborted || pending.current || !(attached || text.trim())) return
+    if (!attached && new TextEncoder().encode(text).length > 1048576) {setError(Error('text')); return}
+    if (attached && !status.attachments) return
     const request = pending.current = new AbortController()
     const signal = AbortSignal.any([owner,request.signal])
-    setSending(true)
+    setBatchSize(files.length)
     setError(null)
     try {
-      if (file) await upload(status.id,file,text,signal)
-      else await action('messages',signal,{text})
+      if (attached) {
+        await sendAttachments(status.id,{text,files},signal,upload,remaining=>{
+          // A group switch can unmount the editor before React paints.
+          if (remaining.files.length) drafts.set(draftKey,remaining)
+          else drafts.delete(draftKey)
+          setText('')
+          setFiles(remaining.files)
+          if (input.current && remaining.files.length===files.length-1) sent()
+        })
+      } else {
+        await action('messages',signal,{text})
+        if (!signal.aborted) setText(current=>current===text?'':current)
+      }
       if (signal.aborted) return
-      setText(current=>current===text?'':current)
-      setFile(undefined)
       if (input.current) {
         input.current.focus()
-        sent()
+        if (!attached) sent()
       }
     } catch (err) {
       if (!signal.aborted) setError(err)
@@ -346,38 +367,51 @@ export function Composer({sent,hidden,status,suspended}: {sent:()=>void,hidden:b
       pending.current = null
       if (!owner.aborted) {
         if (request.signal.aborted) setError(Error('upload_stopped'))
-        setSending(false)
+        setBatchSize(undefined)
       }
     }
   }
-  const label = t('Attach a file or photo','添加文件或照片')
+  const label = t('Attach files or photos','添加文件或照片')
+  const caption = files.length>1?t('Add a caption to the first file…','为第一个文件添加说明…'):t('Add a caption…','添加说明…')
+  const sendLabel = files.length>1?t('Send '+files.length+' files','发送 '+files.length+' 个文件'):
+    attached?t('Send attachment','发送附件'):t('Send message','发送消息')
   return <div className="composer-area">
-    {dragging && <div className="drop-file"><Icon name="attach" size={32}/>{t('Drop a file to attach it','松开即可添加附件')}</div>}
-    {!!error && <p role="alert" className="warning">{file || status.attachments ? fileError(error,t) : describe(error,t)}</p>}
-    {file && <div className="attachment-draft">
-      <FileLabel name={file.name} size={file.size}/>
-      {uploading ||
-        <button className="icon attachment-remove" title={t('Remove attachment','移除附件')} onClick={()=>{setFile(undefined);setError(null);input.current?.focus()}}><Icon name="close"/></button>}
+    {dragging && <div className="drop-file"><Icon name="attach" size={32}/>{t('Drop files to attach them','松开即可添加附件')}</div>}
+    {!!error && <p role="alert" className="warning">{attached || status.attachments ? fileError(error,t) : describe(error,t)}</p>}
+    {uploading ? <div className="attachment-draft">
+      <FileLabel name={files[0].name} size={files[0].size}/>{uploading}
+    </div> : attached && <div className="attachment-queue" role="list" aria-label={t('Attachments','附件')}>
+      {files.map((file,index)=><div role="listitem" className="attachment-draft" key={index}>
+        <FileLabel name={file.name} size={file.size}/>
+        <button className="icon attachment-remove" title={t('Remove attachment','移除附件')}
+          aria-label={t('Remove ','移除 ')+file.name} onClick={()=>{
+            setFiles(current=>current.filter((_,i)=>i!==index))
+            setError(null)
+            input.current?.focus()
+          }}><Icon name="close"/></button>
+      </div>)}
     </div>}
-    <form className="composer" onSubmit={e=>{e.preventDefault();if (!file) void send()}}>
+    <form className="composer" onSubmit={e=>{e.preventDefault();if (!attached) void send()}}>
       {status.attachments && <>
-        <input ref={picker} type="file" hidden aria-label={label} onChange={e=>{
+        <input ref={picker} type="file" multiple hidden aria-label={label} onChange={e=>{
           if (e.target.files) attach(e.target.files)
           e.target.value = ''
         }}/>
-        <button type="button" className="icon attach" title={label} disabled={sending || !!file} onClick={()=>picker.current?.click()}><Icon name="attach" size={21}/></button>
-        {!suspended&&<Screen disabled={sending||!!file} attach={image=>attach([image])}/>}
+        <button type="button" className="icon attach" title={label} disabled={sending} onClick={()=>picker.current?.click()}><Icon name="attach" size={21}/></button>
+        {!suspended&&<Screen disabled={sending} attach={image=>attach([image])}/>}
       </>}
-      <textarea ref={input} value={text} rows={1} readOnly={!!file && sending} onChange={e=>{setText(e.target.value);setError(null)}}
-        placeholder={file?t('Add a caption…','添加说明…'):recipient?t('Send to '+recipient+'…','发到'+recipient+'…'):t('Write a message…','输入消息…')} aria-label={file?t('Caption','说明'):t('Message','消息')}
+      <textarea ref={input} value={text} rows={1} readOnly={attached && sending} onChange={e=>{setText(e.target.value);setError(null)}}
+        placeholder={attached?caption:recipient?t('Send to '+recipient+'…','发到'+recipient+'…'):t('Write a message…','输入消息…')} aria-label={attached?t('Caption','说明'):t('Message','消息')}
         onKeyDown={e=>{
-          if (!file && e.key==='Enter' && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode!==229) {
+          if (!attached && e.key==='Enter' && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode!==229) {
             e.preventDefault()
             void send()
           }
         }}/>
-      <button type={file?'button':'submit'} onClick={file?()=>void send():undefined}
-        className="send" title={file?t('Send attachment','发送附件'):t('Send message','发送消息')} disabled={!(file || text.trim()) || sending}><Icon name="up" size={20}/></button>
+      <button type={attached?'button':'submit'} onClick={attached?()=>void send():undefined}
+        className="send" title={sendLabel} aria-label={sendLabel} disabled={!(attached || text.trim()) || sending}>
+        {files.length>1&&!sending&&<span>{files.length}</span>}<Icon name="up" size={20}/>
+      </button>
     </form>
   </div>
 }

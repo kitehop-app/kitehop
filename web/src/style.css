@@ -129,10 +129,16 @@ time { margin-left:3px; font-size:11px; font-weight:400; font-variant-numeric:ta
 .composer:focus-within,input:focus { border-color:var(--accent); box-shadow:0 0 0 3px var(--wash) }
 .composer textarea { order:-1; width:100%; padding:2px 5px; font-size:14px; line-height:23px; min-height:27px; outline:none; resize:none }
 .composer .send { width:33px; height:33px; border-radius:50%; flex:none; margin-left:auto }
+.composer .send:has(span) { width:auto; padding:0 9px 0 12px; border-radius:18px; gap:3px; font-size:13px; font-weight:650 }
 .composer .send svg { stroke-width:2.3 }
 .composer input[hidden] { display:none }
 
 .attach { align-self:flex-end; height:36px }
+.attachment-queue { display:flex; gap:8px; overflow-x:auto; scrollbar-width:thin; margin-bottom:9px; scroll-snap-type:x proximity }
+.attachment-queue .attachment-draft { flex:0 0 min(235px,100%); margin:0; padding:7px 8px 7px 10px; flex-wrap:nowrap; background:var(--surface); scroll-snap-align:start }
+.attachment-queue .attachment-draft:only-child { flex-basis:100% }
+.attachment-queue .file-icon { width:31px; height:35px }
+.attachment-queue .file-label bdi { font-size:13px }
 .attachment-draft,.file-label,.file-actions { display:flex; align-items:center; gap:10px }
 .attachment-draft { margin:0 0 9px; padding:9px 11px; border-radius:13px; background:var(--panel); border:1px solid var(--hair); font-size:13px }
 .attachment-draft span[role=status] { color:var(--muted); font-size:12px }

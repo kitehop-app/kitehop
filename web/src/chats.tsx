@@ -1,5 +1,6 @@
 import {Fragment,createContext,useLayoutEffect,useCallback,useContext,useEffect,useMemo,useRef,useState,type ReactNode} from 'react'
 import {archiveChat,canEndChat,client,content,endChat,listChats,mergeDirectory,supportsChats,type Chat,type ChatAction,type Message,type Status} from './api'
+import type {Draft} from './attachments'
 import {ActionMenu,type MenuAnchor} from './ActionMenu'
 import {Icon} from './art'
 import {Modal} from './dialog'
@@ -15,7 +16,7 @@ interface Directory {
   destination?:{message:string,device:string}
   locate:(chat:Chat,message:string)=>void
   arrived:()=>void
-  drafts:Map<string,{text:string,file?:File}>
+  drafts:Map<string,Draft>
   confirmEnd:(choice:Choice)=>void
   move:(chat:Chat)=>void
   moving:boolean
@@ -40,7 +41,7 @@ export function ChatWindow({children}:{children:ReactNode}){
     return ()=>clearTimeout(timer)
   },[notice])
   const [attempt,retry]=useState(0)
-  const [drafts]=useState(()=>new Map<string,{text:string,file?:File}>())
+  const [drafts]=useState(()=>new Map<string,Draft>())
   const requests=useRef<AbortController|null>(null)
   const enabled=useRef<boolean|undefined>(undefined)
   const refresh=useCallback((resume?:Chat)=>{
@@ -272,7 +273,8 @@ export function Sidebar({choose,menu,search,last,status,live,archive}:{archive:b
         const author=m&&(direct?status?.devices.find(d=>d.id===m.author)?.name:chat.author_name)
         const sender=m&&(author||t('Device','设备')+' '+m.author.slice(0,8))
         const label=chatName(chat,t,entries)
-        const preview=chat.dissolved?t('Dissolved · Read-only','已解散 · 本机只读'):draft?t('[Draft] ','[草稿] ')+(draft.text||draft.file?.name):
+        const preview=chat.dissolved?t('Dissolved · Read-only','已解散 · 本机只读'):draft?t('[Draft] ','[草稿] ')+(draft.text||
+          (draft.files.length>1?t(draft.files.length+' files',draft.files.length+' 个文件'):draft.files[0]?.name)):
           m?content(m,t('Attachment','附件')):chat.incoming?t('Joining…','正在加入…'):chat.pending?t('Resume pairing','继续配对'):
           !chat.grouped?t('Not paired','尚未配对'):t('No messages yet','暂无消息')
         const row=<button className={chat.primary?'pinned':undefined} aria-current={selected?'page':undefined} onClick={()=>choose(chat)}
