@@ -175,6 +175,11 @@ func (s *Server) handleInvitation(ctx context.Context, owner, peer, host string,
 		return nil
 	}
 	defer s.endControl()
+	return s.handleAdmittedInvitation(ctx, owner, peer, host, p)
+}
+
+// The caller holds the control slot for the duration of this packet.
+func (s *Server) handleAdmittedInvitation(ctx context.Context, owner, peer, host string, p *pb.ChatControl) *pb.ChatControl {
 	if !s.joining.TryLock() {
 		return nil
 	}

@@ -269,17 +269,29 @@ func stopPayload(owner, peer, previous string) string {
 	return string(data)
 }
 
+// Revocation wakes the restore worker, which may still own the control
+// slot when the delayed ACCEPT arrives. Exercise both outcomes explicitly.
+func (f blockedRestore) delayedAcceptance(t *testing.T) *pb.ChatControl {
+	t.Helper()
+	waitRestore(t, "restore control slot", f.host.beginControl)
+	defer f.host.endControl()
+	if p := f.host.handleInvitation(t.Context(), f.owner, f.replacement, "127.0.0.1", f.accept); p != nil {
+		t.Fatal("processed an invitation while control was busy")
+	}
+	return f.host.handleAdmittedInvitation(t.Context(), f.owner, f.replacement, "127.0.0.1", f.accept)
+}
+
 func TestRestorePendingRevocation(t *testing.T) {
 	f := blockRestore(t)
 	host, owner, previous, replacement := f.host, f.owner, f.previous, f.replacement
-	path, chat, oldMember, accept, candidate := f.path, f.chat, f.oldMember, f.accept, f.candidate
+	path, chat, oldMember, candidate := f.path, f.chat, f.oldMember, f.candidate
 	n := f.fresh.active[candidate.ID].app.Node()
 	request(t, host, "DELETE", "/chats/"+chat.ID+"/devices/"+oldMember, "", "")
 	r := call[restoreResponse](t, host, "GET", path, "").Requests[0]
 	if r.State != "attention" || r.Chats[0].Reason != "membership" {
 		t.Fatalf("revoked group not reported: %+v", r)
 	}
-	if result := host.handleInvitation(t.Context(), owner, replacement, "127.0.0.1", accept); result == nil || result.Step != pb.ChatControl_WITHDRAWN || node.ID(result.Candidate) != n.ID() {
+	if result := f.delayedAcceptance(t); result == nil || result.Step != pb.ChatControl_WITHDRAWN || node.ID(result.Candidate) != n.ID() {
 		t.Fatal("did not withdraw the exact obsolete invitation")
 	}
 	if items, _ := host.notices(owner, replacement, nil); len(items) != 0 {
