@@ -13,33 +13,37 @@ export function VerificationBoundary({children}:{children:ReactNode}){
   useEffect(()=>{
     const ctrl=new AbortController()
     const signal=ctrl.signal
-    let reading=false
-    async function check(){
-      if(reading||signal.aborted)return
-      reading=true
-      try {
-        const status=await client('').get<Status>('status',signal)
-        if(signal.aborted)return
-        verify(status.verifying?status:undefined)
-        fail(false)
-      }catch{
-        if(!signal.aborted)fail(true)
-      }finally{
-        if(!signal.aborted)wait(false)
-        reading=false
-      }
-    }
-    function locked(){
-      wait(true)
-      void check()
-    }
-    void check()
-    window.addEventListener('kitehop-verify',locked)
-    return ()=>{
-      ctrl.abort()
-      window.removeEventListener('kitehop-verify',locked)
-    }
+    void client('').get<Status>('status',signal).then(status=>{
+      if(!signal.aborted&&status.verifying)verify(status)
+    },()=>{
+      if(!signal.aborted)fail(true)
+    }).finally(()=>{if(!signal.aborted)wait(false)})
+    return ()=>ctrl.abort()
   },[])
+  useEffect(()=>{
+    if(gate||failed||waiting)return
+    // A late response from a previous service must not discard a live draft.
+    // Only a current status may replace the app with the verification page.
+    let pending:AbortController|undefined
+    function check(event:Event){
+      if(pending&&event.type==='focus')return
+      pending?.abort()
+      pending=new AbortController()
+      const signal=pending.signal
+      void client('').get<Status>('status',signal).then(status=>{
+        if(!signal.aborted&&status.verifying)verify(status)
+      },()=>{
+        if(!signal.aborted&&event.type==='kitehop-verify')fail(true)
+      }).finally(()=>{if(!signal.aborted)pending=undefined})
+    }
+    window.addEventListener('kitehop-verify',check)
+    window.addEventListener('focus',check)
+    return ()=>{
+      pending?.abort()
+      window.removeEventListener('kitehop-verify',check)
+      window.removeEventListener('focus',check)
+    }
+  },[gate,failed,waiting])
   if(gate)return <VerifyComputer initial={gate}/>
   if(waiting||failed)return <section className="verify-device"><Logo/>{failed?
     <><p role="alert">{t('Could not check this computer. Reopen KiteHop to check again.','暂时无法检查设备状态，请重新打开 KiteHop。')}</p>
