@@ -156,7 +156,22 @@ func TestAndroidEmulator(t *testing.T) {
 		case status + "khStage":
 			// Only report known test phases, never arbitrary device output.
 			switch value {
-			case "configuration", "sample state", "native storage", "native reopen",
+			case "theme":
+				if stage != "pair" || deviceStage != "sample state" {
+					t.Fatal("unexpected Android theme check")
+				}
+				deviceStage = value
+			case "message rendering":
+				if stage != "pair" || deviceStage != "theme" {
+					t.Fatal("unexpected Android message check")
+				}
+				deviceStage = value
+			case "native storage":
+				if stage != "pair" || deviceStage != "message rendering" {
+					t.Fatal("missing Android rendering checks")
+				}
+				deviceStage = value
+			case "configuration", "sample state", "native reopen",
 				"opening test device", "starting pairing", "pairing code", "desktop confirmation",
 				"authenticated desktop message", "sending reply", "desktop shutdown", "offline reopen":
 				deviceStage = value
