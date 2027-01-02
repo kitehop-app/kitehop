@@ -134,7 +134,7 @@ async function requireSuccess(response:Response) {
   if(response.ok)return
   if(response.status===403)throw Error('session')
   const code=(await response.json().catch(()=>null))?.error
-  if((response.status===423||code==='verification_required')&&typeof window!=='undefined')window.dispatchEvent(new Event('kitehop-verify'))
+  if((response.status===423&&!code||code==='verification_required')&&typeof window!=='undefined')window.dispatchEvent(new Event('kitehop-verify'))
   throw Error(typeof code==='string'&&code?code:'service')
 }
 

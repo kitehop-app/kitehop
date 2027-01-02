@@ -13,37 +13,40 @@ export function VerificationBoundary({children}:{children:ReactNode}){
   useEffect(()=>{
     const ctrl=new AbortController()
     const signal=ctrl.signal
-    void client('').get<Status>('status',signal).then(status=>{
-      if(!signal.aborted&&status.verifying)verify(status)
-    },()=>{
-      if(!signal.aborted)fail(true)
-    }).finally(()=>{if(!signal.aborted)wait(false)})
-    return ()=>ctrl.abort()
-  },[])
-  useEffect(()=>{
-    if(gate||failed||waiting)return
-    // A late response from a previous service must not discard a live draft.
-    // Only a current status may replace the app with the verification page.
-    let pending:AbortController|undefined
-    function check(event:Event){
-      if(pending&&event.type==='focus')return
-      pending?.abort()
-      pending=new AbortController()
-      const signal=pending.signal
-      void client('').get<Status>('status',signal).then(status=>{
-        if(!signal.aborted&&status.verifying)verify(status)
-      },()=>{
-        if(!signal.aborted&&event.type==='kitehop-verify')fail(true)
-      }).finally(()=>{if(!signal.aborted)pending=undefined})
+    let checking=false,again=false,finished=false
+    // The service can only enter verification at startup. Recheck late
+    // responses without unmounting live drafts or cancelling a status read.
+    async function check(required:boolean){
+      if(finished||signal.aborted)return
+      if(checking){again ||= required;return}
+      checking=true
+      try {
+        do {
+          again=false
+          const status=await client('').get<Status>('status',signal)
+          if(signal.aborted)return
+          if(!status?.id)throw Error('service')
+          if(status.verifying){finished=true;verify(status);return}
+          required ||= again
+        }while(again)
+      }catch{
+        if(!signal.aborted&&(required||again)){finished=true;fail(true)}
+      }finally{
+        checking=false
+        if(!signal.aborted)wait(false)
+      }
     }
-    window.addEventListener('kitehop-verify',check)
-    window.addEventListener('focus',check)
+    function locked(){void check(true)}
+    function focus(){void check(false)}
+    window.addEventListener('kitehop-verify',locked)
+    window.addEventListener('focus',focus)
+    void check(true)
     return ()=>{
-      pending?.abort()
-      window.removeEventListener('kitehop-verify',check)
-      window.removeEventListener('focus',check)
+      ctrl.abort()
+      window.removeEventListener('kitehop-verify',locked)
+      window.removeEventListener('focus',focus)
     }
-  },[gate,failed,waiting])
+  },[])
   if(gate)return <VerifyComputer initial={gate}/>
   if(waiting||failed)return <section className="verify-device"><Logo/>{failed?
     <><p role="alert">{t('Could not check this computer. Reopen KiteHop to check again.','暂时无法检查设备状态，请重新打开 KiteHop。')}</p>
