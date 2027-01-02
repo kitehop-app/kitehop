@@ -68,7 +68,7 @@ struct DraftTile: View {
                     .foregroundStyle(Color.primary).frame(width: 24, height: 24)
                     .background(Color.panel, in: Circle())
                     .overlay(Circle().strokeBorder(Color.primary.opacity(0.14)))
-                    .padding(3).frame(width: 44, height: 44, alignment: .topTrailing).contentShape(Rectangle())
+                    .padding(1).frame(width: 44, height: 44, alignment: .topTrailing).contentShape(Rectangle())
             }.buttonStyle(.plain).accessibilityLabel("Remove attachment").accessibilityValue(name)
         }
         .task(id: file.id) {
@@ -84,12 +84,13 @@ struct DraftTile: View {
             Color.panel.overlay {
                 switch sample {
                 case let .page(page): Image(uiImage: page).resizable().scaledToFit()
-                case let .excerpt(text): Text(verbatim: text).font(.system(size: 8, design: .monospaced))
-                    .lineLimit(3).frame(maxWidth: .infinity, alignment: .leading).padding(3)
+                case let .excerpt(text): Text(verbatim: text.split(whereSeparator: \.isNewline).prefix(3).joined(separator: "\n")).font(.system(size: 8, design: .monospaced))
+                    .lineLimit(3).padding(.trailing, 16).padding(.horizontal, 3)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 default: Image(systemName: "doc").font(.callout)
                 }
-            }.frame(height: 32).clipShape(RoundedRectangle(cornerRadius: 7))
-            Text(verbatim: name).font(.system(size: 11, weight: .medium)).lineLimit(2).truncationMode(.middle)
+            }.frame(height: 30).clipShape(RoundedRectangle(cornerRadius: 7))
+            Text(verbatim: name).font(.system(size: 11, weight: .medium)).lineLimit(2).truncationMode(.middle).fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, minHeight: 26, alignment: .topLeading)
             HStack(spacing: 2) {
                 Text(verbatim: String(file.url.pathExtension.prefix(5)).uppercased())
