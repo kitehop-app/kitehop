@@ -539,7 +539,8 @@ internal class SampleModel(private val app: Application) : AndroidViewModel(app)
 
     fun chooseComputer(owner: String, plan: RestorePlan, previous: OldComputer?, rooms: Set<String>) =
         action { peer, snapshot ->
-            val library = requireNotNull(current.library)
+            val chats = peer.get("/chats").rooms()
+            val library = Library.read(chats, peer.get(chats.first().path + "/status"))
             check(snapshot.id == owner && library.self.id == owner && !library.removed && !snapshot.pairing)
             val path = library.main.path + "/restore"
             val latest = peer.get(path).restorePlans().single { it.replacement == plan.replacement }

@@ -41,6 +41,8 @@ internal fun PairingImage(code: String) {
 internal fun PairingScanner(model: SampleModel, token: String, ready: Boolean) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
+    fun valid() = token.isNotBlank() && !model.screen.busy &&
+        model.screen.snapshot?.let { it.step == "digits" && it.token == token } == true
     var resumed by remember(lifecycle) { mutableStateOf(lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) }
     var requested by remember { mutableStateOf(false) }
     var scanning by remember { mutableStateOf(false) }
@@ -50,23 +52,35 @@ internal fun PairingScanner(model: SampleModel, token: String, ready: Boolean) {
         val observer = LifecycleEventObserver { _, event ->
             resumed = lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
             if (!resumed) scanning = false
+            // A return from the background needs a new tap, even if the
+            // permission result arrives later. Never re-open the camera on resume.
             if (event == Lifecycle.Event.ON_STOP) requested = false
         }
         lifecycle.addObserver(observer)
         onDispose { lifecycle.removeObserver(observer) }
     }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
-        if (requested) {
-            denied = !it
-            scanning = it && !model.screen.busy && model.screen.snapshot?.token == token
-            requested = false
-        }
+        if (!it) denied = true
+        scanning = requested && it && valid()
+        requested = false
     }
-    if (scanning && resumed && model.focused && ready) {
+    if (scanning && resumed && model.focused && ready && valid()) {
         val camera = remember { BarcodeView(context) }
         AndroidView(factory = { camera }, modifier = Modifier.fillMaxWidth().height(220.dp))
-        DisposableEffect(camera) {
+        DisposableEffect(camera, lifecycle, token) {
             var active = true
+            fun releaseCamera() {
+                if (active) {
+                    active = false
+                    scanning = false
+                    camera.stopDecoding()
+                    camera.pause()
+                }
+            }
+            val observer = LifecycleEventObserver { _, event ->
+                if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) releaseCamera()
+            }
+            lifecycle.addObserver(observer)
             fun unavailable() {
                 if (active && scanning) {
                     scanning = false
@@ -82,22 +96,21 @@ internal fun PairingScanner(model: SampleModel, token: String, ready: Boolean) {
             })
             camera.decoderFactory = DefaultDecoderFactory(listOf(BarcodeFormat.QR_CODE))
             camera.decodeContinuous { result ->
-                if (active && scanning && resumed && !model.screen.busy && model.focused && model.screen.snapshot?.token == token) {
+                if (active && scanning && resumed && model.focused && valid()) {
                     val digits = OpticalCode.parse(result.text.orEmpty())
                     invalid = digits == null
                     if (digits != null) {
-                        scanning = false
-                        camera.stopDecoding()
+                        releaseCamera()
                         model.submitDigits(token, digits)
                     }
                 }
             }
-            try { camera.resume() } catch (_: RuntimeException) { unavailable() }
+            if (active && valid() && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                try { camera.resume() } catch (_: RuntimeException) { unavailable() }
+            } else releaseCamera()
             onDispose {
-                active = false
-                camera.stopDecoding()
-                camera.pause()
-                scanning = false
+                lifecycle.removeObserver(observer)
+                releaseCamera()
             }
         }
     }
@@ -111,7 +124,7 @@ internal fun PairingScanner(model: SampleModel, token: String, ready: Boolean) {
             requested = true
             permission.launch(Manifest.permission.CAMERA)
         }
-    }, enabled = !requested && resumed && ready && token.isNotBlank()) {
+    }, enabled = scanning || (!requested && resumed && ready && valid())) {
         Text(stringResource(if (scanning) R.string.stop_scanning else R.string.scan_code))
     }
     if (denied || invalid) Hint(stringResource(if (denied) R.string.camera_unavailable else R.string.invalid_qr))
