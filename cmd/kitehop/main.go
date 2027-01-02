@@ -209,6 +209,19 @@ func execute(ctx context.Context, cmd command) error {
 		}
 		fmt.Fprintln(os.Stderr, problem("version"))
 	}
+	if st.Verifying && cmd.name != "stop" {
+		message := tr("Verify this computer in the KiteHop app.", "请在 KiteHop 应用内验证这台电脑。")
+		if st.NoVerifier {
+			message = tr("No other paired device can verify this computer.", "没有可用于验证这台电脑的其他已配对设备。")
+		}
+		if cmd.name == "chats" {
+			// The desktop shell uses this read-only command to start the service.
+			// Report an empty list while keeping every content route locked.
+			fmt.Fprintln(os.Stderr, message)
+			return nil
+		}
+		return errors.New(message)
+	}
 	if !c.hasChats && (cmd.chat != "" || cmd.name == "chats" || cmd.name == "chat") {
 		return problem("version")
 	}

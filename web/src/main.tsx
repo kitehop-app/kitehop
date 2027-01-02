@@ -3,6 +3,7 @@ import {createRoot} from 'react-dom/client'
 import {canInvite,canPair,client,login, content, type Status, type Message, type Device, type Preferences} from './api'
 import {Language, useT, describe} from './language'
 import {directory,DeviceSidebar,DeviceDetails} from './devices'
+import {VerificationBoundary} from './VerifyComputer'
 import {ChatWindow,Sidebar,chatName,useChats} from './chats'
 import {Manage,type Panel} from './manage'
 import {SearchBox,SearchAll} from './search'
@@ -445,7 +446,7 @@ function Window() {
   useEffect(()=>{document.documentElement.lang=zh?'zh-CN':'en'},[zh])
   useEffect(()=>{void session.then(ok=>setState(ok?'ready':'failed'))},[])
   return <Language.Provider value={zh}>
-    {state==='ready'?<ChatWindow><App systemZh={systemZh} setLanguage={setLanguage}/></ChatWindow>:
+    {state==='ready'?<VerificationBoundary><ChatWindow><App systemZh={systemZh} setLanguage={setLanguage}/></ChatWindow></VerificationBoundary>:
       <div className="center boot"><Logo/>{state==='failed'?(zh?'请重新打开 KiteHop。':'Open KiteHop again.'): 'KiteHop'}</div>}
     {document.documentElement.classList.contains('windows')&&<Caption/>}
   </Language.Provider>

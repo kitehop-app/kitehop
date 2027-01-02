@@ -21,6 +21,7 @@ const errors: Record<string, [string, string]> = {
   mismatch: ['Pairing stopped. Do not confirm on the other device.', '配对未完成，请勿在另一台设备上确认。'],
   join: ['Pairing failed. Start again on both devices and use new digits.', '配对失败，请在两台设备上重新配对并使用新的数字。'],
   membership: ['Check which devices still have access.', '请检查设备是否仍有权限。'],
+  verification_pending: ['Waiting for confirmation. Keep both devices online and check again.','正在等待确认，请保持两台设备在线，稍后重试。'],
   rejoin_state: ['The device status changed. Check My devices before trying again.', '设备状态已变化，请查看“我的设备”后重试。'],
   rejoin_peer: ['Choose a trusted device that still has access.', '请选择一台仍有权限的可信设备。'],
   rejoin_pending: ['Re-pairing is pending. Your history is unchanged.', '重新配对待确认，原来的历史不变。'],

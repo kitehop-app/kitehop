@@ -28,6 +28,7 @@ const macInfo = `<?xml version="1.0" encoding="UTF-8"?>
 <key>CFBundleShortVersionString</key><string>%[1]s</string>
 <key>CFBundleVersion</key><string>%[1]s</string>
 <key>NSHighResolutionCapable</key><true/>
+<key>NSCameraUsageDescription</key><string>Scan a pairing code on your other device.</string>
 <key>NSLocalNetworkUsageDescription</key><string>KiteHop connects to your other devices on this network.</string>
 <key>NSBonjourServices</key><array><string>_kitehop._tcp</string></array>
 <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>

@@ -143,6 +143,8 @@ type Device struct {
 }
 
 type Status struct {
+	Verifying     bool        `json:"verifying,omitempty"`
+	NoVerifier    bool        `json:"noVerifier,omitempty"`
 	Relay         bool        `json:"relay"`
 	Previews      bool        `json:"previews"`
 	Attachments   bool        `json:"attachments"`

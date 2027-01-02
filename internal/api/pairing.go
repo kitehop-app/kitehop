@@ -231,6 +231,14 @@ func (u *newUI) Confirm(ctx context.Context) (bool, error) {
 }
 func (u *newUI) Result(out pair.Outcome) { u.out = out }
 
+type joinedKey struct{}
+
+// BeforeJoined lets the desktop finish activating a transferred profile before
+// the UI can observe success, even if the streaming client already disconnected.
+func BeforeJoined(ctx context.Context, activate func() error) context.Context {
+	return context.WithValue(ctx, joinedKey{}, activate)
+}
+
 func (s *Server) join(w http.ResponseWriter, r *http.Request) {
 	s.enroll(w, r, false)
 }
@@ -336,7 +344,13 @@ func (s *Server) enroll(w http.ResponseWriter, r *http.Request, rejoin bool) {
 			}
 			d.post(rejoinResult(u.out, err))
 		} else {
-			d.post(joinResult(u.out, err, attempt.Err()))
+			result := joinResult(u.out, err, attempt.Err())
+			if activate, ok := ctx.Value(joinedKey{}).(func() error); ok && result.Type == "joined" {
+				if activate() != nil {
+					result = Event{Type: "error", Error: "storage"}
+				}
+			}
+			d.post(result)
 		}
 	}()
 	d.serve(w)

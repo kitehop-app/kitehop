@@ -37,6 +37,18 @@ func ScopedEnrollment(ctx context.Context, enabled bool) context.Context {
 	return context.WithValue(ctx, scopedKey{}, enabled)
 }
 
+type trustedKey struct{}
+type trustedGroup struct {
+	binding [32]byte
+	peers   members.Set
+}
+
+// FromGroup limits a fresh installation to an existing trusted group. Check
+// both identities before revealing a challenge or making an admission.
+func FromGroup(ctx context.Context, group home.Group, peers members.Set) context.Context {
+	return context.WithValue(ctx, trustedKey{}, trustedGroup{record.PairContext(group.ID, group.RootID), peers})
+}
+
 type excludedKey struct{}
 
 // Excluding prevents a new admission from duplicating an existing membership.
@@ -49,7 +61,10 @@ func Excluding(ctx context.Context, bindings [][32]byte) context.Context {
 // explicit abandonment, never a fresh automatic handshake.
 func Join(ctx context.Context, h *home.Home, address, name string, ui NewUI) error {
 	bindings, _ := ctx.Value(excludedKey{}).([][32]byte)
-	err := join(ctx, h, address, name, ui, func(_ link.ID, binding [32]byte) bool {
+	err := join(ctx, h, address, name, ui, func(peer link.ID, binding [32]byte) bool {
+		if trusted, ok := ctx.Value(trustedKey{}).(trustedGroup); ok && (!trusted.peers[peer] || binding != trusted.binding) {
+			return false
+		}
 		return !slices.Contains(bindings, binding)
 	})
 	if errors.Is(err, ErrDestination) {

@@ -25,6 +25,13 @@ func (n *Node) ID() ID {
 	return ID{}
 }
 
+// AdmittedBy returns the peer that confirmed this installation.
+func (n *Node) AdmittedBy() ID {
+	n.mu.RLock()
+	defer n.mu.RUnlock()
+	return n.h.AdmittedBy()
+}
+
 func (n *Node) Group() (home.Group, bool) {
 	n.mu.RLock()
 	defer n.mu.RUnlock()

@@ -642,6 +642,18 @@ func testRejoin(t *testing.T, bin string) {
 	if !ok || c.call(t, "", "log", "--archived") != oldText || c.status(t).ID != after.ID || c.call(t, "", "copy") != "new-message" {
 		t.Fatal("archive or active history changed across restart")
 	}
+	// A pre-marker installation may already have changed identity. The
+	// desktop's cold start command must still work without listing any data.
+	c.call(t, "", "stop")
+	if err := os.Remove(filepath.Join(c.dir, "local", "installation.json")); err != nil {
+		t.Fatal(err)
+	}
+	if got := c.call(t, "", "chats"); got != "" || !c.status(t).Verifying {
+		t.Fatal("the desktop cannot start in verification mode")
+	}
+	if out, err := c.exec("", "log"); err == nil || out != "" {
+		t.Fatal("history available before verification")
+	}
 }
 
 // Run the command against a local service with an unresolved attempt. No

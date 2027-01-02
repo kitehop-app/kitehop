@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"github.com/kitehop-app/kitehop/internal/api"
-	"github.com/kitehop-app/kitehop/internal/chats"
 	"github.com/kitehop-app/kitehop/internal/home"
 	"github.com/kitehop-app/kitehop/internal/node"
 	"github.com/kitehop-app/kitehop/internal/store"
@@ -74,24 +73,38 @@ func run(ctx context.Context, dir string) error {
 		return problem("keys")
 	}
 	cfg := node.Config{Dir: dir, Keys: keys, Listen: os.Getenv("KITEHOP_LISTEN"), NoDiscovery: os.Getenv("KITEHOP_NO_DISCOVERY") == "1"}
-	// Close the HTTP listener and interrupt outstanding prompts before releasing
-	// the device, port and process lock, in that order.
-	s, err := chats.Start(context.Background(), cfg, version)
+	machine, err := machineID()
 	if err != nil {
-		var addr *net.OpError
-		switch {
-		case errors.Is(err, store.ErrKeyLookup), errors.Is(err, store.ErrKeySave):
-			return storageProblem(err)
-		case errors.As(err, &addr):
-			return problem("port")
-		case errors.Is(err, home.ErrKey), errors.Is(err, store.ErrKeyMissing), errors.Is(err, store.ErrKeyMismatch):
-			return problem("keys")
-		case errors.Is(err, home.ErrBusy):
-			return problem("running")
-		default:
-			return storageProblem(err)
-		}
+		return errInstallation
 	}
+	s, err := openDesktop(context.Background(), cfg, machine)
+	if err != nil {
+		return desktopError(err)
+	}
+	return serveDesktop(ctx, dir, s)
+}
+
+func desktopError(err error) error {
+	if errors.Is(err, errInstallation) {
+		return errInstallation
+	}
+	var addr *net.OpError
+	switch {
+	case errors.Is(err, store.ErrKeyLookup), errors.Is(err, store.ErrKeySave):
+		return storageProblem(err)
+	case errors.As(err, &addr):
+		return problem("port")
+	case errors.Is(err, home.ErrKey), errors.Is(err, store.ErrKeyMissing), errors.Is(err, store.ErrKeyMismatch):
+		return problem("keys")
+	case errors.Is(err, home.ErrBusy):
+		return problem("running")
+	default:
+		return storageProblem(err)
+	}
+}
+
+func serveDesktop(ctx context.Context, dir string, s *desktopService) error {
+	// Cancel outstanding prompts before releasing the service lock.
 	ln, err := listen(dir)
 	if err != nil {
 		s.Close()

@@ -2,6 +2,7 @@ import {useEffect, useRef, useState, type ReactNode} from 'react'
 import {useAPI} from './live'
 import {client,restoreNotice,type Status, type Packet} from './api'
 import {describe, useT} from './language'
+import {OpticalCode,OpticalReader} from './OpticalCode'
 import {Icon} from './art'
 
 export function Modal({title, close, children,busy}: {title: string, close: () => void, children: ReactNode,busy?:boolean}) {
@@ -92,7 +93,7 @@ export function Pair({mode, active, status, scope, close, complete}: PairProps) 
   const adding = mode === 'add'
   const recovery = mode === 'rejoin'
   const pending = recovery ? status.rejoin_pending : status.pending
-  const title = adding ? t('Add a device','添加设备') : recovery ? t('Re-pair this computer','重新配对这台电脑') : t('Join from this computer','从这台电脑加入')
+  const title = status.verifying?t('Verify this computer','需要重新验证'):adding ? t('Add a device','添加设备') : recovery ? t('Re-pair this computer','重新配对这台电脑') : t('Join from this computer','从这台电脑加入')
   useEffect(() => () => controller.current?.abort(), [])
 
   function fail(err: unknown) {
@@ -168,6 +169,7 @@ export function Pair({mode, active, status, scope, close, complete}: PairProps) 
     {error ? <><p role="alert">{describe(error,t)}</p><footer><button className="button" onClick={cancel}>{t('Close','关闭')}</button></footer></> :
     !event ? <form onSubmit={e => {e.preventDefault();void begin()}}>
       {abandon ? <p>{t('Abandon this attempt? Your history will stay here. Check the other device and remove any unused entry.', '放弃这次配对？本机历史不变。请在另一台设备检查并移除多余的设备记录。')}</p> : <>
+        {status.verifying&&<p>{t('After upgrading or moving, verify once with a paired device. Sync and clipboard sharing are paused. On that device, choose which history and groups to restore, and whether to replace the old computer or keep both.','升级或换机后需验证一次，同步和剪贴板接力已暂停。请在已配对设备上选择要恢复的历史和设备组，并确认替换旧电脑或保留两台。')}</p>}
         {recovery && <p>{t('Only after pairing succeeds will your old history become read-only on this computer. It will not sync to other devices. Their copies may sync back. Canceling, timing out or failing keeps your current history intact.', '配对成功后，旧历史会保留，但只能在本机查看，不会同步到其他设备。其他设备已有的消息仍可能同步回来。取消、超时或失败时，原来的连接和历史不变。')}</p>}
         <p>{pending ? t('Check the previous attempt. If it succeeded, this computer will finish connecting.', '查询上次的配对结果。如果已成功，这台电脑会完成连接。') :
           adding ? t('Connect both devices to the same network. Choose what to share, then start pairing.', '将两台设备连到同一网络。选择要同步的内容后，点「开始配对」。') :
@@ -201,6 +203,7 @@ export function Pair({mode, active, status, scope, close, complete}: PairProps) 
     </form> :
     <div aria-live="polite" className="pair-step">
       {event.type === 'digits' ? <form onSubmit={e => {e.preventDefault();answer(new FormData(e.currentTarget).get('digits') as string)}}>
+        <OpticalReader key={event.prompt} submit={answer}/>
         <label>{t('Enter the six digits shown on the other device.', '输入另一台设备上显示的 6 位数字。')}
           <PairingDigits/>
         </label>
@@ -212,7 +215,7 @@ export function Pair({mode, active, status, scope, close, complete}: PairProps) 
         <p>{t('Does the other device say the digits match?', '另一台设备是否显示数字一致？')}</p><strong className="code">{code}</strong>
         <footer><button className="button" onClick={()=>answer('n')}>{t('No, cancel','不一致，取消')}</button><button className="button primary" onClick={()=>answer('y')}>{t('Yes, connect','一致，连接')}</button></footer>
       </> : <>
-        {event.type === 'code' ? <><p>{t('Enter these digits on the other device.', '在另一台设备上输入这 6 位数字。')}</p><strong className="code">{code}</strong></> :
+        {event.type === 'code' ? <><p>{t('Scan with your paired device or enter the six digits there.', '用已配对的设备扫码，也可以在那台设备上输入六位数字。')}</p><OpticalCode code={code}/><strong className="code">{code}</strong></> :
          <p>{event.type === 'sent' ? t('Waiting for confirmation…','等待确认…') : pending ? t('Checking the previous attempt…', '正在查询上次配对结果…') : adding ? t('On the other device, choose “Join from this computer” or “Connect to an existing device”. Enter the six digits it shows here.','在另一台设备上选「从这台电脑加入」或「连接已有设备」。看到 6 位数字后，回到这里输入。') : t('Looking for the other device…','正在查找另一台设备…')}</p>}
         {adding && event.type === 'waiting' && addresses.length > 0 && <details className="manual-pair">
           <summary>{t('Can’t find this device?','找不到这台设备？')}</summary>
