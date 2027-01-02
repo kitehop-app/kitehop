@@ -185,4 +185,18 @@
     <string name="copied">Copied</string>
     <string name="copy_failed">Could not copy. Try selecting a shorter passage.</string>
     <string name="copy_image_failed">Could not copy this image. Check that it is available and small enough to copy.</string>
+    <string name="stop_scanning">Stop scanning</string>
+    <string name="scan_code">Scan pairing code</string>
+    <string name="camera_unavailable">Camera unavailable. Enter the six digits below.</string>
+    <string name="invalid_qr">Scan the code shown in KiteHop.</string>
+    <string name="show_code">Scan with your paired device or enter the six digits there.</string>
+    <string name="computer_replace">Replace an offline device</string>
+    <string name="computer_keep">Keep both devices</string>
+    <string name="restore_groups">Selected groups will include their available history.</string>
+    <string name="confirm_replace">Confirm replacement</string>
+    <string name="restore_progress">Keep both devices connected until recovery finishes.</string>
+    <string name="restore_confirm">The selected old device will lose access. Continue?</string>
+    <string name="restore_completed">Device replaced</string>
+    <string name="restore_paused">Recovery paused. Check that the previous device is offline.</string>
+    <string name="dismiss_restore">Dismiss</string>
 </resources>

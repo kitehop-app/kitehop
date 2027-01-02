@@ -26,6 +26,17 @@ object SampleStateTest {
     }
 
     fun runAll(scratch: File? = null) {
+        check(OpticalCode.parse(OpticalCode.payload("000129")) == "000129")
+        for (raw in listOf("123456", "kitehop:pair:2:000129", "kitehop:pair:1:１２３４５６", "kitehop:pair:1:123456\n")) {
+            check(OpticalCode.parse(raw) == null)
+        }
+        val request = JSONObject().put("replacement", "a".repeat(64)).put("state", "choose")
+        val decisions = JSONObject().put("requests", JSONArray().put(request))
+        check(!decisions.restorePlans().single().blocked)
+        request.put("reason", JSONObject.NULL)
+        check(!decisions.restorePlans().single().blocked)
+        request.put("reason", "offline")
+        check(decisions.restorePlans().single().blocked)
         MessageMarkupTest.verify()
         onlyLiveRemoteTextCounts()
         reopenRequiresTheExactIdentityAndRecord()

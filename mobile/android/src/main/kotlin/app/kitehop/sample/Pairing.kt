@@ -56,6 +56,7 @@ internal fun PairDevice(model: SampleModel, page: Page.Pair, now: Snapshot, leav
                     }
                     "digits" -> {
                         var digits by remember(now.token) { mutableStateOf("") }
+                        key(now.token) { PairingScanner(model, now.token, ready) }
                         Text(stringResource(R.string.input_digits))
                         OutlinedTextField(digits, { if (it.length <= 6 && it.all { c -> c in '0'..'9' }) digits = it },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
@@ -73,7 +74,10 @@ internal fun PairDevice(model: SampleModel, page: Page.Pair, now: Snapshot, leav
                         }
                     }
                     "code", "confirm" -> {
-                        Text(stringResource(R.string.enter_digits))
+                        if (now.step == "code") {
+                            Hint(stringResource(R.string.show_code))
+                            PairingImage(now.code)
+                        } else Text(stringResource(R.string.enter_digits))
                         Box(Modifier.fillMaxWidth().padding(vertical = 22.dp)
                             .background(palette.surfaceContainerHigh, RoundedCornerShape(20.dp)).padding(18.dp),
                             contentAlignment = Alignment.Center) {
@@ -108,6 +112,7 @@ internal fun PairDevice(model: SampleModel, page: Page.Pair, now: Snapshot, leav
             }
             page.started && now.step in listOf("added", "joined") -> {
                 Text(stringResource(R.string.paired_ok), fontSize = 23.sp, fontWeight = FontWeight.SemiBold)
+                if (now.step == "added") screen.library?.let { RestoreComputers(it, model) }
                 Hint(stringResource(R.string.other_rooms))
                 Primary(R.string.done, ready, leave)
             }

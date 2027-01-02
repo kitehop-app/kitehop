@@ -183,7 +183,7 @@ private fun KiteHop(model: SampleModel) {
                         Column(Modifier.fillMaxWidth()) {
                             when (nav.tab) {
                                 Tab.Messages -> Rooms(library, nav)
-                                Tab.Devices -> Devices(library, nav)
+                                Tab.Devices -> Devices(library, model)
                                 Tab.Settings -> Settings(library, model)
                             }
                         }

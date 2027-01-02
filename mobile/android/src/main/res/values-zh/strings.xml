@@ -185,4 +185,18 @@
     <string name="copied">已复制</string>
     <string name="copy_failed">复制失败，请尝试只选择部分文字。</string>
     <string name="copy_image_failed">无法复制这张图片。请检查图片是否已下载或过大。</string>
+    <string name="stop_scanning">停止扫描</string>
+    <string name="scan_code">扫描配对码</string>
+    <string name="camera_unavailable">相机不可用，请输入下方的六位数字。</string>
+    <string name="invalid_qr">请扫描 KiteHop 显示的二维码。</string>
+    <string name="show_code">用已配对的设备扫码，或在那台设备上输入下方六位数字。</string>
+    <string name="computer_replace">替换已离线设备</string>
+    <string name="computer_keep">保留两台设备</string>
+    <string name="restore_groups">勾选的设备组会同步可用历史。</string>
+    <string name="confirm_replace">确认替换</string>
+    <string name="restore_progress">恢复完成前请保持两台设备连接。</string>
+    <string name="restore_confirm">选中的旧设备将失去访问权限，确认替换吗？</string>
+    <string name="restore_completed">设备已替换</string>
+    <string name="restore_paused">恢复已暂停，请确认旧设备已离线。</string>
+    <string name="dismiss_restore">知道了</string>
 </resources>

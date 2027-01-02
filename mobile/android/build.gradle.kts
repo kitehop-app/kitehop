@@ -26,10 +26,13 @@ android {
 
 val coreAar = file(providers.gradleProperty("kitehopAar").orElse("libs/kitehop.aar").get())
 dependencies {
+    implementation("com.journeyapps:zxing-android-embedded:4.3.0")
+    implementation("com.google.zxing:core:3.5.3")
     implementation("org.commonmark:commonmark:0.26.0")
     implementation(files(coreAar))
     implementation(platform("androidx.compose:compose-bom:2025.06.00"))
     implementation("androidx.activity:activity-compose:1.10.1")
     implementation("androidx.lifecycle:lifecycle-viewmodel:2.9.1")
+    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.9.1")
     implementation("androidx.compose.material3:material3")
 }

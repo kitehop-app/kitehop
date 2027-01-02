@@ -47,9 +47,11 @@ private fun DeviceRows(library: Library, peers: List<Peer>, nav: Navigation) {
 }
 
 @Composable
-internal fun Devices(library: Library, nav: Navigation) {
+internal fun Devices(library: Library, model: SampleModel) {
+    val nav = model.nav
     PageTitle(R.string.devices, R.string.add_device) { nav.open(Page.Pair()) }
     Scroll {
+        RestoreComputers(library, model)
         Section(R.string.local)
         DeviceRows(library, listOf(library.self), nav)
         Section(R.string.paired)

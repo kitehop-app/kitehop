@@ -26,6 +26,7 @@ internal data class Screen(
     val snapshot: Snapshot? = null,
     val library: Library? = null,
     val results: Results? = null,
+    val restores: List<RestorePlan> = emptyList(),
     val reading: Boolean = false,
     val readFailed: Boolean = false,
     val addresses: List<String> = emptyList(),
@@ -311,7 +312,13 @@ internal class SampleModel(private val app: Application) : AndroidViewModel(app)
             val peer = requireNotNull(device)
             val rooms = peer.get("/chats").rooms()
             val library = Library.read(rooms, peer.get(rooms.first().path + "/status"))
-            if (previous != library) publish(current.copy(library = library, readFailed = false))
+            val plans = if (now.grouped && !now.pairing && !library.removed) {
+                // An unavailable decision must not take messages offline.
+                try { peer.get(library.main.path + "/restore").restorePlans() }
+                catch (_: Exception) { emptyList() }
+            } else emptyList()
+            if (previous != library || current.restores != plans)
+                publish(current.copy(library = library, restores = plans, readFailed = false))
             val refreshFiles = current.results?.batches?.values?.any { batch ->
                 batch.transferring
             } == true && android.os.SystemClock.elapsedRealtime() >= updateFilesAt
@@ -529,6 +536,26 @@ internal class SampleModel(private val app: Application) : AndroidViewModel(app)
         check(!snapshot.pending && !snapshot.pairing)
         peer.startAdd("KiteHop Android", history)
     }
+
+    fun chooseComputer(owner: String, plan: RestorePlan, previous: OldComputer?, rooms: Set<String>) =
+        action { peer, snapshot ->
+            val library = requireNotNull(current.library)
+            check(snapshot.id == owner && library.self.id == owner && !library.removed && !snapshot.pairing)
+            val path = library.main.path + "/restore"
+            val latest = peer.get(path).restorePlans().single { it.replacement == plan.replacement }
+            check(latest.state == plan.state && latest.replacement != owner)
+            val body = JSONObject().put("device", owner).put("replacement", plan.replacement)
+            if (previous == null) {
+                check(plan.state == "choose" || plan.state == "complete")
+                body.put("dismiss", true)
+            } else {
+                check(plan.state == "choose" && !latest.blocked && previous in latest.options)
+                check(previous.rooms.containsAll(rooms) && library.peer(previous.id)?.online == false)
+                check(rooms.all { library.room(it)?.writable == true })
+                body.put("previous", previous.id).put("chats", JSONArray(rooms.toList()))
+            }
+            peer.post(path, body)
+        }
 
     fun submitDigits(token: String, digits: String) = action { peer, snapshot ->
         check(snapshot.step == "digits" && token.isNotBlank() && token == snapshot.token)

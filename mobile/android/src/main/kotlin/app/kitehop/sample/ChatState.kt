@@ -185,3 +185,17 @@ internal fun readBatch(room: Room, query: Query, previous: Batch?, pages: Int = 
     val authors = status.rows("devices").associate { it.deviceId("id") to it.peer().name }
     return Batch(records, more, authors, readFiles(room, records, read), (previous?.pages ?: 0) + chunks.size)
 }
+
+internal data class OldComputer(val id: String, val rooms: Set<String>)
+internal data class RestorePlan(val replacement: String, val state: String, val blocked: Boolean,
+                                val options: List<OldComputer>)
+
+internal fun JSONObject.restorePlans() = rows("requests").map { item ->
+    val choices = item.rows("options").map { prior ->
+        OldComputer(prior.deviceId("device"), prior.rows("chats").map {
+            it.getString("id").also { id -> require(roomId.matches(id)) }
+        }.toSet())
+    }
+    RestorePlan(item.deviceId("replacement"), item.getString("state"),
+        !item.isNull("reason") && item.optString("reason").isNotEmpty(), choices.sortedBy { it.id })
+}

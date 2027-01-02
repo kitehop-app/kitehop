@@ -2,6 +2,13 @@ package app.kitehop.sample
 
 import org.json.JSONObject
 
+internal object OpticalCode {
+    private const val prefix = "kitehop:pair:1:"
+    fun parse(raw: String): String? = raw.takeIf { it.startsWith(prefix) }
+        ?.drop(prefix.length)?.takeIf { it.matches(Regex("[0-9]{6}")) }
+    fun payload(digits: String): String = (prefix + digits).also { require(parse(it) == digits) }
+}
+
 internal data class Message(val id: String, val author: String, val text: String)
 
 internal enum class QueryFailure { CANCELED, TIMEOUT, STORAGE, UNAVAILABLE }
