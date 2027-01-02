@@ -2,6 +2,7 @@ import {lazy, memo, Suspense, useCallback, useContext, useEffect, useLayoutEffec
 import {useVirtualizer} from '@tanstack/react-virtual'
 import {anchorHistoryResize} from './historyScroll'
 import {useImageMenu} from './imageMenu'
+import {DraftTile} from './DraftTile'
 import {sendAttachments} from './attachments'
 import {Screen} from './Screen'
 import {chatName,useChats} from './chats'
@@ -247,6 +248,14 @@ export function History({addDevice,active,items,status,archive,query,focus,files
   </div>
 }
 
+const tileIDs=new WeakMap<File,number>()
+let tileSerial=0
+function tileKey(file:File) {
+  let key=tileIDs.get(file)
+  if(key===undefined){key=++tileSerial;tileIDs.set(file,key)}
+  return key
+}
+
 export function Composer({sent,hidden,status,suspended}: {sent:()=>void,hidden:boolean,status:Status,suspended:boolean}) {
   const t = useT()
   const {action,upload}=useAPI()
@@ -284,7 +293,7 @@ export function Composer({sent,hidden,status,suspended}: {sent:()=>void,hidden:b
   const attach = useCallback((files:FileList|File[])=>{
     if (!files.length || pending.current || !status.attachments || hidden) return
     // FileList is live and the picker is cleared immediately after this call.
-    const added = Array.from(files)
+    const added = Array.from(files, file=>new File([file],file.name,{type:file.type,lastModified:file.lastModified}))
     setFiles(current=>current.concat(added))
     setError(null)
     input.current?.focus()
@@ -331,7 +340,7 @@ export function Composer({sent,hidden,status,suspended}: {sent:()=>void,hidden:b
   // mounted while a read-only archive or connection error is visible.
   const uploading = sending && attached && <><span role="status">{batchSize>1?
     t('Sending ','正在发送 ')+(batchSize-files.length+1)+' / '+batchSize:t('Uploading…','正在上传…')}</span>
-    <button className="cancel-upload" onClick={()=>pending.current?.abort()}>{t('Cancel','取消')}</button></>
+    <button type="button" className="cancel-upload" onClick={()=>pending.current?.abort()}>{t('Cancel','取消')}</button></>
   if (hidden) return uploading ? <div className="upload-status">{uploading}</div> : null
   async function send() {
     const owner = life.current
@@ -378,20 +387,16 @@ export function Composer({sent,hidden,status,suspended}: {sent:()=>void,hidden:b
   return <div className="composer-area">
     {dragging && <div className="drop-file"><Icon name="attach" size={32}/>{t('Drop files to attach them','松开即可添加附件')}</div>}
     {!!error && <p role="alert" className="warning">{attached || status.attachments ? fileError(error,t) : describe(error,t)}</p>}
-    {uploading ? <div className="attachment-draft">
-      <FileLabel name={files[0].name} size={files[0].size}/>{uploading}
-    </div> : attached && <div className="attachment-queue" role="list" aria-label={t('Attachments','附件')}>
-      {files.map((file,index)=><div role="listitem" className="attachment-draft" key={index}>
-        <FileLabel name={file.name} size={file.size}/>
-        <button className="icon attachment-remove" title={t('Remove attachment','移除附件')}
-          aria-label={t('Remove ','移除 ')+file.name} onClick={()=>{
-            setFiles(current=>current.filter((_,i)=>i!==index))
-            setError(null)
-            input.current?.focus()
-          }}><Icon name="close"/></button>
-      </div>)}
-    </div>}
     <form className="composer" onSubmit={e=>{e.preventDefault();if (!attached) void send()}}>
+      {uploading ? <div className="attachment-draft upload-draft">
+        <FileLabel name={files[0].name} size={files[0].size}/>{uploading}
+      </div> : attached && <div className="attachment-queue" role="list" aria-label={t('Attachments','附件')}>
+        {files.map(file=><DraftTile file={file} key={tileKey(file)} remove={()=>{
+          setFiles(current=>current.filter(item=>item!==file))
+          setError(null)
+          input.current?.focus()
+        }}/>)}
+      </div>}
       {status.attachments && <>
         <input ref={picker} type="file" multiple hidden aria-label={label} onChange={e=>{
           if (e.target.files) attach(e.target.files)

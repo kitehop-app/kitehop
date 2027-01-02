@@ -134,11 +134,18 @@ time { margin-left:3px; font-size:11px; font-weight:400; font-variant-numeric:ta
 .composer input[hidden] { display:none }
 
 .attach { align-self:flex-end; height:36px }
-.attachment-queue { display:flex; gap:8px; overflow-x:auto; scrollbar-width:thin; margin-bottom:9px; scroll-snap-type:x proximity }
-.attachment-queue .attachment-draft { flex:0 0 min(235px,100%); margin:0; padding:7px 8px 7px 10px; flex-wrap:nowrap; background:var(--surface); scroll-snap-align:start }
-.attachment-queue .attachment-draft:only-child { flex-basis:100% }
-.attachment-queue .file-icon { width:31px; height:35px }
-.attachment-queue .file-label bdi { font-size:13px }
+.attachment-queue,.upload-draft { order:-2; width:100%; min-width:0 }
+.attachment-queue { display:flex; align-items:flex-end; gap:14px; overflow-x:auto; padding:8px 9px 4px 1px; scrollbar-width:thin; scroll-snap-type:x proximity }
+.attachment-queue .draft-tile { position:relative; width:130px; height:128px; flex:none; margin:0; padding:0; border:0; background:none; scroll-snap-align:start }
+.draft-picture,.draft-document { width:100%; height:100%; overflow:hidden; border-radius:14px }
+.draft-picture { object-fit:cover; outline:1px solid var(--hair); outline-offset:-1px }
+.draft-document { background:var(--surface); border:1px solid var(--hair); padding:9px; display:flex; flex-direction:column; gap:6px }
+.draft-sample { flex:1; min-height:0; background:var(--panel); border-radius:8px; overflow:hidden; color:var(--muted); padding:5px 6px; display:grid; place-items:center }
+.draft-sample span { align-self:start; width:100%; white-space:pre-wrap; overflow-wrap:anywhere; font:10px/1.3 ui-monospace,monospace }
+.attachment-queue .draft-document bdi { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow-wrap:anywhere; white-space:normal; font-size:13px; line-height:16px; height:32px }
+.draft-document small { display:flex; justify-content:space-between; font-size:10px; line-height:12px; color:var(--muted); font-variant-numeric:tabular-nums }
+.draft-tile .icon.attachment-remove { display:grid; place-items:center; position:absolute; right:-7px; top:-7px; width:24px; height:24px; border-radius:50%; border:1px solid var(--hair); color:var(--ink); background:var(--surface); box-shadow:0 1px 3px #0001 }
+.draft-tile .icon.attachment-remove:hover { background:var(--active) }
 .attachment-draft,.file-label,.file-actions { display:flex; align-items:center; gap:10px }
 .attachment-draft { margin:0 0 9px; padding:9px 11px; border-radius:13px; background:var(--panel); border:1px solid var(--hair); font-size:13px }
 .attachment-draft span[role=status] { color:var(--muted); font-size:12px }
@@ -236,4 +243,11 @@ dialog input,.addresses,blockquote { margin-top:10px }
   .brand { height:44px }
   nav { gap:1px }
   nav button { padding-block:4px }
+}
+
+@media (hover:hover) and (pointer:fine) {
+  .draft-tile:not(:hover):not(:focus-within) .attachment-remove { opacity:0 }
+}
+@media (pointer:coarse) {
+  .draft-tile .icon.attachment-remove { width:36px; height:36px }
 }
