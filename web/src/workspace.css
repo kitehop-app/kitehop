@@ -4,11 +4,12 @@
 .preview-pane { display:flex; order:-1; min-width:0; flex-direction:column; background:var(--bg); flex:none }
 .preview-pane.reading { flex:1; min-height:0 }
 .viewer { flex:1; min-height:0; display:flex; flex-direction:column }
-.split { flex-direction:row; --split-header:60px }
-.split .top,.split .tab-row { height:var(--split-header) }
+.split { flex-direction:row }
+.conversation .top,.split .tab-row { height:60px }
+.conversation .top { padding-block:6px }
 .split .tabstrip { height:100%; align-items:center; padding-block:0 }
-.split .title .connection { margin-top:0 }
-.split .title .switch-chat { font-size:17px }
+.conversation .title .connection { margin-top:0 }
+.conversation .title .switch-chat { font-size:17px }
 .split .preview-pane { order:1 }
 .split .work-area { flex:none; width:clamp(348px,33vw,398px); border-right:1px solid var(--hair) }
 .split .top { padding:6px 16px 6px 21px; gap:6px }
@@ -217,7 +218,7 @@ article.grouped { padding-top:2px }
 .conversation-tools { display:contents }
 .windows { --caption-width:138px; --caption-height:34px }
 .windows main:not(:has(.tab-row)) .top { padding-right:calc(var(--caption-width) + 16px) }
-.windows main:not(:has(.tab-row)) .conversation .top { position:relative; min-height:78px }
+.windows main:not(:has(.tab-row)) .conversation .top { position:relative; height:auto; min-height:78px }
 .windows main:not(:has(.tab-row)) .conversation-tools {
   position:absolute; top:calc(var(--caption-height) + 5px); right:0; width:var(--caption-width);
   display:flex; justify-content:center; gap:12px;
